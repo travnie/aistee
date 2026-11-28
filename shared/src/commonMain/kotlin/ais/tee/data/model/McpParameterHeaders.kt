@@ -15,16 +15,18 @@ internal data class McpParameterHeader(val name: String, val path: List<String>,
 
 /** Only statically reachable properties; never interpret examples or defaults as schemas. */
 internal fun parseMcpParameterHeaders(schema: JsonObject): List<McpParameterHeader>? = runCatching {
-    // Keep existing validation/limits for tools without parameter-header annotations.
-    if (!schema.toString().contains("\"x-mcp-header\"")) return@runCatching emptyList()
     val result = mutableListOf<McpParameterHeader>()
     val names = mutableSetOf<String>()
-    var visited = 0
-    fun walk(node: JsonElement, path: List<String>?, depth: Int) {
-        require(depth <= 16 && ++visited <= 1024)
-        val obj = node as? JsonObject ?: return
+    // Catalog already bounds serialized schema size. Iterative traversal also covers legacy
+    // schema keywords without imposing new discovery limits on unannotated tools.
+    data class Node(val schema: JsonElement, val path: List<String>?)
+    val pending = ArrayDeque<Node>()
+    pending.addLast(Node(schema, emptyList()))
+    while (pending.isNotEmpty()) {
+        val (node, path) = pending.removeLast()
+        val obj = node as? JsonObject ?: continue
         if ("x-mcp-header" in obj) {
-            require(path != null && path.isNotEmpty() && "\$ref" !in obj)
+            require(path != null && path.isNotEmpty() && path.size <= 16 && "\$ref" !in obj)
             val suffix = (obj["x-mcp-header"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?: error("Invalid parameter header")
             require(headerSuffix.matches(suffix) && names.add(suffix.lowercase()))
@@ -36,22 +38,22 @@ internal fun parseMcpParameterHeaders(schema: JsonObject): List<McpParameterHead
         obj.forEach { (key, child) ->
             when (key) {
                 "properties" -> (child as? JsonObject)?.forEach { (name, value) ->
-                    walk(value, if ("\$ref" in obj) null else path?.plus(name), depth + 1)
+                    val childPath = if ("\$ref" in obj || (path?.size ?: 0) >= 16) null else path?.plus(name)
+                    pending.addLast(Node(value, childPath))
                 }
                 "patternProperties", "\$defs", "definitions", "dependentSchemas", "dependencies" ->
-                    (child as? JsonObject)?.values?.forEach { walk(it, null, depth + 1) }
+                    (child as? JsonObject)?.values?.forEach { pending.addLast(Node(it, null)) }
                 "prefixItems", "allOf", "anyOf", "oneOf" ->
-                    (child as? JsonArray)?.forEach { walk(it, null, depth + 1) }
+                    (child as? JsonArray)?.forEach { pending.addLast(Node(it, null)) }
                 "items", "additionalItems" -> {
-                    if (child is JsonArray) child.forEach { walk(it, null, depth + 1) }
-                    else walk(child, null, depth + 1)
+                    if (child is JsonArray) child.forEach { pending.addLast(Node(it, null)) }
+                    else pending.addLast(Node(child, null))
                 }
                 "contentSchema", "additionalProperties", "unevaluatedProperties", "unevaluatedItems",
-                "contains", "not", "if", "then", "else", "propertyNames" -> walk(child, null, depth + 1)
+                "contains", "not", "if", "then", "else", "propertyNames" -> pending.addLast(Node(child, null))
             }
         }
     }
-    walk(schema, emptyList(), 0)
     result.toList()
 }.getOrNull()
 

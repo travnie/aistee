@@ -118,6 +118,8 @@ class McpManualCallTest {
         openReview()
         compose.onNodeWithTag("mcp_review_parameter_headers").assertTextEquals(
             "Arguments also sent as HTTP headers: Mcp-Param-Count")
+        compose.onNodeWithText("Header values may be visible to network intermediaries. Do not include secrets.")
+            .assertExists()
         compose.onNodeWithTag("mcp_deny_call").performClick()
     }
 

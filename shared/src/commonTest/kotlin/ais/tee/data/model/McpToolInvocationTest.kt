@@ -82,7 +82,7 @@ class McpToolInvocationTest {
     }
 
     @Test fun unannotatedLegacySubschemasRetainExistingDiscoveryLimits() {
-        val nested = (1..18).fold("""{"type":"string"}""") { child, _ -> """{"properties":{"child":$child}}""" }
+        val nested = (1..18).fold("""{"type":"string","description":"x-mcp-header","examples":[{"x-mcp-header":"data"}]}""") { child, _ -> """{"properties":{"child":$child}}""" }
         val schema = """{"type":"object","dependencies":{"legacy":$nested}}"""
         assertEquals(2, annotatedCatalog(schema).count)
     }
