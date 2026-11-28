@@ -74,6 +74,15 @@ class McpManualReviewStateTest {
         assertFalse(state.isCurrentReview(review))
     }
 
+    @Test fun scopelessChallengeWithoutPriorPermissionsKeepsMetadataFallback() {
+        for (prior in listOf(null, McpAuthorizationChallenge(CALL_ENDPOINT, scopes = emptyList()))) {
+            val (state, _) = preview()
+            state.lastOAuthChallenge = prior
+            state.requireAuthorization(McpAuthorizationChallenge(CALL_ENDPOINT, insufficientScope = true), true)
+            assertNull((state.outcome as McpDiscoveryOutcome.AuthorizationRequired).challenge.scopes)
+        }
+    }
+
     @Test fun localExpiryReusesRealChallengeWithoutUncertainSideEffectNotice() = runBlocking {
         val (state, review) = preview()
         val prior = McpAuthorizationChallenge(CALL_ENDPOINT, "https://tools.example.org/meta", listOf("tools:read"))

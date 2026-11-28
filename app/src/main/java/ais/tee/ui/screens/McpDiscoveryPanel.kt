@@ -108,9 +108,9 @@ internal class McpPreviewState {
         }
         val next = if (!requestSent && previous != null) previous else challenge.copy(
             resourceMetadata = challenge.resourceMetadata ?: previous?.resourceMetadata,
-            scopes = if (challenge.insufficientScope)
-                (previous?.scopes.orEmpty() + challenge.scopes.orEmpty()).distinct()
-            else challenge.scopes ?: previous?.scopes,
+            scopes = if (challenge.insufficientScope && challenge.scopes != null)
+                (previous?.scopes.orEmpty() + challenge.scopes).distinct()
+            else challenge.scopes ?: previous?.scopes?.takeIf { it.isNotEmpty() },
         )
         oauthGrant?.discard()
         oauthGrant = null
