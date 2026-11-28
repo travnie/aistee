@@ -123,7 +123,8 @@ internal fun McpAuthorizationControls(
                                 style = MaterialTheme.typography.bodySmall)
                             Text("Use only if you do not have a registered client. Creates a public client at the issuer " +
                                 "and then opens the browser. Cancellation or failure may leave that remote client registered. " +
-                                "No registration credentials are saved.", style = MaterialTheme.typography.bodySmall)
+                                "Only the public client ID is kept in this sign-in form for retry; no registration credentials are saved.",
+                                style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = {
                                 state.startMcpOAuth(challenge, scope, signIn, dynamicRegistration = true) { url ->
                                     launchAuthorization(context, url)
@@ -209,6 +210,7 @@ internal fun McpPreviewState.startMcpOAuth(
     val resource = (resourceInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
     val server = (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
     val clientId = oauthClientId
+    var expectedClientId = clientId
     if (dynamicRegistration && (clientId.isNotBlank() || !server.hasRegistrationEndpoint ||
             server.registrationEndpoint == null)) return
     val target = validatedMcpEndpoint(endpoint.trim()) ?: return
@@ -216,7 +218,7 @@ internal fun McpPreviewState.startMcpOAuth(
         validatedMcpEndpoint(endpoint.trim()) == target && validatedMcpEndpoint(challenge.endpoint) == target &&
         (resourceInspection as? McpAuthorizationInspection.Found)?.metadata === resource &&
         (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata === server &&
-        oauthClientId == clientId
+        oauthClientId == expectedClientId
     if (busy || !current()) return
     busy = true
     signingIn = true
@@ -238,6 +240,11 @@ internal fun McpPreviewState.startMcpOAuth(
                     "Registration failed or was rejected. A remote client may already exist. Use a registered public client ID or check the issuer."
                 else "Unsupported OAuth client or sign-in metadata."
                 return@launch
+            }
+            opened.registeredClientId?.let { id ->
+                // RFC 8252 loopback registration permits a new port on retry. Keep only public ID.
+                expectedClientId = id
+                oauthClientId = id
             }
             oauthAttempt = opened
             if (!launchBrowser(opened.authorizationUrl)) {

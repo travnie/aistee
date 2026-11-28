@@ -3,6 +3,7 @@ package ais.tee.data.engine
 import ais.tee.data.model.MAX_MCP_ENDPOINT_LENGTH
 import ais.tee.data.model.McpAuthorizationServerMetadata
 import ais.tee.data.model.McpProtectedResourceMetadata
+import ais.tee.data.model.validMcpOAuthScope
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -214,8 +215,7 @@ private fun JsonObject.strings(key: String, required: Boolean = false): List<Str
 private fun parseScopeString(raw: String): List<String>? = raw.takeIf { it.length <= 8_192 }
     ?.split(' ')?.takeIf { it.size <= MAX_METADATA_ITEMS && it.all(::validScope) }?.distinct()
 
-internal fun validScope(scope: String): Boolean = scope.length in 1..128 &&
-    scope.all { it.code == 0x21 || it.code in 0x23..0x5b || it.code in 0x5d..0x7e }
+internal fun validScope(scope: String): Boolean = validMcpOAuthScope(scope)
 
 internal fun readMetadataBytes(input: InputStream): ByteArray {
     val buffer = ByteArray(MAX_METADATA_BYTES + 1)

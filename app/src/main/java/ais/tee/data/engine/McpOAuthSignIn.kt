@@ -153,10 +153,10 @@ internal class McpOAuthSignIn(
         try {
             // Validate the complete OAuth binding before a side-effecting registration POST.
             if (McpOAuthPending.prepare(endpoint, resource, server, "registration-preflight", listener.port) == null) return null
-            val clientId = registration.register(server, listener.port) ?: return null
+            val clientId = registration.register(server, listener.port, resource.scopes) ?: return null
             currentCoroutineContext().ensureActive()
             val pending = McpOAuthPending.prepare(endpoint, resource, server, clientId, listener.port) ?: return null
-            return Attempt(listener, pending, exchange).also { transferred = true }
+            return Attempt(listener, pending, exchange, registeredClientId = clientId).also { transferred = true }
         } finally {
             if (!transferred) listener.close()
         }
@@ -185,6 +185,7 @@ internal class McpOAuthSignIn(
         private val listener: OAuthLoopback,
         private val pending: McpOAuthPending,
         private val exchange: McpOAuthTokenExchange,
+        val registeredClientId: String? = null,
     ) : Closeable {
         val authorizationUrl: String get() = pending.authorizationUrl
         private val closed = AtomicBoolean(false)

@@ -422,24 +422,5 @@ internal fun oneShotMcpBody(json: String): RequestBody {
  * Count object/array nesting outside of strings, respecting backslash escapes.
  * The normal JSON decoder still validates syntax and schema after this bound.
  */
-internal fun hasSafeMcpJsonDepth(raw: String, maxDepth: Int = MAX_REMOTE_JSON_DEPTH): Boolean {
-    var depth = 0
-    var inString = false
-    var escaped = false
-    for (char in raw) {
-        if (inString) {
-            when {
-                escaped -> escaped = false
-                char == '\\' -> escaped = true
-                char == '"' -> inString = false
-            }
-        } else {
-            when (char) {
-                '"' -> inString = true
-                '{', '[' -> if (++depth > maxDepth) return false
-                '}', ']' -> if (--depth < 0) return false
-            }
-        }
-    }
-    return !inString && depth == 0
-}
+internal fun hasSafeMcpJsonDepth(raw: String, maxDepth: Int = MAX_REMOTE_JSON_DEPTH): Boolean =
+    ais.tee.data.model.hasBoundedMcpJsonDepth(raw, maxDepth)

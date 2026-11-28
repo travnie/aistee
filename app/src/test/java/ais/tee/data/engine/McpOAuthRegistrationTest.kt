@@ -2,6 +2,12 @@ package ais.tee.data.engine
 
 import ais.tee.data.model.McpAuthorizationServerMetadata
 import ais.tee.data.model.McpProtectedResourceMetadata
+import ais.tee.data.model.parsePublicMcpRegistration
+import ais.tee.ui.screens.McpPreviewState
+import ais.tee.ui.screens.startMcpOAuth
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
@@ -34,7 +40,7 @@ class McpOAuthRegistrationTest {
     private fun metadata(redirect: String) =
         """{"client_id":"$CLIENT","token_endpoint_auth_method":"none","redirect_uris":["$redirect"],"application_type":"native","grant_types":["authorization_code"],"response_types":["code"],"registration_access_token":"discard-this"}"""
 
-    private fun inspect(request: Request): String {
+    private fun inspect(request: Request, expectedScopes: String? = null): String {
         assertEquals(REGISTER, request.url.toString())
         assertEquals("POST", request.method)
         assertNull(request.header("Authorization"))
@@ -49,14 +55,14 @@ class McpOAuthRegistrationTest {
         assertEquals(JsonArray(listOf(JsonPrimitive("authorization_code"))), json["grant_types"])
         assertEquals(JsonArray(listOf(JsonPrimitive("code"))), json["response_types"])
         assertFalse("client_secret" in json)
-        assertFalse("scope" in json)
+        assertEquals(expectedScopes?.let(::JsonPrimitive), json["scope"])
         return ((json["redirect_uris"] as JsonArray).single() as JsonPrimitive).content
     }
 
     @Test fun onlyPublicRegistrationAndExactRedirectAreAccepted() {
         val redirect = mcpOAuthRedirectUri(12345)
         val valid = metadata(redirect)
-        assertEquals(CLIENT, parsePublicRegistration(valid, redirect))
+        assertEquals(CLIENT, parsePublicMcpRegistration(valid, redirect))
         for (body in listOf(valid.replace("none", "client_secret_basic"),
             valid.replace(redirect, mcpOAuthRedirectUri(12346)),
             valid.replace("\"$redirect\"", "\"$redirect\",\"https://attacker.example.org/callback\""),
@@ -66,7 +72,7 @@ class McpOAuthRegistrationTest {
             valid.dropLast(1) + ",\"client_secret\":\"private\"}",
             valid.dropLast(1) + ",\"error\":\"invalid_client\"}",
             " ".repeat(65_537) + valid)) {
-            assertNull(parsePublicRegistration(body, redirect))
+            assertNull(parsePublicMcpRegistration(body, redirect))
         }
     }
 
@@ -86,6 +92,7 @@ class McpOAuthRegistrationTest {
             assertNull(registration.register(server, 12345))
         }
         assertEquals(6, requests.get())
+        assertNull(registration.register(server, 12345, listOf("invalid scope")))
         for (invalid in listOf(server.copy(registrationEndpoint = "http://identity.example.org/register"),
             server.copy(registrationEndpoint = "https://127.0.0.1/register"),
             server.copy(hasRegistrationEndpoint = false), server.copy(supportsS256 = false),
@@ -95,6 +102,85 @@ class McpOAuthRegistrationTest {
         assertEquals(6, requests.get())
     }
 
+    @Test fun registrationUsesDeduplicatedRequestedScopesAndRejectsMissingReturnedScopes() = runBlocking {
+        val redirect = mcpOAuthRedirectUri(12345)
+        var returned = "tools:read tools:write"
+        val registration = McpOAuthRegistration(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals(redirect, inspect(request, "tools:read tools:write"))
+            response(request, metadata(redirect).dropLast(1) + ",\"scope\":\"$returned\"}")
+        }.build())
+        val scopes = listOf("tools:read", "tools:write", "tools:read")
+        assertEquals(CLIENT, registration.register(server, 12345, scopes))
+        returned = "tools:read"
+        assertNull(registration.register(server, 12345, scopes))
+    }
+
+    @Test(timeout = 10_000) fun realHttpRetryAfterZeroDoesNotReplayRegistration() = runBlocking {
+        val requests = AtomicInteger()
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { socket ->
+            socket.soTimeout = 1_500
+            val worker = Thread {
+                repeat(2) {
+                    val accepted = try { socket.accept() } catch (_: SocketTimeoutException) { return@Thread }
+                    accepted.use {
+                        requests.incrementAndGet()
+                        val reader = it.getInputStream().bufferedReader()
+                        var length = 0
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                length = line.substringAfter(':').trim().toInt()
+                            }
+                        }
+                        repeat(length) { reader.read() }
+                        it.getOutputStream().write(("HTTP/1.1 503 Unavailable\r\n" +
+                            "Retry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").toByteArray())
+                    }
+                }
+            }.apply { start() }
+            val client = secureMcpHttpClient().newBuilder().dns(Dns.SYSTEM).build()
+            val factory = Call.Factory { request ->
+                client.newCall(request.newBuilder().url("http://127.0.0.1:${socket.localPort}/register").build())
+            }
+            assertNull(McpOAuthRegistration(factory).register(server, 12345))
+            worker.join(3_000)
+            assertFalse(worker.isAlive)
+            assertEquals(1, requests.get())
+        }
+    }
+
+    @Test fun failedBrowserLaunchRetainsPublicIdForManualRetryWithoutRegisteringAgain() = runBlocking {
+        val registrations = AtomicInteger()
+        val registrar = McpOAuthRegistration(OkHttpClient.Builder().addInterceptor { chain ->
+            registrations.incrementAndGet()
+            val request = chain.request()
+            response(request, metadata(inspect(request, "tools:read")))
+        }.build())
+        val signIn = McpOAuthSignIn(registration = registrar)
+        val challenge = McpAuthorizationChallenge(ENDPOINT)
+        val state = McpPreviewState().apply {
+            endpoint = ENDPOINT
+            outcome = McpDiscoveryOutcome.AuthorizationRequired(challenge)
+            resourceInspection = McpAuthorizationInspection.Found(resource)
+            authorizationInspection = McpAuthorizationInspection.Found(server)
+        }
+        state.startMcpOAuth(challenge, this, signIn, dynamicRegistration = true) { false }
+        requireNotNull(state.job).join()
+        assertEquals(CLIENT, state.oauthClientId)
+        assertFalse(state.busy)
+        state.startMcpOAuth(challenge, this, signIn) { url ->
+            assertEquals(CLIENT, url.toHttpUrl().queryParameter("client_id"))
+            false
+        }
+        requireNotNull(state.job).join()
+        assertEquals(1, registrations.get())
+        assertEquals(CLIENT, state.oauthClientId)
+        state.newServer()
+        assertEquals("", state.oauthClientId)
+    }
+
     @Test(timeout = 15_000) fun registeredAttemptUsesSameLiveLoopbackAndClientIdForExchange() = runBlocking {
         var registeredRedirect: String? = null
         val registrations = AtomicInteger()
@@ -102,7 +188,7 @@ class McpOAuthRegistrationTest {
         val registrar = McpOAuthRegistration(OkHttpClient.Builder().addInterceptor { chain ->
             registrations.incrementAndGet()
             val request = chain.request()
-            val redirect = inspect(request)
+            val redirect = inspect(request, "tools:read")
             registeredRedirect = redirect
             response(request, metadata(redirect))
         }.build())
