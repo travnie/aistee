@@ -128,7 +128,7 @@ internal class McpAuthorizationInspector(private val calls: Call.Factory = secur
                     ?: return@inspect null
             } ?: false
             McpAuthorizationServerMetadata(issuer, authorization, token, "S256" in methods,
-                clientMetadata, registration != null, issuerRequired)
+                clientMetadata, registration != null, issuerRequired, registration)
         }
 
     private suspend fun <T : Any> inspect(block: suspend () -> T?): McpAuthorizationInspection<T> =
@@ -217,7 +217,7 @@ private fun parseScopeString(raw: String): List<String>? = raw.takeIf { it.lengt
 internal fun validScope(scope: String): Boolean = scope.length in 1..128 &&
     scope.all { it.code == 0x21 || it.code in 0x23..0x5b || it.code in 0x5d..0x7e }
 
-private fun readMetadataBytes(input: InputStream): ByteArray {
+internal fun readMetadataBytes(input: InputStream): ByteArray {
     val buffer = ByteArray(MAX_METADATA_BYTES + 1)
     var size = 0
     while (size < buffer.size) {

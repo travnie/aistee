@@ -21,8 +21,9 @@ private val reservedQuery = setOf("client_id", "client_secret", "redirect_uri", 
     "response_mode", "scope", "state", "resource", "code_challenge", "code_challenge_method",
     "request", "request_uri", "nonce", "grant_type", "code", "code_verifier", "refresh_token")
 internal const val MCP_OAUTH_CALLBACK_PATH = "/mcp/oauth/callback"
+internal fun mcpOAuthRedirectUri(port: Int) = "http://127.0.0.1:$port$MCP_OAUTH_CALLBACK_PATH"
 
-/** One explicitly chosen, pre-registered public client. No dynamic registration or credentials. */
+/** One explicitly chosen public client. No client credentials. */
 internal class McpOAuthPending private constructor(
     val authorizationUrl: String,
     val redirectUri: String,
@@ -119,7 +120,7 @@ internal class McpOAuthPending private constructor(
                 resource.scopes.size > 64 || resource.scopes.any { !validScope(it) }) return null
             val authorization = checkedOAuthEndpoint(server.authorizationEndpoint) ?: return null
             val token = checkedOAuthEndpoint(server.tokenEndpoint) ?: return null
-            val redirect = "http://127.0.0.1:$port$MCP_OAUTH_CALLBACK_PATH"
+            val redirect = mcpOAuthRedirectUri(port)
             val state = randomUrlSafe(32)
             val verifier = randomUrlSafe(64)
             val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(

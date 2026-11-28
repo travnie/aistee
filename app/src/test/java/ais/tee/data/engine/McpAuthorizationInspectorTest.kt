@@ -174,6 +174,22 @@ class McpAuthorizationInspectorTest {
         assertFalse(result.toString().contains("auth.example.org"))
     }
 
+    @Test fun registrationEndpointIsPreservedAndUnsafeAddressesFailClosed() = runBlocking {
+        val resource = ais.tee.data.model.McpProtectedResourceMetadata(RESOURCE, listOf(ISSUER), emptyList())
+        for (address in listOf("https://auth.example.org/register?tenant=one",
+            "http://auth.example.org/register", "https://127.0.0.1/register",
+            "https://auth.example.org/register#fragment", "https://user:password@auth.example.org/register")) {
+            val metadata = AS_METADATA.dropLast(1) + ",\"registration_endpoint\":\"$address\"}"
+            val inspector = McpAuthorizationInspector(client { request -> response(request, metadata) })
+            val outcome = inspector.inspectServer(resource, ISSUER)
+            if (address.endsWith("?tenant=one")) {
+                val server = (outcome as McpAuthorizationInspection.Found).metadata
+                assertTrue(server.hasRegistrationEndpoint)
+                assertEquals(address, server.registrationEndpoint)
+            } else assertInvalid(outcome)
+        }
+    }
+
     @Test fun omittedPkceAdvertisementIsValidMetadataButNotS256() = runBlocking {
         val withoutPkce = AS_METADATA.replace(",\"code_challenge_methods_supported\":[\"S256\"]", "")
         val inspector = McpAuthorizationInspector(client { request ->
