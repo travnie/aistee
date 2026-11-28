@@ -183,7 +183,8 @@ class McpToolCatalog private constructor(
                         require(schema["type"].stringValue() == "object")
                         // Invalid parameter-header definitions are excluded, not silently executed.
                         val headers = parseMcpParameterHeaders(schema) ?: return@forEach
-                        validateMcpSchema(schema)
+                        if (headers.isEmpty()) validateMcpSchema(schema)
+                        else if (runCatching { validateMcpSchema(schema) }.isFailure) return@forEach
                         entries += Entry(
                             summary = McpToolSummary(
                                 nativeName = "mcp_" + serverId + "_" + discoveryId + "_" + entries.size,

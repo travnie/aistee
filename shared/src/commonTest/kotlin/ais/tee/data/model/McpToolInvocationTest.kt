@@ -81,6 +81,12 @@ class McpToolInvocationTest {
             EMPTY_ARGUMENTS, BenchToolInvocationMode.EXPLICIT_USER_ACTION, false))
     }
 
+    @Test fun mappedToolWithInvalidSchemaDoesNotDiscardOtherTools() {
+        val nested = (1..18).fold("""{"type":"string"}""") { child, _ -> """{"properties":{"child":$child}}""" }
+        val schema = """{"type":"object","properties":{"mapped":{"type":"string","x-mcp-header":"Region"},"deep":$nested}}"""
+        assertEquals(listOf("ordinary"), annotatedCatalog(schema).browse().map { it.remoteName })
+    }
+
     @Test fun unannotatedLegacySubschemasRetainExistingDiscoveryLimits() {
         val nested = (1..18).fold("""{"type":"string","description":"x-mcp-header","examples":[{"x-mcp-header":"data"}]}""") { child, _ -> """{"properties":{"child":$child}}""" }
         val schema = """{"type":"object","dependencies":{"legacy":$nested}}"""
