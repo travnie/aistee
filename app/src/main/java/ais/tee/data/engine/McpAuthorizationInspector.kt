@@ -32,29 +32,37 @@ private const val MAX_METADATA_ITEMS = 64
 private const val METADATA_TIMEOUT_MS = 40_000L
 private const val RESOURCE_WELL_KNOWN = "/.well-known/oauth-protected-resource"
 
-/** Ephemeral 401 context. Header URLs are untrusted and never fetched automatically. */
+/** Ephemeral authorization challenge. Header URLs are untrusted; never fetched automatically. */
 internal data class McpAuthorizationChallenge(
     val endpoint: String,
     val resourceMetadata: String? = null,
     val scopes: List<String>? = null,
+    val insufficientScope: Boolean = false,
 ) {
     override fun toString(): String = "McpAuthorizationChallenge(redacted)"
 
     companion object {
-        fun fromResponse(endpoint: HttpUrl, response: Response): McpAuthorizationChallenge {
+        fun fromResponse(endpoint: HttpUrl, response: Response): McpAuthorizationChallenge? {
+            if (response.code != 401 && response.code != 403) return null
             val headers = response.headers.values("WWW-Authenticate")
-            if (headers.sumOf { it.length } > 8_192) return McpAuthorizationChallenge(endpoint.toString())
-            val bearers = response.challenges().filter { it.scheme.equals("Bearer", ignoreCase = true) }
+            if (headers.sumOf { it.length } > 8_192) {
+                return if (response.code == 401) McpAuthorizationChallenge(endpoint.toString()) else null
+            }
+            val bearers = response.challenges().filter {
+                it.scheme.equals("Bearer", ignoreCase = true) &&
+                    (response.code == 401 || it.authParams["error"] == "insufficient_scope")
+            }
             val bearer = bearers.firstOrNull { it.authParams.containsKey("resource_metadata") }
                 ?: bearers.firstOrNull()
+            if (response.code == 403 && bearer == null) return null
             val params = bearer?.authParams.orEmpty()
             return McpAuthorizationChallenge(endpoint.toString(), params["resource_metadata"],
-                params["scope"]?.let { parseScopeString(it) ?: listOf("") })
+                params["scope"]?.let { parseScopeString(it) ?: listOf("") }, response.code == 403)
         }
     }
 }
 
-internal class McpAuthorizationRequiredException(val challenge: McpAuthorizationChallenge) :
+internal class McpAuthorizationRequiredException(val challenge: McpAuthorizationChallenge, val requestSent: Boolean = true) :
     IOException("MCP authorization required")
 
 internal enum class McpAuthorizationFailure { INVALID_METADATA, NETWORK_FAILURE, TIMEOUT }
@@ -113,8 +121,12 @@ internal class McpAuthorizationInspector(private val calls: Call.Factory = secur
                 document.string("registration_endpoint")?.takeIf { value -> validatedMetadataEndpoint(value) != null }
                     ?: return@inspect null
             }
+            val issuerRequired = document["authorization_response_iss_parameter_supported"]?.let {
+                (it as? JsonPrimitive)?.takeIf { value -> !value.isString }?.booleanOrNull
+                    ?: return@inspect null
+            } ?: false
             McpAuthorizationServerMetadata(issuer, authorization, token, "S256" in methods,
-                clientMetadata, registration != null)
+                clientMetadata, registration != null, issuerRequired)
         }
 
     private suspend fun <T : Any> inspect(block: suspend () -> T?): McpAuthorizationInspection<T> =
@@ -200,7 +212,7 @@ private fun JsonObject.strings(key: String, required: Boolean = false): List<Str
 private fun parseScopeString(raw: String): List<String>? = raw.takeIf { it.length <= 8_192 }
     ?.split(' ')?.takeIf { it.size <= MAX_METADATA_ITEMS && it.all(::validScope) }?.distinct()
 
-private fun validScope(scope: String): Boolean = scope.length in 1..128 &&
+internal fun validScope(scope: String): Boolean = scope.length in 1..128 &&
     scope.all { it.code == 0x21 || it.code in 0x23..0x5b || it.code in 0x5d..0x7e }
 
 private fun readMetadataBytes(input: InputStream): ByteArray {
@@ -215,7 +227,7 @@ private fun readMetadataBytes(input: InputStream): ByteArray {
 }
 
 /** OAuth endpoint and metadata URLs may contain a query, unlike resource/issuer identifiers. */
-private fun validatedMetadataEndpoint(raw: String): HttpUrl? {
+internal fun validatedMetadataEndpoint(raw: String): HttpUrl? {
     if (raw.length > MAX_MCP_ENDPOINT_LENGTH || raw.any { it.isISOControl() }) return null
     val url = raw.toHttpUrlOrNull() ?: return null
     val withoutQuery = url.newBuilder().query(null).build().toString()

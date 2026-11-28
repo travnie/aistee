@@ -113,7 +113,9 @@ class McpToolCallTest {
                 .body("private response".toResponseBody()).build()
         }.build())
         val review = review().also { it.approveOnce() }
-        assertEquals(McpToolCallOutcome.Failure(McpToolCallFailure.AUTHORIZATION_REQUIRED), transport.callToolChecked(review))
+        val required = transport.callToolChecked(review) as McpToolCallOutcome.AuthorizationRequired
+        assertTrue(required.requestSent)
+        assertEquals("https://identity.example.org/resource", required.challenge.resourceMetadata)
         assertEquals(McpToolCallOutcome.Failure(McpToolCallFailure.BLOCKED), transport.callToolChecked(review))
         assertEquals(1, requests)
     }

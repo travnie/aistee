@@ -70,11 +70,11 @@ internal enum class McpDiscoveryFailure {
 internal sealed interface McpDiscoveryOutcome {
     data class Success(val catalog: McpToolCatalog) : McpDiscoveryOutcome
     data class Failure(val reason: McpDiscoveryFailure) : McpDiscoveryOutcome
-    data class AuthorizationRequired(val challenge: McpAuthorizationChallenge) : McpDiscoveryOutcome
+    data class AuthorizationRequired(val challenge: McpAuthorizationChallenge, val requestSent: Boolean = true) : McpDiscoveryOutcome
 }
 
 /**
- * On-demand, unauthenticated Streamable HTTP tools/list discovery for MCP 2026-07-28.
+ * On-demand Streamable HTTP tools/list discovery for MCP 2026-07-28.
  *
  * Not a background connection, saved server registry, authentication flow, or tool executor.
  * The caller must be an explicit user "test/discover" action. Only metadata and schemas are
@@ -102,7 +102,10 @@ internal fun secureMcpHttpClient(dns: Dns = Dns.SYSTEM): OkHttpClient =
 internal class McpHttpDiscovery(
     private val calls: Call.Factory = secureMcpHttpClient(),
     private val random: SecureRandom = SecureRandom(),
+    private val authorization: McpOAuthGrant? = null,
 ) {
+
+    fun withAuthorization(grant: McpOAuthGrant?) = McpHttpDiscovery(calls, random, grant)
 
     suspend fun discover(endpoint: String, serverId: String): McpToolCatalog? =
         (discoverChecked(endpoint, serverId) as? McpDiscoveryOutcome.Success)?.catalog
@@ -163,7 +166,7 @@ internal class McpHttpDiscovery(
                 else McpDiscoveryOutcome.Success(catalog)
             } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
                 // HTTP callbacks propagate 401 challenges through suspension.
-                McpDiscoveryOutcome.AuthorizationRequired(required.challenge)
+                McpDiscoveryOutcome.AuthorizationRequired(required.challenge, required.requestSent)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IOException) { // skipcq: KT-W1064
@@ -213,9 +216,8 @@ internal class McpHttpDiscovery(
                     val parsed = result?.let { parseMcpToolResult(review.call, it) }
                     if (parsed == null) McpToolCallOutcome.Failure(McpToolCallFailure.INVALID_RESPONSE)
                     else McpToolCallOutcome.Completed(parsed)
-                } catch (_: McpAuthorizationRequiredException) { // skipcq: KT-W1064
-                    // A 401 is an authorization response, not a network outage.
-                    McpToolCallOutcome.Failure(McpToolCallFailure.AUTHORIZATION_REQUIRED)
+                } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
+                    McpToolCallOutcome.AuthorizationRequired(required.challenge, required.requestSent)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: IOException) { // skipcq: KT-W1064
@@ -250,7 +252,13 @@ internal class McpHttpDiscovery(
     /** Asynchronous OkHttp call: coroutine cancellation immediately closes the active request. */
     private suspend fun requestPage(request: Request, expectedId: Int): String? =
         suspendCancellableCoroutine { continuation ->
-            val call = calls.newCall(request)
+            val header = authorization?.let { grant ->
+                grant.authorizationFor(request.url) ?: throw McpAuthorizationRequiredException(
+                    McpAuthorizationChallenge(request.url.toString()), requestSent = false)
+            }
+            val outgoing = if (header == null) request else request.newBuilder()
+                .header("Authorization", header).build()
+            val call = calls.newCall(outgoing)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -260,9 +268,9 @@ internal class McpHttpDiscovery(
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching {
                         response.use {
-                            if (it.code == 401) throw McpAuthorizationRequiredException(
-                                McpAuthorizationChallenge.fromResponse(request.url, it)
-                            )
+                            McpAuthorizationChallenge.fromResponse(request.url, it)?.let { challenge ->
+                                throw McpAuthorizationRequiredException(challenge)
+                            }
                             if (it.code != 200) return@use null
                             val body = it.body ?: return@use null
                             val mime = body.contentType()?.let { type ->

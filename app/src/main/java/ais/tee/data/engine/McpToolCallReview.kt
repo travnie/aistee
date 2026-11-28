@@ -46,4 +46,5 @@ internal enum class McpToolCallFailure { BLOCKED, AUTHORIZATION_REQUIRED, INVALI
 internal sealed interface McpToolCallOutcome {
     data class Completed(val result: NativeToolResult) : McpToolCallOutcome
     data class Failure(val reason: McpToolCallFailure) : McpToolCallOutcome
+    data class AuthorizationRequired(val challenge: McpAuthorizationChallenge, val requestSent: Boolean) : McpToolCallOutcome
 }
