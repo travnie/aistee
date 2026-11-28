@@ -48,7 +48,9 @@ internal data class McpAuthorizationChallenge(
             if (headers.sumOf { it.length } > 8_192) {
                 return if (response.code == 401) McpAuthorizationChallenge(endpoint.toString()) else null
             }
-            val bearers = response.challenges().filter {
+            // OkHttp only parses WWW-Authenticate for 401; use a metadata-only view for 403.
+            val challengeResponse = if (response.code == 403) response.newBuilder().code(401).build() else response
+            val bearers = challengeResponse.challenges().filter {
                 it.scheme.equals("Bearer", ignoreCase = true) &&
                     (response.code == 401 || it.authParams["error"] == "insufficient_scope")
             }
