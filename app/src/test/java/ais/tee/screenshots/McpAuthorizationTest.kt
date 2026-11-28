@@ -63,6 +63,7 @@ class McpAuthorizationTest {
             }
         }
         compose.onNodeWithTag("mcp_oauth_pkce_warning").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("mcp_oauth_sign_in").assertDoesNotExist()
     }
 
     private fun inspectionFlow(screenshot: String, fontScale: Float = 1f) {
@@ -77,7 +78,7 @@ class McpAuthorizationTest {
             val request = chain.request()
             val body = if (request.url.host == "tools.example.org")
                 """{"resource":"https://tools.example.org/mcp","authorization_servers":["https://auth.example.org"],"scopes_supported":["tools:read"]}"""
-            else """{"issuer":"https://auth.example.org","authorization_endpoint":"https://auth.example.org/authorize","token_endpoint":"https://auth.example.org/token","code_challenge_methods_supported":["S256"],"client_id_metadata_document_supported":true}"""
+            else """{"issuer":"https://auth.example.org","authorization_endpoint":"https://auth.example.org/authorize","token_endpoint":"https://auth.example.org/token","code_challenge_methods_supported":["S256"],"client_id_metadata_document_supported":true,"authorization_response_iss_parameter_supported":true}"""
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }).build()
@@ -101,6 +102,10 @@ class McpAuthorizationTest {
         compose.waitUntil(5_000) { state.authorizationInspection is McpAuthorizationInspection.Found && !state.busy }
         assertEquals(2, requests.get())
         compose.onNodeWithTag("mcp_oauth_server").performScrollTo()
+        compose.onNodeWithTag("mcp_oauth_sign_in").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("mcp_oauth_client_id").performScrollTo().performTextReplacement("public-client")
+        compose.onNodeWithTag("mcp_oauth_sign_in").performScrollTo().assertIsEnabled()
+        assertEquals(2, requests.get())
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/$screenshot.png")
         compose.runOnIdle { state.newServer() }
         compose.onNodeWithTag("mcp_authorization").assertDoesNotExist()

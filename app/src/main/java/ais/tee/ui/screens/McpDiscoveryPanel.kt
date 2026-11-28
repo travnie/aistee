@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ais.tee.data.engine.McpAuthorizationChallenge
 import ais.tee.data.engine.McpAuthorizationInspection
 import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.model.McpProtectedResourceMetadata
@@ -24,6 +25,9 @@ import ais.tee.data.model.MAX_MCP_ARGUMENT_CHARS
 import ais.tee.data.model.parseMcpArguments
 import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.McpHttpDiscovery
+import ais.tee.data.engine.McpOAuthGrant
+import ais.tee.data.engine.McpOAuthSignIn
+import ais.tee.data.engine.validatedMcpEndpoint
 import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallFailure
@@ -46,6 +50,12 @@ internal class McpPreviewState {
     var outcome by mutableStateOf<McpDiscoveryOutcome?>(null)
     var resourceInspection by mutableStateOf<McpAuthorizationInspection<McpProtectedResourceMetadata>?>(null)
     var authorizationInspection by mutableStateOf<McpAuthorizationInspection<McpAuthorizationServerMetadata>?>(null)
+    var oauthGrant by mutableStateOf<McpOAuthGrant?>(null)
+    var lastOAuthChallenge: McpAuthorizationChallenge? = null
+    var oauthAttempt: McpOAuthSignIn.Attempt? = null
+    var oauthNotice by mutableStateOf<String?>(null)
+    var oauthClientId by mutableStateOf("")
+    var signingIn by mutableStateOf(false)
     var selectedTool by mutableStateOf<String?>(null)
     var copiedTool by mutableStateOf<String?>(null)
     var draftArguments by mutableStateOf("{}")
@@ -76,6 +86,10 @@ internal class McpPreviewState {
 
     fun cancelPending() {
         epoch++
+        if (signingIn) oauthNotice = "Sign-in stopped. Any remote authorization may need revocation at the issuer."
+        signingIn = false
+        oauthAttempt?.close()
+        oauthAttempt = null
         if (calling) {
             callUncertain = true
             callOutcome = McpToolCallOutcome.Failure(McpToolCallFailure.CANCELLED)
@@ -87,8 +101,41 @@ internal class McpPreviewState {
         busy = false
     }
 
-    fun reset() {
+    /** Invalidate the catalog before dropping a grant. No anonymous replay. */
+    fun requireAuthorization(challenge: McpAuthorizationChallenge, requestSent: Boolean) {
+        val previous = lastOAuthChallenge?.takeIf {
+            validatedMcpEndpoint(it.endpoint) == validatedMcpEndpoint(challenge.endpoint)
+        }
+        val next = if (!requestSent && previous != null) previous else challenge.copy(
+            resourceMetadata = challenge.resourceMetadata ?: previous?.resourceMetadata,
+            scopes = if (challenge.insufficientScope)
+                (previous?.scopes.orEmpty() + challenge.scopes.orEmpty()).distinct()
+            else challenge.scopes ?: previous?.scopes,
+        )
+        oauthGrant?.discard()
+        oauthGrant = null
+        lastOAuthChallenge = next
+        callReview = null
+        discoveredEndpoint = null
+        selectedTool = null
+        resourceInspection = null
+        authorizationInspection = null
+        oauthClientId = ""
+        outcome = McpDiscoveryOutcome.AuthorizationRequired(next, requestSent)
+        oauthNotice = if (!requestSent) "Authorization expired or unavailable. Nothing sent."
+            else if (challenge.insufficientScope) "Additional permissions required. No automatic retry."
+            else "Authorization required. No automatic retry."
+    }
+
+    fun reset(keepAuthorization: Boolean = false) {
         cancelPending()
+        if (!keepAuthorization) {
+            oauthGrant?.discard()
+            oauthGrant = null
+            lastOAuthChallenge = null
+        }
+        oauthNotice = null
+        oauthClientId = ""
         outcome = null
         resourceInspection = null
         authorizationInspection = null
@@ -114,9 +161,11 @@ internal fun McpDiscoveryPanel(
 ) {
     val transport = remember { McpHttpDiscovery() }
     val authInspector = remember(authorizationInspector) { authorizationInspector ?: McpAuthorizationInspector() }
+    val signIn = remember { McpOAuthSignIn() }
     val scope = rememberCoroutineScope()
     val onRun: (McpToolCallReview) -> Unit = { review ->
-        state.executeCall(review, scope, toolCaller ?: transport::callToolChecked)
+        val authorized = state.oauthGrant?.let(transport::withAuthorization)
+        state.executeCall(review, scope, toolCaller ?: (authorized ?: transport)::callToolChecked)
     }
     val context = LocalContext.current
     val store = remember(context, serverStore) { serverStore ?: McpServerStore(context) }
@@ -138,9 +187,9 @@ internal fun McpDiscoveryPanel(
                     Text("MCP tools", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
                     Text(
-                        "Test a public HTTPS MCP 2026-07-28 endpoint. This is one unauthenticated " +
-                            "tools/list discovery. Tapping Discover " +
-                            "contacts the server, which can see your network address.",
+                        "Test a public HTTPS MCP 2026-07-28 endpoint. Tapping Discover contacts " +
+                            "the server, which can see your network address. A connected grant is " +
+                            "used only with its exact resource.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -148,34 +197,59 @@ internal fun McpDiscoveryPanel(
             item { McpSavedServerControls(state, store) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (state.outcome !is McpDiscoveryOutcome.AuthorizationRequired) {
+                        state.oauthNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("mcp_oauth_notice")) }
+                    }
+                    state.oauthGrant?.let { grant ->
+                        val valid = validatedMcpEndpoint(state.endpoint.trim())?.let { grant.isUsableFor(it) } == true
+                        Text(if (valid) "OAuth session connected (memory only)" else "OAuth session expired or rejected",
+                            modifier = Modifier.testTag("mcp_oauth_connection"))
+                        OutlinedButton(onClick = { state.reset() }, modifier = Modifier.testTag("mcp_oauth_disconnect")) {
+                            Text("Disconnect locally")
+                        }
+                        Text("Disconnect discards the local grant, not the remote authorization.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (state.outcome is McpDiscoveryOutcome.AuthorizationRequired) {
+                        OutlinedButton(onClick = { state.reset() }, enabled = !state.busy) { Text("Clear sign-in request") }
+                    }
                     Button(
                         onClick = click@{
                             // State changes synchronously, before Compose recomposes the disabled button.
                             if (state.busy) return@click
-                            state.reset()
+                            if (state.outcome is McpDiscoveryOutcome.AuthorizationRequired) return@click
+                            val grant = state.oauthGrant
+                            state.reset(keepAuthorization = true)
                             state.busy = true
                             val requestEpoch = ++state.epoch
                             val url = state.endpoint.trim()
                             val serverId = state.serverId ?: "preview"
                             state.outcome = null
                             state.job = scope.launch {
-                                val response = discovery?.invoke(url, serverId)
-                                    ?: transport.discoverChecked(url, serverId)
+                                val response = if (grant != null) transport.withAuthorization(grant)
+                                    .discoverChecked(url, serverId)
+                                else discovery?.invoke(url, serverId) ?: transport.discoverChecked(url, serverId)
                                 if (requestEpoch == state.epoch) {
-                                    state.outcome = response
-                                    state.discoveredEndpoint = if (response is McpDiscoveryOutcome.Success)
-                                        ais.tee.data.engine.validatedMcpEndpoint(url)?.toString() else null
+                                    if (response is McpDiscoveryOutcome.AuthorizationRequired) {
+                                        state.requireAuthorization(response.challenge, response.requestSent)
+                                    } else {
+                                        state.outcome = response
+                                        state.discoveredEndpoint = if (response is McpDiscoveryOutcome.Success)
+                                            validatedMcpEndpoint(url)?.toString() else null
+                                    }
                                     state.busy = false
                                     state.job = null
                                 }
                             }
                         },
-                        enabled = state.endpoint.isNotBlank() && !state.busy,
+                        enabled = state.endpoint.isNotBlank() && !state.busy &&
+                            state.outcome !is McpDiscoveryOutcome.AuthorizationRequired,
                         modifier = Modifier.testTag("mcp_discover"),
                     ) { Text(if (state.busy && state.outcome == null) "Discovering…" else "Discover tools") }
                     Text(
-                        "No account cookies, API keys, chats or local files are attached. " +
-                            "Manual tool calls require a separate review and confirmation.",
+                        "No provider cookies, API keys, chats or local files are attached. " +
+                            "An authorized MCP session sends only its scoped bearer grant. Manual calls require separate confirmation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -208,7 +282,7 @@ internal fun McpDiscoveryPanel(
                     }
                 }
                 is McpDiscoveryOutcome.AuthorizationRequired -> item {
-                    McpAuthorizationControls(state, response.challenge, scope, authInspector)
+                    McpAuthorizationControls(state, response.challenge, scope, authInspector, signIn)
                 }
                 is McpDiscoveryOutcome.Failure -> item {
                     Text(

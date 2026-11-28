@@ -5,19 +5,25 @@ import ais.tee.data.engine.McpAuthorizationFailure
 import ais.tee.data.engine.McpAuthorizationInspection
 import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.engine.McpDiscoveryOutcome
+import ais.tee.data.engine.McpOAuthResult
+import ais.tee.data.engine.McpOAuthSignIn
 import ais.tee.data.engine.validatedMcpEndpoint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @Composable
@@ -26,7 +32,9 @@ internal fun McpAuthorizationControls(
     challenge: McpAuthorizationChallenge,
     scope: CoroutineScope,
     inspector: McpAuthorizationInspector,
+    signIn: McpOAuthSignIn,
 ) {
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth().testTag("mcp_authorization"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Sign-in required", style = MaterialTheme.typography.titleMedium)
         Text("This server requires authorization. Check its public sign-in details before connecting.",
@@ -38,6 +46,8 @@ internal fun McpAuthorizationControls(
         OutlinedButton(onClick = {
             state.resourceInspection = null
             state.authorizationInspection = null
+            state.oauthClientId = ""
+            state.oauthNotice = null
             state.inspectAuthorization(challenge, scope, { inspector.inspectResource(challenge) }) {
                 state.resourceInspection = it
             }
@@ -54,6 +64,8 @@ internal fun McpAuthorizationControls(
                     Text(issuer, style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = {
                         state.authorizationInspection = null
+                        state.oauthClientId = ""
+                        state.oauthNotice = null
                         state.inspectAuthorization(challenge, scope, { inspector.inspectServer(resource, issuer) }) {
                             state.authorizationInspection = it
                         }
@@ -83,19 +95,45 @@ internal fun McpAuthorizationControls(
                         style = MaterialTheme.typography.bodySmall)
                     Text("Legacy dynamic registration: ${if (server.hasRegistrationEndpoint) "Advertised" else "Not advertised"}",
                         style = MaterialTheme.typography.bodySmall)
+                    if (!server.authorizationResponseIssuerRequired) {
+                        Text("This issuer does not advertise RFC 9207 response issuer binding. Browser sign-in is unavailable.",
+                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("mcp_oauth_issuer_warning"))
+                    }
+                    if (server.supportsS256 && server.authorizationResponseIssuerRequired &&
+                        state.resourceInspection is McpAuthorizationInspection.Found) {
+                        Text("Use a pre-registered public OAuth client. Its registration must allow a dynamic loopback port " +
+                            "at http://127.0.0.1:<port>/mcp/oauth/callback. Automatic client registration is not available.",
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(value = state.oauthClientId,
+                            onValueChange = { state.oauthClientId = it.take(2_048) },
+                            label = { Text("Public OAuth client ID (not a secret)") },
+                            singleLine = true, enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth().testTag("mcp_oauth_client_id"))
+                        Text("Review the issuer and scopes above. Sign-in opens your browser. No password or cookies are copied. " +
+                            "The grant stays in memory; no refresh or automatic tool call.",
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            state.startMcpOAuth(challenge, scope, signIn) { url -> launchAuthorization(context, url) }
+                        }, enabled = !state.busy && state.oauthClientId.isNotBlank() &&
+                            state.oauthClientId.none { it.isWhitespace() || it.isISOControl() },
+                            modifier = Modifier.testTag("mcp_oauth_sign_in")) { Text("Sign in with browser") }
+                    }
                 }
             }
             is McpAuthorizationInspection.Failed -> InspectionError(serverResult.reason)
             null -> Unit
         }
         if (state.busy) {
-            Text("Checking sign-in details…", style = MaterialTheme.typography.bodySmall)
+            Text(if (state.signingIn) "Waiting for browser sign-in…" else "Checking sign-in details…",
+                style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = state::cancelPending, modifier = Modifier.testTag("mcp_stop_auth_inspection")) {
-                Text("Stop checking")
+                Text(if (state.signingIn) "Cancel sign-in" else "Stop checking")
             }
         }
-        Text("Sign-in is not available in this preview. No account is connected and no tool call is retried.",
-            style = MaterialTheme.typography.bodySmall)
+        state.oauthNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("mcp_oauth_notice")) }
+        Text("No tool call is automatically retried after authorization.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -134,6 +172,80 @@ internal fun <T : Any> McpPreviewState.inspectAuthorization(
             )
         } finally {
             if (epoch == requestEpoch) {
+                busy = false
+                job = null
+            }
+        }
+    }
+}
+
+/** Explicit browser action; the exact challenge and inspected metadata must still be current. */
+internal fun McpPreviewState.startMcpOAuth(
+    challenge: McpAuthorizationChallenge,
+    scope: CoroutineScope,
+    signIn: McpOAuthSignIn,
+    launchBrowser: (String) -> Boolean,
+) {
+    val resource = (resourceInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
+    val server = (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
+    val clientId = oauthClientId
+    val target = validatedMcpEndpoint(endpoint.trim()) ?: return
+    fun current() = (outcome as? McpDiscoveryOutcome.AuthorizationRequired)?.challenge === challenge &&
+        validatedMcpEndpoint(endpoint.trim()) == target && validatedMcpEndpoint(challenge.endpoint) == target &&
+        (resourceInspection as? McpAuthorizationInspection.Found)?.metadata === resource &&
+        (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata === server &&
+        oauthClientId == clientId
+    if (busy || !current()) return
+    busy = true
+    signingIn = true
+    oauthNotice = null
+    val requestEpoch = ++epoch
+    job = scope.launch {
+        var attempt: McpOAuthSignIn.Attempt? = null
+        try {
+            withContext(Dispatchers.IO) {
+                attempt = signIn.start(target.toString(), resource, server, clientId)
+            }
+            if (epoch != requestEpoch || !current()) return@launch
+            val opened = attempt
+            if (opened == null) {
+                oauthNotice = "Unsupported OAuth client or sign-in metadata."
+                return@launch
+            }
+            oauthAttempt = opened
+            if (!launchBrowser(opened.authorizationUrl)) {
+                oauthNotice = "No browser available for sign-in."
+                return@launch
+            }
+            val result = opened.finish()
+            if (epoch != requestEpoch || !current()) {
+                (result as? McpOAuthResult.Connected)?.grant?.discard()
+                return@launch
+            }
+            when (result) {
+                is McpOAuthResult.Connected -> {
+                    oauthGrant?.discard()
+                    oauthGrant = result.grant
+                    lastOAuthChallenge = challenge.copy(scopes = resource.scopes, insufficientScope = false)
+                    outcome = null
+                    resourceInspection = null
+                    authorizationInspection = null
+                    oauthClientId = ""
+                    oauthNotice = "Connected. Discover tools to use this session."
+                }
+                McpOAuthResult.Denied -> oauthNotice = "Sign-in denied by the user."
+                McpOAuthResult.Failed -> oauthNotice = "Sign-in failed. Check the public client registration and issuer."
+                McpOAuthResult.TimedOut -> oauthNotice = "Sign-in timed out."
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { // skipcq: KT-W1064
+            if (epoch == requestEpoch && current()) oauthNotice = "Could not complete browser sign-in."
+        } finally {
+            attempt?.close()
+            if (epoch == requestEpoch) {
+                oauthAttempt = null
+                signingIn = false
                 busy = false
                 job = null
             }

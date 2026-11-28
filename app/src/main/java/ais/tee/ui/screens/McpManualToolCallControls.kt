@@ -32,7 +32,7 @@ internal fun McpManualToolCallControls(
             modifier = Modifier.testTag("mcp_parameter_header_error"))
     }
     Text("Each call needs confirmation. JSON syntax and mapped header values are checked; " +
-        "server validates the full schema. Authentication is not supported in this preview.",
+        "server validates the full schema.",
         style = MaterialTheme.typography.bodySmall)
     if (state.calling) {
         Text("Calling tool…")
@@ -59,6 +59,10 @@ internal fun McpManualToolCallControls(
                             modifier = Modifier.testTag("mcp_review_parameter_headers"))
                         Text("Header values may be visible to network intermediaries. Do not include secrets.",
                             color = MaterialTheme.colorScheme.error)
+                    }
+                    if (state.oauthGrant != null) {
+                        Text("The scoped MCP bearer grant is attached only while valid. If expired, nothing is sent.",
+                            modifier = Modifier.testTag("mcp_review_oauth_grant"))
                     }
                     Text("May change remote data or incur costs. No account cookies, API keys or local files " +
                         "are attached. Stopping the request cannot undo remote actions.")
@@ -89,12 +93,15 @@ private fun McpManualCallResult(outcome: McpToolCallOutcome) {
             Text(output.take(4_000) + if (output.length > 4_000) "\n… Preview truncated" else "",
                 modifier = Modifier.testTag("mcp_call_output"))
         }
+        is McpToolCallOutcome.AuthorizationRequired -> Text(
+            if (outcome.requestSent) "Authorization required. No automatic retry." else "Authorization expired. Nothing sent.",
+            modifier = Modifier.testTag("mcp_call_status"))
         is McpToolCallOutcome.Failure -> Text(
             when (outcome.reason) {
                 McpToolCallFailure.DENIED -> "Call denied. Nothing sent."
                 McpToolCallFailure.BLOCKED -> "Review expired or request unsupported. Nothing sent."
                 McpToolCallFailure.AUTHORIZATION_REQUIRED ->
-                    "Server requires sign-in. Authenticated calls are not available yet."
+                    "Authorization required. No automatic retry."
                 McpToolCallFailure.CANCELLED -> "Request stopped locally."
                 else -> "Result unknown: no supported response. The server may have acted. " +
                     "Trying again can duplicate remote changes."
@@ -144,7 +151,10 @@ internal fun McpPreviewState.executeCall(
             val response = caller(review)
             if (requestEpoch == epoch) {
                 callOutcome = response
-                if (response is McpToolCallOutcome.Failure && response.reason != McpToolCallFailure.BLOCKED &&
+                if (response is McpToolCallOutcome.AuthorizationRequired) {
+                    if (response.requestSent) callUncertain = true
+                    requireAuthorization(response.challenge, response.requestSent)
+                } else if (response is McpToolCallOutcome.Failure && response.reason != McpToolCallFailure.BLOCKED &&
                     response.reason != McpToolCallFailure.DENIED) callUncertain = true
             }
         } catch (cancelled: CancellationException) {

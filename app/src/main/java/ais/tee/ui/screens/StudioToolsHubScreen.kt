@@ -39,7 +39,7 @@ fun SkillsBrowserScreen(viewModel: StudioViewModel) {
     val stateHolder = rememberSaveableStateHolder()
     val mcpPreview = remember { McpPreviewState() }
     DisposableEffect(mcpPreview) {
-        onDispose { mcpPreview.cancelPending() }
+        onDispose { mcpPreview.reset() }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

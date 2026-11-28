@@ -3,6 +3,7 @@ package ais.tee.ui.screens
 import ais.tee.data.engine.*
 import ais.tee.data.model.McpProtectedResourceMetadata
 import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -57,6 +58,23 @@ class McpAuthorizationStateTest {
         assertEquals(1, requests)
         assertFalse(state.busy)
         assertNull(state.job)
+    }
+
+    @Test fun discoveryResetKeepsGrantButServerSwitchAndDisconnectDiscardIt() {
+        for (switch in listOf(true, false)) {
+            val state = McpPreviewState().apply { this.endpoint = this@McpAuthorizationStateTest.endpoint }
+            val target = endpoint.toHttpUrl()
+            val grant = requireNotNull(McpOAuthGrant.fromResponse(target,
+                """{"access_token":"example-token","token_type":"Bearer","expires_in":120}""", System.nanoTime(), System::nanoTime))
+            state.oauthGrant = grant
+            state.reset(keepAuthorization = true)
+            assertSame(grant, state.oauthGrant)
+            assertTrue(grant.isUsableFor(target))
+            if (switch) state.newServer() else state.reset()
+            assertNull(state.oauthGrant)
+            assertFalse(grant.isUsableFor(target))
+            assertNull(state.outcome)
+        }
     }
 
     @Test fun synchronousCallbackFailureIsSanitized() {

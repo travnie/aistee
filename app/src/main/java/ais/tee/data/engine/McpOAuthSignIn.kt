@@ -1,0 +1,204 @@
+package ais.tee.data.engine
+
+import ais.tee.data.model.McpAuthorizationServerMetadata
+import ais.tee.data.model.McpProtectedResourceMetadata
+import ais.tee.data.security.OAuthLoopback
+import android.os.SystemClock
+import java.io.Closeable
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.Request
+import okhttp3.Response
+import kotlin.coroutines.resume
+
+private const val TOKEN_BYTES = 65_536
+private const val MAX_SESSION_SECONDS = 3_600L
+private const val DEFAULT_SESSION_SECONDS = 900L
+private val bearerToken = Regex("^[A-Za-z0-9._~+/-]+={0,}$")
+
+/** Volatile, exact-resource bearer grant. Never persisted, exported, or shared with providers. */
+internal class McpOAuthGrant private constructor(
+    private val resource: HttpUrl,
+    private val token: String,
+    private val expiresAtNanos: Long,
+    private val clock: () -> Long,
+) {
+    private val discarded = AtomicBoolean(false)
+
+    fun isUsableFor(endpoint: HttpUrl, nowNanos: Long = clock()): Boolean =
+        !discarded.get() && endpoint == resource && expiresAtNanos - nowNanos > 0
+
+    fun authorizationFor(endpoint: HttpUrl, nowNanos: Long = clock()): String? =
+        if (isUsableFor(endpoint, nowNanos)) "Bearer $token" else null
+
+    fun discard() { discarded.set(true) }
+
+    override fun toString() = "McpOAuthGrant(redacted)"
+
+    companion object {
+        fun fromResponse(resource: HttpUrl, raw: String, startedAtNanos: Long,
+                         clock: () -> Long = SystemClock::elapsedRealtimeNanos): McpOAuthGrant? {
+            if (raw.length > TOKEN_BYTES || !hasSafeMcpJsonDepth(raw, 16)) return null
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+            if ("error" in obj) return null
+            val token = (obj["access_token"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?.takeIf { it.length in 1..8_192 && bearerToken.matches(it) } ?: return null
+            val type = (obj["token_type"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+            if (!type.equals("Bearer", ignoreCase = true)) return null
+            val seconds = obj["expires_in"]?.let {
+                (it as? JsonPrimitive)?.takeUnless { value -> value.isString }?.longOrNull
+                    ?.takeIf { value -> value > 0 } ?: return null
+            } ?: DEFAULT_SESSION_SECONDS
+            // Local cap even if the server offers a longer/unspecified lifetime. No refresh.
+            return McpOAuthGrant(resource, token, startedAtNanos + seconds.coerceAtMost(MAX_SESSION_SECONDS) * 1_000_000_000L, clock)
+        }
+    }
+}
+
+internal sealed interface McpOAuthResult {
+    class Connected(val grant: McpOAuthGrant) : McpOAuthResult {
+        override fun toString() = "McpOAuthResult.Connected(redacted)"
+    }
+    data object Denied : McpOAuthResult
+    data object Failed : McpOAuthResult
+    data object TimedOut : McpOAuthResult
+}
+
+/** Isolated public-HTTPS token exchange. No redirect, retry, cookies, or persisted refresh token. */
+internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcpHttpClient(),
+                                    private val clock: () -> Long = SystemClock::elapsedRealtimeNanos) {
+    suspend fun complete(pending: McpOAuthPending, callbackUrl: String): McpOAuthResult {
+        currentCoroutineContext().ensureActive()
+        val request = pending.takeExchangeRequest(callbackUrl) ?: return McpOAuthResult.Failed
+        val started = clock()
+        return withTimeoutOrNull(25_000L) {
+            val grant = requestGrant(request, pending.resource, started)
+            if (grant == null || grant.authorizationFor(pending.resource) == null) McpOAuthResult.Failed
+            else McpOAuthResult.Connected(grant)
+        } ?: McpOAuthResult.TimedOut
+    }
+
+    private suspend fun requestGrant(request: Request, resource: HttpUrl, started: Long): McpOAuthGrant? =
+        suspendCancellableCoroutine { continuation ->
+            try {
+                val call = calls.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val grant = runCatching {
+                            response.use {
+                                if (it.code != 200) return@use null
+                                val body = it.body ?: return@use null
+                                val mime = body.contentType() ?: return@use null
+                                if (mime.type != "application" || mime.subtype != "json") return@use null
+                                val stream = body.byteStream()
+                                val bytes = ByteArray(TOKEN_BYTES + 1)
+                                var size = 0
+                                while (size < bytes.size) {
+                                    val n = stream.read(bytes, size, bytes.size - size)
+                                    if (n == -1) break
+                                    size += n
+                                }
+                                if (size > TOKEN_BYTES) return@use null
+                                val text = Charsets.UTF_8.newDecoder()
+                                    .onMalformedInput(CodingErrorAction.REPORT)
+                                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                                    .decode(ByteBuffer.wrap(bytes, 0, size)).toString()
+                                McpOAuthGrant.fromResponse(resource, text, started, clock)
+                            }
+                        }.getOrNull()
+                        if (continuation.isActive) continuation.resume(grant)
+                    }
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+}
+
+/** Browser attempt, scoped to one caller. Cancellation closes the listener and discards late grants. */
+internal class McpOAuthSignIn(private val exchange: McpOAuthTokenExchange = McpOAuthTokenExchange()) {
+    fun start(
+        endpoint: String,
+        resource: McpProtectedResourceMetadata,
+        server: McpAuthorizationServerMetadata,
+        clientId: String,
+    ): Attempt? {
+        val listener = OAuthLoopback.open()
+        return try {
+            val pending = McpOAuthPending.prepare(endpoint, resource, server, clientId, listener.port)
+            if (pending == null) {
+                listener.close()
+                null
+            } else Attempt(listener, pending, exchange)
+        } catch (error: Exception) {
+            listener.close()
+            throw error
+        }
+    }
+
+    internal class Attempt(
+        private val listener: OAuthLoopback,
+        private val pending: McpOAuthPending,
+        private val exchange: McpOAuthTokenExchange,
+    ) : Closeable {
+        val authorizationUrl: String get() = pending.authorizationUrl
+        private val closed = AtomicBoolean(false)
+        private val started = AtomicBoolean(false)
+
+        suspend fun finish(): McpOAuthResult {
+            if (closed.get() || !started.compareAndSet(false, true)) return McpOAuthResult.Failed
+            val callback = await()
+            if (closed.get()) return McpOAuthResult.Failed
+            val result = when (callback) {
+                is OAuthLoopback.Outcome.Received -> exchange.complete(pending, callback.callbackUrl)
+                OAuthLoopback.Outcome.Denied -> McpOAuthResult.Denied
+                OAuthLoopback.Outcome.TimedOut -> McpOAuthResult.TimedOut
+                else -> McpOAuthResult.Failed
+            }
+            if (closed.get()) {
+                (result as? McpOAuthResult.Connected)?.grant?.discard()
+                return McpOAuthResult.Failed
+            }
+            return result
+        }
+
+        private suspend fun await(): OAuthLoopback.Outcome? = suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { close() }
+            Dispatchers.IO.dispatch(continuation.context, Runnable {
+                val outcome = runCatching {
+                    listener.await(MCP_OAUTH_CALLBACK_PATH, 300_000L, pending::inspectCallback)
+                }.getOrNull()
+                if (continuation.isActive) continuation.resume(outcome)
+            })
+        }
+
+        override fun close() {
+            closed.set(true)
+            listener.close()
+        }
+
+        override fun toString() = "McpOAuthSignIn.Attempt(redacted)"
+    }
+}

@@ -164,7 +164,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /** Custom Tab, falling back to any browser; never a WebView. */
-private fun launchAuthorization(context: Context, url: String): Boolean {
+internal fun launchAuthorization(context: Context, url: String): Boolean {
     val uri = Uri.parse(url)
     return try {
         CustomTabsIntent.Builder()
