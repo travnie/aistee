@@ -103,7 +103,7 @@ internal fun McpAuthorizationControls(
                     if (server.supportsS256 && server.authorizationResponseIssuerRequired &&
                         state.resourceInspection is McpAuthorizationInspection.Found) {
                         Text("Use a pre-registered public OAuth client. Its registration must allow a dynamic loopback port " +
-                            "at http://127.0.0.1:<port>/mcp/oauth/callback. Automatic client registration is not available.",
+                            "at http://127.0.0.1:<port>/mcp/oauth/callback.",
                             style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(value = state.oauthClientId,
                             onValueChange = { state.oauthClientId = it.take(2_048) },
@@ -118,6 +118,22 @@ internal fun McpAuthorizationControls(
                         }, enabled = !state.busy && state.oauthClientId.isNotBlank() &&
                             state.oauthClientId.none { it.isWhitespace() || it.isISOControl() },
                             modifier = Modifier.testTag("mcp_oauth_sign_in")) { Text("Sign in with browser") }
+                        if (server.hasRegistrationEndpoint && server.registrationEndpoint != null) {
+                            Text("Legacy dynamic registration: ${server.registrationEndpoint}",
+                                style = MaterialTheme.typography.bodySmall)
+                            Text("Use only if you do not have a registered client. Creates a public client at the issuer " +
+                                "and then opens the browser. Cancellation or failure may leave that remote client registered. " +
+                                "Only the public client ID is kept in this sign-in form for retry; no registration credentials are saved.",
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = {
+                                state.startMcpOAuth(challenge, scope, signIn, dynamicRegistration = true) { url ->
+                                    launchAuthorization(context, url)
+                                }
+                            }, enabled = !state.busy && state.oauthClientId.isBlank(),
+                                modifier = Modifier.testTag("mcp_oauth_register_sign_in")) {
+                                Text("Register public client and sign in")
+                            }
+                        }
                     }
                 }
             }
@@ -125,7 +141,11 @@ internal fun McpAuthorizationControls(
             null -> Unit
         }
         if (state.busy) {
-            Text(if (state.signingIn) "Waiting for browser sign-in…" else "Checking sign-in details…",
+            Text(when {
+                state.registeringClient -> "Registering public client…"
+                state.signingIn -> "Waiting for browser sign-in…"
+                else -> "Checking sign-in details…"
+            },
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = state::cancelPending, modifier = Modifier.testTag("mcp_stop_auth_inspection")) {
                 Text(if (state.signingIn) "Cancel sign-in" else "Stop checking")
@@ -184,33 +204,47 @@ internal fun McpPreviewState.startMcpOAuth(
     challenge: McpAuthorizationChallenge,
     scope: CoroutineScope,
     signIn: McpOAuthSignIn,
+    dynamicRegistration: Boolean = false,
     launchBrowser: (String) -> Boolean,
 ) {
     val resource = (resourceInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
     val server = (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
     val clientId = oauthClientId
+    var expectedClientId = clientId
+    if (dynamicRegistration && (clientId.isNotBlank() || !server.hasRegistrationEndpoint ||
+            server.registrationEndpoint == null)) return
     val target = validatedMcpEndpoint(endpoint.trim()) ?: return
     fun current() = (outcome as? McpDiscoveryOutcome.AuthorizationRequired)?.challenge === challenge &&
         validatedMcpEndpoint(endpoint.trim()) == target && validatedMcpEndpoint(challenge.endpoint) == target &&
         (resourceInspection as? McpAuthorizationInspection.Found)?.metadata === resource &&
         (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata === server &&
-        oauthClientId == clientId
+        oauthClientId == expectedClientId
     if (busy || !current()) return
     busy = true
     signingIn = true
+    registeringClient = dynamicRegistration
     oauthNotice = null
     val requestEpoch = ++epoch
     job = scope.launch {
         var attempt: McpOAuthSignIn.Attempt? = null
         try {
             withContext(Dispatchers.IO) {
-                attempt = signIn.start(target.toString(), resource, server, clientId)
+                attempt = if (dynamicRegistration) signIn.startRegistered(target.toString(), resource, server)
+                    else signIn.start(target.toString(), resource, server, clientId)
             }
             if (epoch != requestEpoch || !current()) return@launch
+            registeringClient = false
             val opened = attempt
             if (opened == null) {
-                oauthNotice = "Unsupported OAuth client or sign-in metadata."
+                oauthNotice = if (dynamicRegistration)
+                    "Registration failed or was rejected. A remote client may already exist. Use a registered public client ID or check the issuer."
+                else "Unsupported OAuth client or sign-in metadata."
                 return@launch
+            }
+            opened.registeredClientId?.let { id ->
+                // RFC 8252 loopback registration permits a new port on retry. Keep only public ID.
+                expectedClientId = id
+                oauthClientId = id
             }
             oauthAttempt = opened
             if (!launchBrowser(opened.authorizationUrl)) {
@@ -240,12 +274,15 @@ internal fun McpPreviewState.startMcpOAuth(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { // skipcq: KT-W1064
-            if (epoch == requestEpoch && current()) oauthNotice = "Could not complete browser sign-in."
+            if (epoch == requestEpoch && current()) oauthNotice = if (dynamicRegistration)
+                "Could not complete sign-in. A remote client may already exist."
+            else "Could not complete browser sign-in."
         } finally {
             attempt?.close()
             if (epoch == requestEpoch) {
                 oauthAttempt = null
                 signingIn = false
+                registeringClient = false
                 busy = false
                 job = null
             }

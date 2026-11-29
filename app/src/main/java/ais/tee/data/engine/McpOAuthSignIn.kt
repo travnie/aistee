@@ -138,7 +138,30 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
 }
 
 /** Browser attempt, scoped to one caller. Cancellation closes the listener and discards late grants. */
-internal class McpOAuthSignIn(private val exchange: McpOAuthTokenExchange = McpOAuthTokenExchange()) {
+internal class McpOAuthSignIn(
+    private val exchange: McpOAuthTokenExchange = McpOAuthTokenExchange(),
+    private val registration: McpOAuthRegistration = McpOAuthRegistration(),
+) {
+    /** Explicit DCR action; keep the registered callback bound to the same live listener. */
+    suspend fun startRegistered(
+        endpoint: String,
+        resource: McpProtectedResourceMetadata,
+        server: McpAuthorizationServerMetadata,
+    ): Attempt? {
+        val listener = OAuthLoopback.open()
+        var transferred = false
+        try {
+            // Validate the complete OAuth binding before a side-effecting registration POST.
+            if (McpOAuthPending.prepare(endpoint, resource, server, "registration-preflight", listener.port) == null) return null
+            val clientId = registration.register(server, listener.port, resource.scopes) ?: return null
+            currentCoroutineContext().ensureActive()
+            val pending = McpOAuthPending.prepare(endpoint, resource, server, clientId, listener.port) ?: return null
+            return Attempt(listener, pending, exchange, registeredClientId = clientId).also { transferred = true }
+        } finally {
+            if (!transferred) listener.close()
+        }
+    }
+
     fun start(
         endpoint: String,
         resource: McpProtectedResourceMetadata,
@@ -162,6 +185,7 @@ internal class McpOAuthSignIn(private val exchange: McpOAuthTokenExchange = McpO
         private val listener: OAuthLoopback,
         private val pending: McpOAuthPending,
         private val exchange: McpOAuthTokenExchange,
+        val registeredClientId: String? = null,
     ) : Closeable {
         val authorizationUrl: String get() = pending.authorizationUrl
         private val closed = AtomicBoolean(false)

@@ -23,7 +23,7 @@ fun McpToolCatalog.callDecision(
 
 /** Bounded strict JSON object. Never silently truncate an argument or accept bare literals. */
 fun parseMcpArguments(raw: String): JsonObject? {
-    if (raw.length > MAX_MCP_ARGUMENT_CHARS || !hasBoundedMcpArgumentDepth(raw)) return null
+    if (raw.length > MAX_MCP_ARGUMENT_CHARS || !hasBoundedMcpJsonDepth(raw, 24)) return null
     val parsed = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
     return parsed.takeIf { validJsonLiterals(it) }
 }
@@ -34,7 +34,8 @@ private fun validJsonLiterals(value: JsonElement): Boolean = when (value) {
     is JsonPrimitive -> value.isString || jsonLiteral.matches(value.content)
 }
 
-private fun hasBoundedMcpArgumentDepth(raw: String): Boolean {
+/** Bound nesting before parsing untrusted JSON. */
+fun hasBoundedMcpJsonDepth(raw: String, maxDepth: Int): Boolean {
     var depth = 0
     var quoted = false
     var escaped = false
@@ -47,7 +48,7 @@ private fun hasBoundedMcpArgumentDepth(raw: String): Boolean {
             }
         } else when (char) {
             '"' -> quoted = true
-            '{', '[' -> if (++depth > 24) return false
+            '{', '[' -> if (++depth > maxDepth) return false
             '}', ']' -> if (--depth < 0) return false
         }
     }

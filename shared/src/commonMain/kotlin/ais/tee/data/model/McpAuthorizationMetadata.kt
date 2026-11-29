@@ -18,6 +18,7 @@ data class McpAuthorizationServerMetadata(
     val supportsClientMetadata: Boolean,
     val hasRegistrationEndpoint: Boolean,
     val authorizationResponseIssuerRequired: Boolean = false,
+    val registrationEndpoint: String? = null,
 ) {
     override fun toString(): String = "McpAuthorizationServerMetadata(redacted)"
 }

@@ -56,6 +56,7 @@ internal class McpPreviewState {
     var oauthNotice by mutableStateOf<String?>(null)
     var oauthClientId by mutableStateOf("")
     var signingIn by mutableStateOf(false)
+    var registeringClient by mutableStateOf(false)
     var selectedTool by mutableStateOf<String?>(null)
     var copiedTool by mutableStateOf<String?>(null)
     var draftArguments by mutableStateOf("{}")
@@ -86,8 +87,10 @@ internal class McpPreviewState {
 
     fun cancelPending() {
         epoch++
-        if (signingIn) oauthNotice = "Sign-in stopped. Any remote authorization may need revocation at the issuer."
+        if (registeringClient) oauthNotice = "Registration stopped. A remote client may already exist."
+        else if (signingIn) oauthNotice = "Sign-in stopped. Any remote authorization may need revocation at the issuer."
         signingIn = false
+        registeringClient = false
         oauthAttempt?.close()
         oauthAttempt = null
         if (calling) {
