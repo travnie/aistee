@@ -9,6 +9,8 @@ import ais.tee.ui.screens.StudioPluginPackageReviewDialog
 import ais.tee.ui.theme.AisteeTheme
 import android.app.Application
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -32,6 +34,10 @@ class StudioPluginReviewScreenshotTest {
     fun compact() = render("studio_plugin_compact")
 
     @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun compactWithLargeText() = render("studio_plugin_compact_font150", fontScale = 1.5f)
+
+    @Test
     @Config(qualifiers = "w610dp-h500dp-xxhdpi")
     fun medium() = render("studio_plugin_medium")
 
@@ -39,7 +45,7 @@ class StudioPluginReviewScreenshotTest {
     @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun expanded() = render("studio_plugin_expanded")
 
-    private fun render(name: String) {
+    private fun render(name: String, fontScale: Float = 1f) {
         val skill = AgentSkillDraftFactory.create("helper", "Help when asked", "# Instructions\nHelp.")
         val draft = StudioPackageBuilder.createPlugin(
             "sample", "Sample plugin", listOf(skill),
@@ -47,17 +53,20 @@ class StudioPluginReviewScreenshotTest {
         )
         var exported: StudioPackageFiles? = null
         compose.setContent {
-            AisteeTheme(darkTheme = true) {
-                var host by remember { mutableStateOf(StudioPackageHost.PORTABLE) }
-                StudioPluginPackageReviewDialog(
-                    draft = draft,
-                    host = host,
-                    onHostChanged = { host = it },
-                    preparing = false,
-                    canExport = true,
-                    onDismiss = {},
-                    onExport = { exported = it },
-                )
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
+                AisteeTheme(darkTheme = true) {
+                    var host by remember { mutableStateOf(StudioPackageHost.PORTABLE) }
+                    StudioPluginPackageReviewDialog(
+                        draft = draft,
+                        host = host,
+                        onHostChanged = { host = it },
+                        preparing = false,
+                        canExport = true,
+                        onDismiss = {},
+                        onExport = { exported = it },
+                    )
+                }
             }
         }
         compose.onNodeWithTag("studio_export_codex").performScrollTo().assertIsDisplayed().performClick()
