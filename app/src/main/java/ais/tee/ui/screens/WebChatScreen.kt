@@ -401,14 +401,6 @@ internal fun WebChatScreen(
     LaunchedEffect(isActive) {
         if (!isActive) drawerState.close()
     }
-    // Opening the drawer leaves its search field focused, so the keyboard covers the provider
-    // list. Searching starts when the field is tapped.
-    LaunchedEffect(drawerState.currentValue) {
-        if (drawerState.currentValue == DrawerValue.Open) {
-            focusManager.clearFocus(force = true)
-            keyboard?.hide()
-        }
-    }
 
     fun bumpWebViewInstance(service: WebAiService) {
         webViewInstanceRevisions[service] = (webViewInstanceRevisions[service] ?: 0) + 1
