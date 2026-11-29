@@ -41,3 +41,13 @@ SPLais/tee/ui/screens/BrowserTabResult;-><clinit>()V
 SPLais/tee/ui/screens/BrowserTabResult;-><init>(Ljava/lang/String;I)V
 SPLais/tee/ui/screens/BrowserTabResult;->values()[Lais/tee/ui/screens/BrowserTabResult;
 PLais/tee/ui/screens/ComposableSingletons$ChatScreenKt;->getLambda$-776656403$app()Lkotlin/jvm/functions/Function2;
+PLais/tee/data/model/AiBrandMark;->$values()[Lais/tee/data/model/AiBrandMark;
+PLais/tee/data/model/AiBrandMark;-><clinit>()V
+PLais/tee/data/model/AiBrandMark;-><init>(Ljava/lang/String;I)V
+PLais/tee/data/model/AiBrandMark;->values()[Lais/tee/data/model/AiBrandMark;
+PLais/tee/data/model/AiBrandMarkKt$WhenMappings;-><clinit>()V
+PLais/tee/data/model/AiBrandMarkKt;->brandMark(Lais/tee/data/model/AiProvider;)Lais/tee/data/model/AiBrandMark;
+PLais/tee/data/model/AiBrandMarkKt;->brandMark(Lais/tee/data/model/WebAiService;)Lais/tee/data/model/AiBrandMark;
+PLais/tee/ui/components/AiBrandIconKt$WhenMappings;-><clinit>()V
+PLais/tee/ui/components/AiBrandIconKt;->AiBrandIcon-cf5BqRc(Lais/tee/data/model/AiBrandMark;Landroidx/compose/ui/Modifier;JLjava/lang/String;Landroidx/compose/runtime/Composer;II)V
+PLais/tee/ui/components/AiBrandIconKt;->brandMarkDrawable(Lais/tee/data/model/AiBrandMark;)Ljava/lang/Integer;

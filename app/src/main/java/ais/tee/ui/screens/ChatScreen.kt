@@ -5,6 +5,9 @@ import ais.tee.data.document.MarkdownDocumentFileAccess
 import ais.tee.data.document.MarkdownTable
 import ais.tee.data.document.MarkdownWorkspaceRecoveryStore
 import ais.tee.data.model.AiProvider
+import ais.tee.data.model.brandMark
+import ais.tee.data.model.modelBrandMark
+import ais.tee.ui.components.AiBrandIcon
 import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.MAX_NATIVE_STAR_NOTE_CHARS
@@ -85,7 +88,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -1097,9 +1099,8 @@ private fun NativeChatDetailPane(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = getProviderIcon(provider),
-                                            contentDescription = null,
+                                        AiBrandIcon(
+                                            mark = provider.brandMark(),
                                             tint = if (isSelected) providerColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(14.dp),
                                         )
@@ -1158,6 +1159,10 @@ private fun NativeChatDetailPane(
                                 .clickable { showModelMenu = true }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         ) {
+                            AiBrandIcon(
+                                mark = modelBrandMark(uiState.selectedChatModel),
+                                modifier = Modifier.size(14.dp),
+                            )
                             Text(
                                 text = "Model: ${uiState.selectedChatModel.ifBlank { "No models" }}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1197,6 +1202,9 @@ private fun NativeChatDetailPane(
                                             showModelMenu = false
                                         },
                                         leadingIcon = {
+                                            AiBrandIcon(modelBrandMark(model), modifier = Modifier.size(20.dp))
+                                        },
+                                        trailingIcon = {
                                             if (uiState.selectedChatModel == model) {
                                                 Icon(
                                                     Icons.Default.Check,
@@ -1859,9 +1867,8 @@ fun ChatMessageItem(
                         .background(providerColor.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = getProviderIcon(provider),
-                        contentDescription = null,
+                    AiBrandIcon(
+                        mark = provider.brandMark(),
                         tint = providerColor,
                         modifier = Modifier.size(12.dp),
                     )
@@ -2619,22 +2626,6 @@ fun getProviderColor(provider: AiProvider): Color {
         AiProvider.VERCEL -> Color(0xFF334155)
         AiProvider.CUSTOM -> Color(0xFF0F766E)
         AiProvider.ALL -> Color(0xFF8B5CF6)
-    }
-}
-
-fun getProviderIcon(provider: AiProvider): ImageVector {
-    return when (provider) {
-        AiProvider.GEMINI -> Icons.Default.AutoAwesome
-        AiProvider.CHATGPT -> Icons.Default.SmartToy
-        AiProvider.CLAUDE -> Icons.Default.Flare
-        AiProvider.DEEPSEEK -> Icons.Default.Psychology
-        AiProvider.KIMI -> Icons.Default.ElectricBolt
-        AiProvider.MISTRAL -> Icons.Default.FlashOn
-        AiProvider.OPENROUTER -> Icons.Default.Route
-        AiProvider.AIHUBMIX -> Icons.Default.Cloud
-        AiProvider.VERCEL -> Icons.Default.Cloud
-        AiProvider.CUSTOM -> Icons.Default.Dns
-        AiProvider.ALL -> Icons.Default.Hub
     }
 }
 
