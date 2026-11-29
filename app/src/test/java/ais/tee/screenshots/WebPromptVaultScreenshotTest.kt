@@ -5,6 +5,11 @@ import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.ProjectLibraryAssetKind
 import ais.tee.data.model.WebAiService
+import ais.tee.data.document.ExternalPromptVaultAdapters
+import ais.tee.data.document.PortablePrompt
+import ais.tee.ui.screens.PromptBulkExportState
+import ais.tee.ui.screens.rememberPromptBulkExportState
+import ais.tee.ui.viewmodel.PortablePromptBackupDraft
 import ais.tee.ui.screens.WebPromptVaultDialog
 import ais.tee.ui.theme.AisteeTheme
 import android.app.Application
@@ -14,6 +19,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +28,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +42,34 @@ import org.robolectric.annotation.GraphicsMode
 class WebPromptVaultScreenshotTest {
     @get:Rule val compose = createComposeRule()
     private val prompt = "Be concise, cite your sources, and preserve the full context."
+
+    @Test
+    fun restoredPendingExportCannotUseARebuiltSnapshot() {
+        val tester = StateRestorationTester(compose)
+        lateinit var state: PromptBulkExportState
+        val format = "bare-prompt-array"
+        val document = requireNotNull(ExternalPromptVaultAdapters.encode(
+            listOf(PortablePrompt.fromLibrary("Saved", prompt)), format, 4096,
+        ))
+        tester.setContent { state = rememberPromptBulkExportState() }
+        compose.runOnIdle {
+            state.format = format
+            state.draft = PortablePromptBackupDraft(document, 1, 0)
+        }
+        tester.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            assertEquals(format, state.format)
+            assertNull(state.take())
+            assertNull(state.format)
+            assertNull(state.draft)
+        }
+        compose.runOnIdle {
+            state.format = format
+            state.draft = PortablePromptBackupDraft(document, 1, 0)
+            assertEquals(document.text, state.take()?.document?.text)
+            assertNull(state.take())
+        }
+    }
 
     @Test
     @Config(qualifiers = "w400dp-h800dp-xxhdpi")

@@ -15,6 +15,7 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,29 @@ internal fun promptBackupExportMessage(exported: Int, omitted: Int): String =
     if (omitted == 0) "Exported $exported prompts as JSON."
     else "Exported $exported prompts as JSON. $omitted unreadable or non-portable left out."
 
+/** Only the pending format survives recreation; never place prompt bodies in saved state. */
+internal class PromptBulkExportState(
+    formatState: MutableState<String?>,
+    draftState: MutableState<PortablePromptBackupDraft?>,
+) {
+    var format by formatState
+    var draft by draftState
+
+    fun take(): PortablePromptBackupDraft? {
+        val retained = if (format == null) null else draft
+        format = null
+        draft = null
+        return retained
+    }
+}
+
+@Composable
+internal fun rememberPromptBulkExportState(): PromptBulkExportState {
+    val format = rememberSaveable { mutableStateOf<String?>(null) }
+    val draft = remember { mutableStateOf<PortablePromptBackupDraft?>(null) }
+    return remember(format, draft) { PromptBulkExportState(format, draft) }
+}
+
 @Composable
 internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebPromptVaultTransfer {
     val context = LocalContext.current.applicationContext
@@ -58,8 +82,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     var busy by remember { mutableStateOf(false) }
     var exportAssetId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportRevision by rememberSaveable { mutableStateOf<Long?>(null) }
-    var pendingExportFormat by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingBackup by remember { mutableStateOf<PortablePromptBackupDraft?>(null) }
+    val bulkExport = rememberPromptBulkExportState()
 
     fun transfer(fallback: String, operation: suspend () -> String?) {
         busy = true
@@ -135,28 +158,24 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     val exportAllLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        val format = pendingExportFormat
-        pendingExportFormat = null
-        val retained = pendingBackup
-        pendingBackup = null
+        val retained = bulkExport.take()
         if (uri != null) {
             transfer("Could not export prompt backup.") {
                 // Never rebuild a lost snapshot from a potentially changed Library.
-                val draft = if (format == null) null else retained
-                if (draft == null) {
+                if (retained == null) {
                     // Never leave the freshly created destination empty.
                     runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
                     "Export snapshot expired. Start the export again."
                 } else {
-                    TextDocumentFileAccess.export(context, uri, draft.document)
-                    promptBackupExportMessage(draft.exported, draft.omitted)
+                    TextDocumentFileAccess.export(context, uri, retained.document)
+                    promptBackupExportMessage(retained.exported, retained.omitted)
                 }
             }
         }
     }
 
     return WebPromptVaultTransfer(
-        busy = busy || exportAssetId != null || pendingExportFormat != null,
+        busy = busy || exportAssetId != null || bulkExport.format != null,
         importPrompt = {
             try {
                 importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
@@ -165,7 +184,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
             }
         },
         exportPrompt = { asset ->
-            if (!busy && exportAssetId == null && pendingExportFormat == null) {
+            if (!busy && exportAssetId == null && bulkExport.format == null) {
                 transfer("Could not prepare prompt JSON.") {
                     if (prepareExport(asset.id, asset.revision) == null) {
                         "Prompt changed, is unreadable, or exceeds the JSON size limit."
@@ -190,15 +209,15 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
             }
         },
         exportAllPrompts = { externalAdapterId ->
-            if (!busy && exportAssetId == null && pendingExportFormat == null) {
+            if (!busy && exportAssetId == null && bulkExport.format == null) {
                 transfer("Could not prepare prompt backup.") {
                     // Pre-check so a failed backup never leaves an empty file behind.
                     val draft = viewModel.preparePortablePromptBackup(TextDocumentFileAccess.MAX_DOCUMENT_BYTES, externalAdapterId)
                     if (draft == null) {
                         "No portable prompts, more than ${PortablePromptBackup.MAX_PROMPTS}, or over the JSON size limit."
                     } else {
-                        pendingBackup = draft
-                        pendingExportFormat = externalAdapterId ?: PortablePromptBackup.KIND
+                        bulkExport.draft = draft
+                        bulkExport.format = externalAdapterId ?: PortablePromptBackup.KIND
                         var pickerLaunched = false
                         try {
                             exportAllLauncher.launch(if (externalAdapterId == null) "aistee-prompt-vault.json" else "aistee-$externalAdapterId.json")
@@ -208,8 +227,8 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                             "No document picker is available."
                         } finally {
                             if (!pickerLaunched) {
-                                pendingExportFormat = null
-                                pendingBackup = null
+                                bulkExport.format = null
+                                bulkExport.draft = null
                             }
                         }
                     }
