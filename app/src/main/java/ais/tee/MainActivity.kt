@@ -47,6 +47,7 @@ import ais.tee.share.canOpenInMarkdownWorkspace
 import ais.tee.share.extractIncomingSharePayload
 import ais.tee.share.extractIncomingViewPayload
 import ais.tee.share.normalizeIncomingSharePayload
+import ais.tee.ui.components.consumeInsetsBelow
 import ais.tee.ui.screens.*
 import ais.tee.ui.theme.AisteeTheme
 import ais.tee.ui.viewmodel.ExternalMarkdownOpenResult
@@ -183,6 +184,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(bottom = innerPadding.calculateBottomPadding())
+                                .consumeInsetsBelow()
                         ) {
                             val webChatsActive = uiState.currentTab == NavigationTab.WEB_CHATS
                             var webChatsVisited by remember { mutableStateOf(webChatsActive) }
