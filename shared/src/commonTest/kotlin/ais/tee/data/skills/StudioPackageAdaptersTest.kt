@@ -48,6 +48,52 @@ class StudioPackageAdaptersTest {
     }
 
     @Test
+    fun codexOverlayPreservesCanonicalFilesAndOriginalSkill() {
+        val portable = StudioPackageBuilder.createPlugin(
+            "helper-kit", "A useful helper", listOf(skill),
+            listOf(StudioMcpServer("docs", "https://docs.example.org/mcp"))
+        )
+        val converted = StudioPackageAdapters.forHost(portable, StudioPackageHost.CODEX)
+        assertEquals(portable.files + converted.files.filterKeys {
+            it == ".codex-plugin/plugin.json" || it == ".mcp.json"
+        }, converted.files)
+        assertEquals(5, converted.files.size)
+        val manifest = Json.parseToJsonElement(
+            converted.files.getValue(".codex-plugin/plugin.json")
+        ).jsonObject
+        assertEquals("helper-kit", manifest.getValue("name").jsonPrimitive.content)
+        assertEquals("0.1.0", manifest.getValue("version").jsonPrimitive.content)
+        assertEquals("./skills/", manifest.getValue("skills").jsonPrimitive.content)
+        assertEquals("./.mcp.json", manifest.getValue("mcpServers").jsonPrimitive.content)
+        val server = Json.parseToJsonElement(converted.files.getValue(".mcp.json"))
+            .jsonObject.getValue("mcpServers").jsonObject.getValue("docs").jsonObject
+        assertEquals(setOf("url"), server.keys)
+        assertEquals("https://docs.example.org/mcp", server.getValue("url").jsonPrimitive.content)
+        assertFalse(".app.json" in converted.files)
+        assertEquals(3, portable.files.size)
+    }
+
+    @Test
+    fun codexOverlayReferencesOnlyIncludedComponents() {
+        val skillsOnly = StudioPackageBuilder.createPlugin("helper", "Helper", listOf(skill))
+        val skills = StudioPackageAdapters.forHost(skillsOnly, StudioPackageHost.CODEX)
+        val skillsManifest = Json.parseToJsonElement(
+            skills.files.getValue(".codex-plugin/plugin.json")
+        ).jsonObject
+        assertTrue("skills" in skillsManifest)
+        assertFalse("mcpServers" in skillsManifest)
+        assertFalse(".mcp.json" in skills.files)
+        val mcpOnly = StudioPackageBuilder.createPlugin(
+            "docs", "Docs", emptyList(), listOf(StudioMcpServer("docs", "https://docs.example.org/mcp"))
+        )
+        val mcp = StudioPackageAdapters.forHost(mcpOnly, StudioPackageHost.CODEX)
+        val mcpManifest = Json.parseToJsonElement(mcp.files.getValue(".codex-plugin/plugin.json"))
+            .jsonObject
+        assertFalse("skills" in mcpManifest)
+        assertTrue("mcpServers" in mcpManifest)
+    }
+
+    @Test
     fun rejectsReservedClaudeNameAndUnsupportedTransport() {
         val reserved = StudioPackageBuilder.createPlugin("claude-helper", "Helper", listOf(skill))
         assertFailsWith<IllegalArgumentException> {
@@ -62,5 +108,11 @@ class StudioPackageAdaptersTest {
         assertFailsWith<IllegalArgumentException> {
             StudioPackageAdapters.forHost(invalid, StudioPackageHost.CLAUDE_CODE)
         }
+        assertFailsWith<IllegalArgumentException> {
+            StudioPackageAdapters.forHost(invalid, StudioPackageHost.CODEX)
+        }
+        // The Claude namespace restriction is host-specific.
+        assertTrue(".codex-plugin/plugin.json" in
+            StudioPackageAdapters.forHost(reserved, StudioPackageHost.CODEX).files)
     }
 }

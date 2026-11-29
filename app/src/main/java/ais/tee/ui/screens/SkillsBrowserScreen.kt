@@ -678,6 +678,12 @@ fun SkillsBrowserScreen(
                             modifier = Modifier.testTag("studio_export_claude")
                         )
                     }
+                    FilterChip(
+                        selected = pluginExportHost == StudioPackageHost.CODEX,
+                        onClick = { pluginExportHost = StudioPackageHost.CODEX },
+                        label = { Text("Codex / OpenAI") },
+                        modifier = Modifier.testTag("studio_export_codex")
+                    )
                     Text("This ZIP will contain:", style = MaterialTheme.typography.bodyMedium)
                     exportDraft.getOrNull()?.files?.keys?.forEach { path ->
                         Text(path, style = MaterialTheme.typography.bodySmall)
@@ -687,10 +693,16 @@ fun SkillsBrowserScreen(
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
-                        if (pluginExportHost == StudioPackageHost.CLAUDE_CODE)
-                            "Claude Code files are generated from the portable manifest, " +
-                                "not maintained separately. Use claude plugin validate before installation."
-                        else "Portable Agent Plugins 1.0 draft.",
+                        when (pluginExportHost) {
+                            StudioPackageHost.CLAUDE_CODE ->
+                                "Claude Code files are generated from the portable manifest. " +
+                                    "Use claude plugin validate before installation."
+                            StudioPackageHost.CODEX ->
+                                "Portable manifest plus Codex compatibility files. " +
+                                    "Test in a local marketplace. Remote MCP publication requires " +
+                                    "separate connection setup; no registered app ID is generated."
+                            StudioPackageHost.PORTABLE -> "Portable Agent Plugins 1.0 draft."
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
