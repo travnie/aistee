@@ -64,7 +64,7 @@ class StudioPluginReviewScreenshotTest {
         compose.onNodeWithTag("studio_export_codex").assertIsSelected()
         compose.onNodeWithText(".codex-plugin/plugin.json").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("studio_plugin_export").assertIsDisplayed()
-            .captureRoboImage("build/outputs/roborazzi/$name.png")
+        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/$name.png")
         compose.onNodeWithTag("studio_plugin_export").performClick()
         compose.runOnIdle {
             assertNotNull(exported)
