@@ -22645,3 +22645,15 @@ SPLais/tee/ui/screens/ChatMarkdownRender;-><init>(Ljava/util/List;Ljava/util/Map
 SPLais/tee/ui/screens/ChatMarkdownRender;->getBlocks()Ljava/util/List;
 SPLais/tee/ui/screens/ChatMarkdownRender;->getMath()Ljava/util/Map;
 SPLais/tee/ui/screens/WebChatScreenKt$$ExternalSyntheticTypeSwitchClass165;->switchDispatch$13(Ljava/lang/Object;I)I
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1170238652$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1845157236$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1946527222$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-2067850149$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$1124629471$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$196026824$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/WebChatScreenKt$$ExternalSyntheticTypeSwitchClass166;->switchDispatch$13(Ljava/lang/Object;I)I
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$providerDrawerContent$1$2$1;-><init>(Ljava/lang/Object;)V
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$providerDrawerContent$1$3$1$1;-><init>(Landroidx/compose/material3/DrawerState;Lkotlin/coroutines/Continuation;)V
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$providerDrawerContent$1$3$1$1;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$providerDrawerContent$1$3$1$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
+SPLais/tee/ui/screens/WebChatScreenKt;->WebProviderDrawer(ZLais/tee/data/model/WebAiService;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/MutableState;Landroidx/compose/foundation/ScrollState;Landroidx/compose/foundation/ScrollState;Landroidx/compose/material3/DrawerState;Landroidx/compose/runtime/Composer;III)V
