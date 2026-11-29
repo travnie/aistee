@@ -7,6 +7,7 @@ import kotlinx.serialization.json.int
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -81,8 +82,23 @@ class McpToolCatalogTest {
         assertEquals(listOf("docs.search/v2", "tools.save"), catalog.browse("search private").map { it.remoteName })
         assertEquals("tools.save", catalog.browse("private save").single().remoteName)
         assertTrue(catalog.browse("nonexistent search").isEmpty())
-        assertTrue(catalog.browse("q".repeat(257)).isEmpty())
+        assertFailsWith<IllegalArgumentException> { catalog.browse("q".repeat(257)) }
         assertEquals(catalog.browse(), catalog.browse("   "))
+    }
+
+    @Test
+    fun exactTitleOutranksEarlierDescriptionAndUnicodePrefixMatches() {
+        val raw = toolsList.replace(
+            "\"name\": \"tools.save\"",
+            "\"name\": \"tools.save\", \"title\": \"Search private documents\""
+        )
+        val catalog = assertNotNull(parse(raw))
+        assertEquals("tools.save", catalog.browse("Search private documents", 1).single().remoteName)
+        val greek = assertNotNull(parse(raw.replace("Search private documents", "Εισαγωγή δεδομένων")))
+        assertEquals(2, greek.browse("ΕΙΣ").size)
+        val expandedCase = "İ".repeat(256)
+        val unicode = assertNotNull(parse(raw.replace("Search private documents", expandedCase)))
+        assertEquals(2, unicode.browse(expandedCase).size)
     }
 
     @Test
