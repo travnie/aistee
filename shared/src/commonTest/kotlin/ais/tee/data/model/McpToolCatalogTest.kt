@@ -71,6 +71,21 @@ class McpToolCatalogTest {
     }
 
     @Test
+    fun searchRanksNamesAndMatchesWordsAcrossMetadataWithoutLoadingSchemas() {
+        val raw = toolsList.replace(
+            "\"name\": \"tools.save\"",
+            "\"name\": \"tools.save\", \"title\": \"Private documents\", \"description\": \"Search and save\""
+        ).replace("\"description\": \"Save an item\",", "")
+        val catalog = assertNotNull(parse(raw))
+        assertEquals("docs.search/v2", catalog.browse("docs.search/v2", 1).single().remoteName)
+        assertEquals(listOf("docs.search/v2", "tools.save"), catalog.browse("search private").map { it.remoteName })
+        assertEquals("tools.save", catalog.browse("private save").single().remoteName)
+        assertTrue(catalog.browse("nonexistent search").isEmpty())
+        assertTrue(catalog.browse("q".repeat(257)).isEmpty())
+        assertEquals(catalog.browse(), catalog.browse("   "))
+    }
+
+    @Test
     fun callDraftContainsOnlyRequestFieldsAndNeverExecutes() {
         val catalog = assertNotNull(parse(toolsList))
         val name = catalog.browse().first().nativeName
