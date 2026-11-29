@@ -12,6 +12,7 @@ import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.MAX_NATIVE_STAR_NOTE_CHARS
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.NATIVE_CHAT_WELCOME_MESSAGE_ID
 import ais.tee.data.model.NativeChatConversation
 import ais.tee.data.model.NativeChatTimelineMarker
 import ais.tee.data.model.ProjectLibraryArchive
@@ -163,9 +164,13 @@ internal fun chatMessageContentType(message: ModelChatMessage): String = when {
     else -> "assistant"
 }
 
-/** Completed assistant answers render Markdown; streaming, error and user text stay plain. */
+/**
+ * Completed assistant answers and the built-in welcome message render Markdown; streaming, error
+ * and user text stay plain. The welcome belongs to no single provider, so it is not a "completed
+ * response" and must not become one: history replay relies on that.
+ */
 internal fun shouldRenderChatMarkdown(message: ModelChatMessage): Boolean =
-    message.isCompletedAssistantResponse()
+    message.id == NATIVE_CHAT_WELCOME_MESSAGE_ID || message.isCompletedAssistantResponse()
 
 internal fun chatBubbleMaxWidth(containerWidth: Dp): Dp =
     (containerWidth - 32.dp).coerceIn(340.dp, 640.dp)
