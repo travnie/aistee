@@ -60,10 +60,32 @@ class McpToolCatalog private constructor(
     fun browse(query: String = "", limit: Int = 20): List<McpToolSummary> {
         require(limit in 1..MAX_MCP_TOOLS)
         val term = query.trim().lowercase()
-        return entries.asSequence().map { it.summary }.filter { summary ->
-            term.isEmpty() || listOf(summary.remoteName, summary.title, summary.description)
-                .any { it.contains(term, ignoreCase = true) }
-        }.take(limit).toList()
+        if (term.isEmpty()) return entries.take(limit).map { it.summary }
+        if (term.length > 256) return emptyList()
+        val words = term.split(Regex("\\s+")).distinct()
+        return entries.mapNotNull { entry ->
+            val summary = entry.summary
+            val name = summary.remoteName.lowercase()
+            val title = summary.title.lowercase()
+            val description = summary.description.lowercase()
+            var score = when {
+                name == term -> 1000
+                title == term -> 800
+                name.contains(term) -> 400
+                title.contains(term) -> 200
+                description.contains(term) -> 50
+                else -> 0
+            }
+            for (word in words) {
+                score += when {
+                    name.contains(word) -> 16
+                    title.contains(word) -> 8
+                    description.contains(word) -> 1
+                    else -> return@mapNotNull null
+                }
+            }
+            summary to score
+        }.sortedByDescending { it.second }.take(limit).map { it.first }
     }
 
     fun loadDefinition(nativeName: String): NativeToolDefinition? {
