@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -71,6 +70,9 @@ import ais.tee.data.model.markWebChatActivityRead
 import ais.tee.data.model.webChatActivityStatusAfterEviction
 import ais.tee.share.IncomingSharePayload
 import ais.tee.ui.theme.*
+import ais.tee.data.model.brandMark
+import ais.tee.ui.components.AiBrandIcon
+import ais.tee.ui.components.brandMarkDrawable
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
 import ais.tee.web.ProviderDiagnosticsProbeResult
@@ -1382,7 +1384,9 @@ internal fun WebChatScreen(
                                 },
                                 onTitleChanged = {},
                                 onFaviconChanged = { favicon ->
-                                    providerFavicons[service] = favicon
+                                    if (brandMarkDrawable(service.brandMark()) == null) {
+                                        providerFavicons[service] = favicon
+                                    }
                                 },
                                 onProgressChanged = { progress ->
                                     if (selectedService == service) {
@@ -2590,7 +2594,10 @@ private fun WebProviderIdentityIcon(
     fallbackTint: Color,
     size: androidx.compose.ui.unit.Dp
 ) {
-    if (favicon != null) {
+    val mark = service.brandMark()
+    if (brandMarkDrawable(mark) != null) {
+        AiBrandIcon(mark, tint = fallbackTint, modifier = Modifier.size(size))
+    } else if (favicon != null) {
         Image(
             bitmap = favicon.asImageBitmap(),
             contentDescription = null,
@@ -2599,12 +2606,7 @@ private fun WebProviderIdentityIcon(
                 .clip(MaterialTheme.shapes.extraSmall)
         )
     } else {
-        Icon(
-            imageVector = getWebServiceIcon(service),
-            contentDescription = null,
-            tint = fallbackTint,
-            modifier = Modifier.size(size)
-        )
+        AiBrandIcon(mark, tint = fallbackTint, modifier = Modifier.size(size))
     }
 }
 
@@ -2873,21 +2875,3 @@ private fun applyUserAgent(webView: WebView, isDesktop: Boolean) {
     }
 }
 
-/** Maps a provider to its lightweight toolbar icon. */
-fun getWebServiceIcon(service: WebAiService): ImageVector {
-    return when (service) {
-        WebAiService.CLAUDE -> Icons.Default.Flare
-        WebAiService.CHATGPT -> Icons.Default.SmartToy
-        WebAiService.GEMINI -> Icons.Default.AutoAwesome
-        WebAiService.DEEPSEEK -> Icons.Default.Psychology
-        WebAiService.KIMI -> Icons.Default.ElectricBolt
-        WebAiService.VIBE -> Icons.Default.Air
-        WebAiService.QWEN -> Icons.Default.Hub
-        WebAiService.COPILOT -> Icons.Default.AutoAwesome
-        WebAiService.ZAI -> Icons.Default.Memory
-        WebAiService.GROK -> Icons.Default.Public
-        WebAiService.CHARACTER_AI -> Icons.Default.Groups
-        WebAiService.VENICE -> Icons.Default.Lock
-        WebAiService.META_AI -> Icons.Default.AllInclusive
-    }
-}

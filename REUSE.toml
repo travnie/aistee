@@ -27,3 +27,13 @@ path = "app/src/main/assets/licenses/JTokkit-LICENSE.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "2023 Knuddels, Philip Müller"
 SPDX-License-Identifier = "MIT"
+
+# Lobe Icons upstream artwork and license.
+[[annotations]]
+path = [
+  "app/src/main/res/drawable/ic_ai_*.xml",
+  "app/src/main/assets/licenses/LobeIcons-LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2023 LobeHub"
+SPDX-License-Identifier = "MIT"
