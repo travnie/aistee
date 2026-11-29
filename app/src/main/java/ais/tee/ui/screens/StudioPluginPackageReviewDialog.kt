@@ -1,0 +1,99 @@
+package ais.tee.ui.screens
+
+import ais.tee.data.skills.StudioPackageAdapters
+import ais.tee.data.skills.StudioPackageFiles
+import ais.tee.data.skills.StudioPackageHost
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+/** Review the exact derived package before handing it to the export flow. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StudioPluginPackageReviewDialog(
+    draft: StudioPackageFiles,
+    host: StudioPackageHost,
+    onHostChanged: (StudioPackageHost) -> Unit,
+    preparing: Boolean,
+    canExport: Boolean,
+    onDismiss: () -> Unit,
+    onExport: (StudioPackageFiles) -> Unit,
+) {
+    val exportDraft = remember(draft, host) {
+        runCatching { StudioPackageAdapters.forHost(draft, host) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Review plugin package") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Export format", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = host == StudioPackageHost.PORTABLE,
+                        onClick = { onHostChanged(StudioPackageHost.PORTABLE) },
+                        label = { Text("Portable") },
+                        modifier = Modifier.testTag("studio_export_portable")
+                    )
+                    FilterChip(
+                        selected = host == StudioPackageHost.CLAUDE_CODE,
+                        onClick = { onHostChanged(StudioPackageHost.CLAUDE_CODE) },
+                        label = { Text("Claude Code") },
+                        modifier = Modifier.testTag("studio_export_claude")
+                    )
+                    FilterChip(
+                        selected = host == StudioPackageHost.CODEX,
+                        onClick = { onHostChanged(StudioPackageHost.CODEX) },
+                        label = { Text("Codex / OpenAI") },
+                        modifier = Modifier.testTag("studio_export_codex")
+                    )
+                }
+                Text("This ZIP will contain:", style = MaterialTheme.typography.bodyMedium)
+                exportDraft.getOrNull()?.files?.keys?.forEach { path ->
+                    Text(path, style = MaterialTheme.typography.bodySmall)
+                }
+                exportDraft.exceptionOrNull()?.message?.let { message ->
+                    Text(message, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    when (host) {
+                        StudioPackageHost.CLAUDE_CODE ->
+                            "Claude Code files are generated from the portable manifest. " +
+                                "Use claude plugin validate before installation."
+                        StudioPackageHost.CODEX ->
+                            "Portable manifest plus Codex compatibility files. " +
+                                "Test in a local marketplace. Remote MCP publication requires " +
+                                "separate connection setup; no registered app ID is generated."
+                        StudioPackageHost.PORTABLE -> "Portable Agent Plugins 1.0 draft."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "Export does not connect MCP, register an app, grant permissions, " +
+                        "or install or publish anything.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { exportDraft.getOrNull()?.let(onExport) },
+                enabled = !preparing && canExport && exportDraft.isSuccess,
+                modifier = Modifier.testTag("studio_plugin_export")
+            ) { Text(if (preparing) "Preparing…" else "Export ZIP") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Back") }
+        }
+    )
+}
