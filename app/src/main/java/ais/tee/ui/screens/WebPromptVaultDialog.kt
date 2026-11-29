@@ -249,7 +249,7 @@ internal fun WebPromptVaultDialog(
                                     onClick = { expanded = true },
                                     enabled = !transferBusy,
                                     modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_export_external"),
-                                ) { Text("Export external JSON (title and text only)") }
+                                ) { Text("Export unencrypted JSON (title and text only)") }
                                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                     ExternalPromptVaultAdapters.adapters.forEach { adapter ->
                                         DropdownMenuItem(

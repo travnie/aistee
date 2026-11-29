@@ -1,5 +1,6 @@
 package ais.tee.ui.viewmodel
 
+import ais.tee.data.document.ExternalPromptVaultAdapters
 import ais.tee.data.document.ExternalPromptVaultImport
 import ais.tee.data.document.PortablePrompt
 import ais.tee.data.document.PortablePromptBackup
@@ -1206,7 +1207,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 .map { PortablePrompt.fromLibrary(it.metadata.title, it.text) }
             val backup = PortablePromptBackup.of(prompts)
             val document = if (externalAdapterId == null) backup.toDocument(maxUtf8Bytes)
-            else ais.tee.data.document.ExternalPromptVaultAdapters.encode(backup.prompts, externalAdapterId, maxUtf8Bytes)
+            else ExternalPromptVaultAdapters.encode(backup.prompts, externalAdapterId, maxUtf8Bytes)
             document?.let {
                 PortablePromptBackupDraft(
                     it, backup.prompts.size, loaded.unreadable + prompts.size - backup.prompts.size,
