@@ -11,7 +11,6 @@ import ais.tee.data.preferences.PromptImportResult
 import ais.tee.ui.viewmodel.PortablePromptBackupDraft
 import ais.tee.ui.viewmodel.StudioViewModel
 import android.content.ActivityNotFoundException
-import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -142,16 +141,12 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
         pendingBackup = null
         if (uri != null) {
             transfer("Could not export prompt backup.") {
-                // Snapshot from the pre-check; rebuilt only after process recreation.
+                // Never rebuild a lost snapshot from a potentially changed Library.
                 val draft = if (format == null) null else retained
-                    ?: viewModel.preparePortablePromptBackup(
-                        TextDocumentFileAccess.MAX_DOCUMENT_BYTES,
-                        format.takeUnless { it == PortablePromptBackup.KIND },
-                    )
                 if (draft == null) {
                     // Never leave the freshly created destination empty.
                     runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
-                    "Prompts changed before export. Try again."
+                    "Export snapshot expired. Start the export again."
                 } else {
                     TextDocumentFileAccess.export(context, uri, draft.document)
                     promptBackupExportMessage(draft.exported, draft.omitted)
