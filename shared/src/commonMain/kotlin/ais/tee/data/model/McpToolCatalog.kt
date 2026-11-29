@@ -18,6 +18,7 @@ private const val MAX_MCP_SCHEMA_CHARS = 32_000
 private const val MAX_MCP_CURSOR_CHARS = 2_048
 private val MCP_SERVER_ID = Regex("^[A-Za-z0-9_-]{1,20}$")
 private val MCP_DISCOVERY_ID = Regex("^[a-f0-9]{32}$")
+private val MCP_SEARCH_WHITESPACE = Regex("\\s+")
 
 /** Search metadata only. Server-authored text is untrusted and must not be used as instructions. */
 data class McpToolSummary(
@@ -56,35 +57,38 @@ class McpToolCatalog private constructor(
 
     val count: Int get() = entries.size
 
-    /** Does not expose input schemas to the model until loadDefinition is requested. */
+    /** Metadata only; nonblank query up to 256 code units, phrase matches first. */
     fun browse(query: String = "", limit: Int = 20): List<McpToolSummary> {
         require(limit in 1..MAX_MCP_TOOLS)
-        val term = query.trim().lowercase()
+        require(query.length <= 256) { "MCP search query exceeds 256 characters" }
+        val term = query.trim()
         if (term.isEmpty()) return entries.take(limit).map { it.summary }
-        if (term.length > 256) return emptyList()
-        val words = term.split(Regex("\\s+")).distinct()
+        val words = term.split(MCP_SEARCH_WHITESPACE).distinct()
+        // At most 128 summaries. Rank all candidates before applying the result limit.
         return entries.mapNotNull { entry ->
             val summary = entry.summary
-            val name = summary.remoteName.lowercase()
-            val title = summary.title.lowercase()
-            val description = summary.description.lowercase()
-            var score = when {
-                name == term -> 1000
-                title == term -> 800
-                name.contains(term) -> 400
-                title.contains(term) -> 200
-                description.contains(term) -> 50
+            val name = summary.remoteName
+            val title = summary.title
+            val description = summary.description
+            val tier = when {
+                name.equals(term, ignoreCase = true) -> 5
+                title.equals(term, ignoreCase = true) -> 4
+                name.contains(term, ignoreCase = true) -> 3
+                title.contains(term, ignoreCase = true) -> 2
+                description.contains(term, ignoreCase = true) -> 1
                 else -> 0
             }
+            var score = 0
             for (word in words) {
                 score += when {
-                    name.contains(word) -> 16
-                    title.contains(word) -> 8
-                    description.contains(word) -> 1
+                    name.contains(word, ignoreCase = true) -> 16
+                    title.contains(word, ignoreCase = true) -> 8
+                    description.contains(word, ignoreCase = true) -> 1
                     else -> return@mapNotNull null
                 }
             }
-            summary to score
+            // Phrase tier always wins; at most 256 words * 16 per-word points.
+            summary to (tier * 4097 + score)
         }.sortedByDescending { it.second }.take(limit).map { it.first }
     }
 
