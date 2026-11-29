@@ -157,6 +157,38 @@ class ExternalPromptVaultAdaptersTest {
     }
 
     @Test
+    fun externalExportRoundTripsBothShapesWithoutMetadata() {
+        val prompts = listOf(
+            PortablePrompt.fromLibrary("Żółć", "line 1\n\"quoted\" 🙂"),
+            PortablePrompt.fromLibrary("Other", "  keep whitespace  "),
+        )
+        for (adapter in ExternalPromptVaultAdapters.adapters) {
+            val document = assertNotNull(ExternalPromptVaultAdapters.encode(prompts, adapter.id, 4_096))
+            val imported = assertNotNull(ExternalPromptVaultAdapters.decode(document.text))
+            assertEquals(adapter.id, imported.adapterId)
+            assertEquals(0, imported.skipped)
+            assertEquals(prompts.map { it.title to it.text }, imported.prompts.map { it.title to it.text })
+            assertNull(PortablePromptBackup.decode(document.text))
+            assertEquals(document.text, ExternalPromptVaultAdapters.encode(prompts, adapter.id, 4_096)?.text)
+        }
+    }
+
+    @Test
+    fun externalExportRejectsInvalidAndOversizedInputs() {
+        val id = "bare-prompt-array"
+        val prompts = listOf(PortablePrompt.fromLibrary("T", "€\n"))
+        val raw = assertNotNull(ExternalPromptVaultAdapters.encode(prompts, id, 4_096)).text
+        val bytes = raw.encodeToByteArray().size
+        assertNotNull(ExternalPromptVaultAdapters.encode(prompts, id, bytes))
+        assertNull(ExternalPromptVaultAdapters.encode(prompts, id, bytes - 1))
+        assertNull(ExternalPromptVaultAdapters.encode(prompts, "unknown", 4_096))
+        assertNull(ExternalPromptVaultAdapters.encode(emptyList(), id, 4_096))
+        assertNull(ExternalPromptVaultAdapters.encode(List(501) { prompts.single() }, id, 1_000_000))
+        assertNull(ExternalPromptVaultAdapters.encode(listOf(PortablePrompt.fromLibrary("", "body")), id, 4_096))
+        assertNull(ExternalPromptVaultAdapters.encode(listOf(PortablePrompt.fromLibrary("T", "\uD800")), id, 4_096))
+    }
+
+    @Test
     fun adapterRegistryIsOrderedAndLabeled() {
         assertEquals(listOf("prompt-list-envelope", "bare-prompt-array"), ExternalPromptVaultAdapters.adapters.map { it.id })
         assertTrue(ExternalPromptVaultAdapters.adapters.all { it.label.isNotBlank() })
