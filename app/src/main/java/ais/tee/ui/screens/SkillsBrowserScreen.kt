@@ -652,94 +652,31 @@ fun SkillsBrowserScreen(
     }
 
     pluginPackagePreview?.let { draft ->
-        val exportDraft = remember(draft, pluginExportHost) {
-            runCatching { StudioPackageAdapters.forHost(draft, pluginExportHost) }
-        }
-        AlertDialog(
-            onDismissRequest = { pluginPackagePreview = null },
-            title = { Text("Review plugin package") },
-            text = {
-                Column(
-                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Export format", style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = pluginExportHost == StudioPackageHost.PORTABLE,
-                            onClick = { pluginExportHost = StudioPackageHost.PORTABLE },
-                            label = { Text("Portable") },
-                            modifier = Modifier.testTag("studio_export_portable")
-                        )
-                        FilterChip(
-                            selected = pluginExportHost == StudioPackageHost.CLAUDE_CODE,
-                            onClick = { pluginExportHost = StudioPackageHost.CLAUDE_CODE },
-                            label = { Text("Claude Code") },
-                            modifier = Modifier.testTag("studio_export_claude")
-                        )
-                    }
-                    FilterChip(
-                        selected = pluginExportHost == StudioPackageHost.CODEX,
-                        onClick = { pluginExportHost = StudioPackageHost.CODEX },
-                        label = { Text("Codex / OpenAI") },
-                        modifier = Modifier.testTag("studio_export_codex")
-                    )
-                    Text("This ZIP will contain:", style = MaterialTheme.typography.bodyMedium)
-                    exportDraft.getOrNull()?.files?.keys?.forEach { path ->
-                        Text(path, style = MaterialTheme.typography.bodySmall)
-                    }
-                    exportDraft.exceptionOrNull()?.message?.let { message ->
-                        Text(message, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(
-                        when (pluginExportHost) {
-                            StudioPackageHost.CLAUDE_CODE ->
-                                "Claude Code files are generated from the portable manifest. " +
-                                    "Use claude plugin validate before installation."
-                            StudioPackageHost.CODEX ->
-                                "Portable manifest plus Codex compatibility files. " +
-                                    "Test in a local marketplace. Remote MCP publication requires " +
-                                    "separate connection setup; no registered app ID is generated."
-                            StudioPackageHost.PORTABLE -> "Portable Agent Plugins 1.0 draft."
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "Export does not connect MCP, register an app, grant permissions, " +
-                            "or install or publish anything.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (preparingPluginExport || pendingPluginExportId != null) return@Button
-                        preparingPluginExport = true
-                        scope.launch {
-                            try {
-                                val staged = exportDraft.getOrThrow()
-                                val id = withContext(Dispatchers.IO) {
-                                    StudioPendingPluginExport.prepare(context.cacheDir, staged)
-                                }
-                                pendingPluginExportId = id
-                                pluginExportLauncher.launch(draft.name + ".zip")
-                            } catch (_: Exception) {
-                                viewModel.showSnackbar("Could not prepare the plugin ZIP export.")
-                            } finally {
-                                preparingPluginExport = false
+        StudioPluginPackageReviewDialog(
+            draft = draft,
+            host = pluginExportHost,
+            onHostChanged = { pluginExportHost = it },
+            preparing = preparingPluginExport,
+            canExport = pendingPluginExportId == null,
+            onDismiss = { pluginPackagePreview = null },
+            onExport = { staged ->
+                if (!preparingPluginExport && pendingPluginExportId == null) {
+                    preparingPluginExport = true
+                    scope.launch {
+                        try {
+                            val id = withContext(Dispatchers.IO) {
+                                StudioPendingPluginExport.prepare(context.cacheDir, staged)
                             }
+                            pendingPluginExportId = id
+                            pluginExportLauncher.launch(staged.name + ".zip")
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            viewModel.showSnackbar("Could not prepare the plugin ZIP export.")
+                        } finally {
+                            preparingPluginExport = false
                         }
-                    },
-                    enabled = !preparingPluginExport && pendingPluginExportId == null &&
-                        exportDraft.isSuccess,
-                    modifier = Modifier.testTag("studio_plugin_export")
-                ) { Text(if (preparingPluginExport) "Preparing…" else "Export ZIP") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pluginPackagePreview = null }) {
-                    Text("Back")
+                    }
                 }
             }
         )
