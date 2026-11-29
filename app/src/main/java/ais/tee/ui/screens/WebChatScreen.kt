@@ -401,6 +401,14 @@ internal fun WebChatScreen(
     LaunchedEffect(isActive) {
         if (!isActive) drawerState.close()
     }
+    // Opening the drawer leaves its search field focused, so the keyboard covers the provider
+    // list. Searching starts when the field is tapped.
+    LaunchedEffect(drawerState.currentValue) {
+        if (drawerState.currentValue == DrawerValue.Open) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
+    }
 
     fun bumpWebViewInstance(service: WebAiService) {
         webViewInstanceRevisions[service] = (webViewInstanceRevisions[service] ?: 0) + 1
@@ -1189,6 +1197,7 @@ internal fun WebChatScreen(
     val providerDrawerContent: @Composable (Boolean) -> Unit = { persistent ->
         WebProviderDrawer(
             persistent = persistent,
+            modalDrawerState = drawerState.takeUnless { persistent },
             selectedService = selectedService,
             activityStatuses = activityStatuses,
             providerFavicons = providerFavicons,
@@ -2327,6 +2336,7 @@ internal fun WebProviderDrawer(
     searchQuery: MutableState<String> = rememberSaveable { mutableStateOf("") },
     listScroll: ScrollState = rememberScrollState(),
     recentScroll: ScrollState = rememberScrollState(),
+    modalDrawerState: DrawerState? = null,
 ) {
     var query by searchQuery
     val sections = remember(favoriteServices, query) {
@@ -2505,6 +2515,11 @@ internal fun WebProviderDrawer(
     }
     if (persistent) {
         PermanentDrawerSheet(modifier = Modifier.width(292.dp)) {
+            drawerContent()
+        }
+    } else if (modalDrawerState != null) {
+        // Only the overload with the drawer state closes on Back; without it Back leaves the app.
+        ModalDrawerSheet(drawerState = modalDrawerState, modifier = Modifier.width(292.dp)) {
             drawerContent()
         }
     } else {
