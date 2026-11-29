@@ -40,3 +40,4 @@ SPLais/tee/ui/screens/BrowserTabResult;->$values()[Lais/tee/ui/screens/BrowserTa
 SPLais/tee/ui/screens/BrowserTabResult;-><clinit>()V
 SPLais/tee/ui/screens/BrowserTabResult;-><init>(Ljava/lang/String;I)V
 SPLais/tee/ui/screens/BrowserTabResult;->values()[Lais/tee/ui/screens/BrowserTabResult;
+PLais/tee/ui/screens/ComposableSingletons$ChatScreenKt;->getLambda$-776656403$app()Lkotlin/jvm/functions/Function2;
