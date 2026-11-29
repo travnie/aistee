@@ -32,7 +32,7 @@ internal data class WebPromptVaultTransfer(
     val busy: Boolean,
     val importPrompt: () -> Unit,
     val exportPrompt: (ProjectLibraryAsset) -> Unit,
-    val exportAllPrompts: () -> Unit,
+    val exportAllPrompts: (String?) -> Unit,
 )
 
 internal fun promptBackupImportMessage(result: PromptImportResult, source: String? = null, dropped: Int = 0): String {
@@ -59,7 +59,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     var busy by remember { mutableStateOf(false) }
     var exportAssetId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportRevision by rememberSaveable { mutableStateOf<Long?>(null) }
-    var exportAllPending by rememberSaveable { mutableStateOf(false) }
+    var pendingExportFormat by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingBackup by remember { mutableStateOf<PortablePromptBackupDraft?>(null) }
 
     fun transfer(fallback: String, operation: suspend () -> String?) {
@@ -136,14 +136,18 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     val exportAllLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        exportAllPending = false
+        val format = pendingExportFormat
+        pendingExportFormat = null
         val retained = pendingBackup
         pendingBackup = null
         if (uri != null) {
             transfer("Could not export prompt backup.") {
                 // Snapshot from the pre-check; rebuilt only after process recreation.
-                val draft = retained
-                    ?: viewModel.preparePortablePromptBackup(TextDocumentFileAccess.MAX_DOCUMENT_BYTES)
+                val draft = if (format == null) null else retained
+                    ?: viewModel.preparePortablePromptBackup(
+                        TextDocumentFileAccess.MAX_DOCUMENT_BYTES,
+                        format.takeUnless { it == PortablePromptBackup.KIND },
+                    )
                 if (draft == null) {
                     // Never leave the freshly created destination empty.
                     runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
@@ -157,7 +161,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     }
 
     return WebPromptVaultTransfer(
-        busy = busy || exportAssetId != null || exportAllPending,
+        busy = busy || exportAssetId != null || pendingExportFormat != null,
         importPrompt = {
             try {
                 importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
@@ -166,7 +170,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
             }
         },
         exportPrompt = { asset ->
-            if (!busy && exportAssetId == null) {
+            if (!busy && exportAssetId == null && pendingExportFormat == null) {
                 transfer("Could not prepare prompt JSON.") {
                     if (prepareExport(asset.id, asset.revision) == null) {
                         "Prompt changed, is unreadable, or exceeds the JSON size limit."
@@ -190,26 +194,26 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                 }
             }
         },
-        exportAllPrompts = {
-            if (!busy && exportAssetId == null && !exportAllPending) {
+        exportAllPrompts = { externalAdapterId ->
+            if (!busy && exportAssetId == null && pendingExportFormat == null) {
                 transfer("Could not prepare prompt backup.") {
                     // Pre-check so a failed backup never leaves an empty file behind.
-                    val draft = viewModel.preparePortablePromptBackup(TextDocumentFileAccess.MAX_DOCUMENT_BYTES)
+                    val draft = viewModel.preparePortablePromptBackup(TextDocumentFileAccess.MAX_DOCUMENT_BYTES, externalAdapterId)
                     if (draft == null) {
                         "No portable prompts, more than ${PortablePromptBackup.MAX_PROMPTS}, or over the JSON size limit."
                     } else {
                         pendingBackup = draft
-                        exportAllPending = true
+                        pendingExportFormat = externalAdapterId ?: PortablePromptBackup.KIND
                         var pickerLaunched = false
                         try {
-                            exportAllLauncher.launch("aistee-prompt-vault.json")
+                            exportAllLauncher.launch(if (externalAdapterId == null) "aistee-prompt-vault.json" else "aistee-$externalAdapterId.json")
                             pickerLaunched = true
                             null
                         } catch (_: ActivityNotFoundException) {
                             "No document picker is available."
                         } finally {
                             if (!pickerLaunched) {
-                                exportAllPending = false
+                                pendingExportFormat = null
                                 pendingBackup = null
                             }
                         }

@@ -1194,7 +1194,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** Snapshot of every readable saved prompt. Null: nothing portable or over [maxUtf8Bytes]. */
-    internal suspend fun preparePortablePromptBackup(maxUtf8Bytes: Int): PortablePromptBackupDraft? =
+    internal suspend fun preparePortablePromptBackup(
+        maxUtf8Bytes: Int,
+        externalAdapterId: String? = null,
+    ): PortablePromptBackupDraft? =
         withContext(Dispatchers.IO) {
             val loaded = projectLibraryStore.loadPromptAssets(maxUtf8Bytes.toLong())
                 ?: return@withContext null
@@ -1202,7 +1205,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 .sortedWith(compareBy({ it.metadata.title.lowercase() }, { it.metadata.id }))
                 .map { PortablePrompt.fromLibrary(it.metadata.title, it.text) }
             val backup = PortablePromptBackup.of(prompts)
-            backup.toDocument(maxUtf8Bytes)?.let {
+            val document = if (externalAdapterId == null) backup.toDocument(maxUtf8Bytes)
+            else ais.tee.data.document.ExternalPromptVaultAdapters.encode(backup.prompts, externalAdapterId, maxUtf8Bytes)
+            document?.let {
                 PortablePromptBackupDraft(
                     it, backup.prompts.size, loaded.unreadable + prompts.size - backup.prompts.size,
                 )
