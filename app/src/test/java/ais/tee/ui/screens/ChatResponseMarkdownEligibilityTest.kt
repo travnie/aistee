@@ -3,6 +3,8 @@ package ais.tee.ui.screens
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.NATIVE_CHAT_WELCOME_MESSAGE_ID
+import ais.tee.data.model.isCompletedAssistantResponse
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,6 +51,14 @@ class ChatResponseMarkdownEligibilityTest {
         assertTrue(shouldShowJumpToLatest(totalItemCount = 10, lastVisibleItemIndex = 7))
         assertFalse(shouldShowJumpToLatest(totalItemCount = 10, lastVisibleItemIndex = 8))
         assertFalse(shouldShowJumpToLatest(totalItemCount = 0, lastVisibleItemIndex = -1))
+    }
+
+    @Test
+    fun welcomeMessageRendersMarkdownWithoutCountingAsAResponse() {
+        val welcome = completeResponse.copy(id = NATIVE_CHAT_WELCOME_MESSAGE_ID, provider = AiProvider.ALL)
+
+        assertTrue(shouldRenderChatMarkdown(welcome))
+        assertFalse(welcome.isCompletedAssistantResponse())
     }
 
     @Test
