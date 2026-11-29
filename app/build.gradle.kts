@@ -33,7 +33,7 @@ if (releaseKeystorePath != null && releaseSigningValues.any { it == null }) {
 
 android {
     namespace = "ais.tee"
-    compileSdk = 37
+    compileSdk = 37.1
 
     defaultConfig {
         applicationId = "ais.tee"
