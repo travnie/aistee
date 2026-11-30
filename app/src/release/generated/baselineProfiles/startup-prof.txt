@@ -20164,3 +20164,14 @@ SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$112462947
 SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$196026824$app()Lkotlin/jvm/functions/Function2;
 SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$providerDrawerContent$1$2$1;-><init>(Ljava/lang/Object;)V
 SPLais/tee/ui/screens/WebChatScreenKt;->WebProviderDrawer(ZLais/tee/data/model/WebAiService;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/MutableState;Landroidx/compose/foundation/ScrollState;Landroidx/compose/foundation/ScrollState;Landroidx/compose/material3/DrawerState;Landroidx/compose/runtime/Composer;III)V
+SPLais/tee/data/preferences/WebChatPreferencesStore;->loadTextZoom(Lais/tee/data/model/WebAiService;)Ljava/lang/Integer;
+SPLais/tee/data/preferences/WebChatPreferencesStoreKt;-><clinit>()V
+SPLais/tee/data/preferences/WebChatPreferencesStoreKt;->resolveWebTextZoom(Ljava/lang/String;)Ljava/lang/Integer;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-2100055720$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$1226325865$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/PromptBulkExportState;-><clinit>()V
+SPLais/tee/ui/screens/PromptBulkExportState;-><init>(Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;)V
+SPLais/tee/ui/screens/PromptBulkExportState;->getFormat()Ljava/lang/String;
+SPLais/tee/ui/screens/WebChatScreenKt;->WebChatToolbar(Landroid/webkit/WebView;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lais/tee/data/model/WebAiService;Lais/tee/data/model/WebChatActivityStatus;Landroid/graphics/Bitmap;Ljava/lang/String;ZZZZILjava/lang/Boolean;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function0;Ljava/lang/Integer;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;IIII)V
+SPLais/tee/ui/screens/WebPromptVaultTransfer;-><init>(ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+SPLais/tee/ui/screens/WebPromptVaultTransferKt;->rememberPromptBulkExportState(Landroidx/compose/runtime/Composer;I)Lais/tee/ui/screens/PromptBulkExportState;
