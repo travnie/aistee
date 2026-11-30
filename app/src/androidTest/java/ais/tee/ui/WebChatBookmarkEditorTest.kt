@@ -9,8 +9,10 @@ import ais.tee.ui.screens.WebChatBookmarkBackupActions
 import ais.tee.ui.screens.WebChatBookmarksDialog
 import ais.tee.ui.theme.AisteeTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -66,6 +68,36 @@ class WebChatBookmarkEditorTest {
         }
         assertEquals(saved.copy(title = "Renamed", folder = "Personal/AI"), store.load().bookmarks.single())
         assertTrue(!opened)
+    }
+
+    @Test
+    fun relinkCurrentPageRequiresExplicitSelectionAndRejectsChangedPage() {
+        val store = WebChatBookmarkStore(MemoryPersistence())
+        val original = (store.save(WebAiService.CHATGPT, "https://CHATGPT.COM.:443/c/saved",
+            "Saved conversation", "Work") as WebChatBookmarkSaveResult.Saved).bookmark
+        val current = mutableStateOf("https://chatgpt.com/c/saved")
+        compose.setContent {
+            AisteeTheme {
+                WebChatBookmarksDialog(WebAiService.CHATGPT, current.value, {}, {},
+                    WebChatBookmarkBackupActions(false, {}, {}), store)
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Edit this bookmark").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Edit this bookmark").performScrollTo().performClick()
+        compose.runOnIdle { current.value = "https://chatgpt.com/c/moved" }
+        compose.onNodeWithTag("web_bookmarks_relink").performScrollTo().performClick()
+        compose.runOnIdle { current.value = "https://chatgpt.com/c/other" }
+        compose.onNodeWithTag("web_bookmarks_save").assertIsNotEnabled()
+        assertEquals(original, store.load().bookmarks.single())
+        compose.onNodeWithTag("web_bookmarks_relink").performScrollTo().performClick()
+        compose.onNodeWithTag("web_bookmarks_relink").performScrollTo().performClick()
+        compose.onNodeWithTag("web_bookmarks_save").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("web_bookmarks_editor").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(original.copy(url = current.value), store.load().bookmarks.single())
     }
 
     @Test

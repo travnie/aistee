@@ -139,6 +139,7 @@ internal class WebChatBookmarkStore(private val persistence: WebChatBookmarkPers
         id: String,
         title: String,
         folder: String,
+        replacement: Pair<String, String>? = null,
     ): WebChatBookmarkSaveResult = synchronized(lock) {
         val snapshot = readSnapshot()
         if (!snapshot.readable) return@synchronized WebChatBookmarkSaveResult.Rejected("Storage unavailable")
@@ -148,7 +149,19 @@ internal class WebChatBookmarkStore(private val persistence: WebChatBookmarkPers
             ?: return@synchronized WebChatBookmarkSaveResult.Rejected("Enter a title (1–80 characters)")
         val safeFolder = cleanWebBookmarkFolder(folder)
             ?: return@synchronized WebChatBookmarkSaveResult.Rejected("Use up to three folder levels")
-        val updated = target.copy(title = safeTitle, folder = safeFolder)
+        val newUrl = if (replacement == null) target.url else {
+            if (target.url != replacement.first) {
+                return@synchronized WebChatBookmarkSaveResult.Rejected("Bookmark address changed. Reopen the editor.")
+            }
+            val safe = safeWebChatBookmarkUrl(service, replacement.second)
+                ?: return@synchronized WebChatBookmarkSaveResult.Rejected("This page has no safe bookmark address")
+            val key = webBookmarkIdentityKey(service.id, safe)
+            if (snapshot.bookmarks.any { it.id != id && webBookmarkIdentityKey(it.providerId, it.url) == key }) {
+                return@synchronized WebChatBookmarkSaveResult.Rejected("This address is already bookmarked")
+            }
+            safe
+        }
+        val updated = target.copy(title = safeTitle, folder = safeFolder, url = newUrl)
         if (updated == target || write(snapshot.bookmarks.map { if (it.id == id) updated else it })) {
             WebChatBookmarkSaveResult.Saved(updated)
         } else {
@@ -180,8 +193,22 @@ internal class WebChatBookmarkStore(private val persistence: WebChatBookmarkPers
         // Older stores could contain equivalent URL spellings. Keep the first
         // archive entry for each address unless a local bookmark already owns it.
         val seen = snapshot.bookmarks.mapTo(mutableSetOf()) { webBookmarkIdentityKey(it.providerId, it.url) }
-        val additions = archive.bookmarks.filter { seen.add(webBookmarkIdentityKey(it.providerId, it.url)) }
-            .map { it.copy(id = UUID.randomUUID().toString()) }
+        // Preserve portable identity on new imports. Older snapshots of a relinked bookmark
+        // must not resurrect its old URL when the local record still has the same identity.
+        val ids = snapshot.bookmarks.associateByTo(mutableMapOf()) { it.id }
+        // Reserve old URL identities before importing any alias, regardless of archive order.
+        archive.bookmarks.forEach { incoming ->
+            if (ids[incoming.id]?.providerId == incoming.providerId) {
+                seen.add(webBookmarkIdentityKey(incoming.providerId, incoming.url))
+            }
+        }
+        val additions = archive.bookmarks.mapNotNull { incoming ->
+            if (ids[incoming.id]?.providerId == incoming.providerId ||
+                !seen.add(webBookmarkIdentityKey(incoming.providerId, incoming.url))) return@mapNotNull null
+            val added = if (incoming.id in ids) incoming.copy(id = UUID.randomUUID().toString()) else incoming
+            ids[added.id] = added
+            added
+        }
         if (snapshot.bookmarks.size + additions.size > MAX_BOOKMARKS) {
             return@synchronized WebChatBookmarkImportResult.Rejected("Bookmark limit reached ($MAX_BOOKMARKS)")
         }

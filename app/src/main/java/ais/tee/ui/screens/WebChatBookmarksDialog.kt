@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -189,7 +191,11 @@ internal fun WebChatBookmarksDialog(
     var title by remember(target) { mutableStateOf(target?.bookmark?.title.orEmpty()) }
     var folder by remember(target) { mutableStateOf(target?.bookmark?.folder.orEmpty()) }
     var editorError by remember(target) { mutableStateOf<String?>(null) }
-    val targetAvailable = target != null && (target.bookmark != null || safeCurrentUrl == target.url)
+    var replacementUrl by remember(target) { mutableStateOf<String?>(null) }
+    val canRelink = target?.bookmark != null && safeCurrentUrl != null &&
+        currentKey != webBookmarkIdentityKey(service.id, target.bookmark.url)
+    val targetAvailable = target != null && (target.bookmark != null || safeCurrentUrl == target.url) &&
+        (replacementUrl == null || (canRelink && replacementUrl == safeCurrentUrl))
 
     // Keep one dialog window while switching between the list and editor.
     AlertDialog(
@@ -356,6 +362,25 @@ internal fun WebChatBookmarksDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_folder"),
                     )
+                    if (target.bookmark != null && (canRelink || replacementUrl != null)) {
+                        val relinkEnabled = actionsEnabled && (canRelink || replacementUrl != null)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                                value = replacementUrl != null,
+                                enabled = relinkEnabled,
+                                role = Role.Checkbox,
+                                onValueChange = { checked -> replacementUrl = if (checked) safeCurrentUrl else null },
+                            ).testTag("web_bookmarks_relink"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(checked = replacementUrl != null, onCheckedChange = null, enabled = relinkEnabled)
+                            Text("Replace saved address with the current page",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("Verify the current conversation first. Only the local link changes.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     val message = if (!targetAvailable) "The current page changed. Reopen the editor to bookmark it."
                         else editorError
                     if (message != null) {
@@ -379,12 +404,13 @@ internal fun WebChatBookmarksDialog(
                         editorError = null
                         val name = title
                         val destination = folder
+                        val replacement = replacementUrl?.let { url -> target.bookmark?.url?.let { it to url } }
                         scope.launch {
                             try {
                                 val result = withContext(Dispatchers.IO) {
                                     val bookmark = target.bookmark
                                     if (bookmark == null) store.save(service, target.url, name, destination)
-                                    else store.updateMetadata(service, bookmark.id, name, destination)
+                                    else store.updateMetadata(service, bookmark.id, name, destination, replacement)
                                 }
                                 when (result) {
                                     is WebChatBookmarkSaveResult.Saved -> {
