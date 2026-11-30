@@ -24,6 +24,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
@@ -48,6 +50,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -60,6 +63,7 @@ import ais.tee.share.copyPlainTextToClipboard
 import ais.tee.data.model.WebAiService
 import ais.tee.data.model.onboardingCapabilities
 import ais.tee.data.preferences.WebChatPreferencesStore
+import ais.tee.data.preferences.webTextZoomOptions
 import ais.tee.data.preferences.WebChatDraftJournal
 import ais.tee.R
 import ais.tee.data.model.webChatSections
@@ -251,6 +255,9 @@ internal fun WebChatScreen(
     var preferredIdentityMethod by remember { mutableStateOf(webPreferences.loadPreferredIdentityMethod()) }
     var comfortableWidth by remember(selectedService) {
         mutableStateOf(webPreferences.loadComfortableWidth(selectedService))
+    }
+    var webTextZoom by remember(selectedService) {
+        mutableStateOf(webPreferences.loadTextZoom(selectedService))
     }
     val browserLaunchFailure = stringResource(R.string.web_sign_in_browser_failure)
     val currentPendingWebShare by rememberUpdatedState(uiState.pendingWebShare)
@@ -1298,6 +1305,11 @@ internal fun WebChatScreen(
                                 webPreferences.saveComfortableWidth(selectedService, enabled)
                                 comfortableWidth = enabled
                             },
+                            webTextZoom = webTextZoom,
+                            onTextZoomChanged = { percent ->
+                                webPreferences.saveTextZoom(selectedService, percent)
+                                webTextZoom = percent
+                            },
                             onShowSnackbar = viewModel::showSnackbar
                         )
                         findSession?.takeIf { it.webView === activeWebView }?.let {
@@ -1319,6 +1331,8 @@ internal fun WebChatScreen(
                     val isCurrentService = selectedService == service
                     val isRendererInactivityConfirmed = rendererInactivityConfirmed[service] == true
                     val pageLoadState = remember { WebPageLoadState(service) }
+                    // Preserve the renderer's original default, including platform accessibility scaling.
+                    val originalTextZoom = remember { intArrayOf(100) }
 
                     Box(
                         modifier = if (isCurrentService) {
@@ -1496,6 +1510,7 @@ internal fun WebChatScreen(
                                     }
                                 }
                             ).also { wv ->
+                                originalTextZoom[0] = wv.settings.textZoom
                                 wv.visibility = providerWebViewVisibility(isCurrentService)
                                 webViewMap[service] = wv
                                 if (pendingDesktopMode != null &&
@@ -1507,6 +1522,10 @@ internal fun WebChatScreen(
                             }
                         },
                         update = { wv ->
+                            if (isCurrentService && isActive) {
+                                val zoom = webTextZoom ?: originalTextZoom[0]
+                                if (wv.settings.textZoom != zoom) wv.settings.textZoom = zoom
+                            }
                             wv.visibility = providerWebViewVisibility(isCurrentService)
                             wv.importantForAccessibility = if (pageLoadState.failure == null) {
                                 View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -1930,11 +1949,25 @@ private fun WebChatToolbar(
     onToggleDesktopMode: () -> Unit,
     comfortableWidth: Boolean,
     onToggleComfortableWidth: () -> Unit,
+    webTextZoom: Int?,
+    onTextZoomChanged: (Int?) -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
     val brandColor = Color(selectedService.brandHexColor)
     var menuExpanded by remember { mutableStateOf(false) }
+    var showTextZoom by remember(selectedService, activeWebView) { mutableStateOf(false) }
+    if (showTextZoom) {
+        WebTextZoomDialog(
+            selectedService = selectedService,
+            percent = webTextZoom,
+            onSelect = { value ->
+                onTextZoomChanged(value)
+                showTextZoom = false
+            },
+            onDismiss = { showTextZoom = false },
+        )
+    }
     val turnPreferences = remember(context.applicationContext) {
         WebChatPreferencesStore(context.applicationContext)
     }
@@ -2259,6 +2292,14 @@ private fun WebChatToolbar(
                             modifier = Modifier.testTag("toggle_web_comfortable_width"),
                         )
                         DropdownMenuItem(
+                            text = { Text("Text size: " + (webTextZoom?.let { "$it%" } ?: "Default")) },
+                            onClick = {
+                                menuExpanded = false
+                                showTextZoom = true
+                            },
+                            modifier = Modifier.testTag("btn_web_text_zoom"),
+                        )
+                        DropdownMenuItem(
                             text = { Text("Open provider in browser tab") },
                             leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
                             onClick = {
@@ -2310,6 +2351,41 @@ private fun WebChatToolbar(
             }
         }
     }
+}
+
+@Composable
+private fun WebTextZoomDialog(
+    selectedService: WebAiService,
+    percent: Int?,
+    onSelect: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${selectedService.shortName} text size") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                Text("Applies to this provider's entire WebView. Default restores its original text size.")
+                (listOf<Int?>(null) + webTextZoomOptions).forEach { option ->
+                    val label = option?.let { "$it%" } ?: "Default"
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(
+                                selected = percent == option,
+                                onClick = { onSelect(option) },
+                                role = Role.RadioButton,
+                            ).testTag("web_text_zoom_${option ?: "default"}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = percent == option, onClick = null)
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 @Composable
