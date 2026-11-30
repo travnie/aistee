@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -2349,6 +2350,10 @@ internal fun WebProviderDrawer(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
+                // Material3 focuses the first target in a modal drawer when it opens. Without this
+                // one that is the search field, and the keyboard covers half the list. Outside the
+                // scroll, so taking focus does not move the list.
+                .then(if (persistent) Modifier else Modifier.focusTarget())
                 .verticalScroll(listScroll)
         ) {
             Text(

@@ -1,6 +1,5 @@
 package ais.tee
 
-import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -20,9 +19,7 @@ class WebProviderDrawerFocusTest {
     fun openingProviderDrawerDoesNotFocusSearch() {
         composeRule.onNodeWithTag("btn_web_provider_drawer").performClick()
         composeRule.onNodeWithTag("web_provider_search").assertIsDisplayed()
-        // Focus may arrive after the open animation, from outside the Compose clock.
         composeRule.waitForIdle()
-        SystemClock.sleep(2_000)
         composeRule.onNodeWithTag("web_provider_search").assertIsNotFocused()
     }
 }

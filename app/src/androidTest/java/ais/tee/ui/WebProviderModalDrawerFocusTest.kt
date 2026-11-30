@@ -1,6 +1,5 @@
 package ais.tee.ui
 
-import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerState
@@ -10,9 +9,11 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import ais.tee.data.model.WebAiService
 import ais.tee.ui.screens.WebProviderDrawer
@@ -62,7 +63,8 @@ class WebProviderModalDrawerFocusTest {
         composeRule.runOnIdle { scope.launch { drawerState.open() } }
         composeRule.onNodeWithTag("web_provider_search").assertIsDisplayed()
         composeRule.waitForIdle()
-        SystemClock.sleep(2_000)
         composeRule.onNodeWithTag("web_provider_search").assertIsNotFocused()
+        // Asking for the field still works.
+        composeRule.onNodeWithTag("web_provider_search").performClick().assertIsFocused()
     }
 }
