@@ -24,6 +24,8 @@ private const val UI_POLL_INTERVAL_MS = 50L
 private const val BENCHMARK_FIXTURE_FILE = "aistee-benchmark-chat.md"
 private const val BENCHMARK_FIXTURE_PATH = "/sdcard/Download/$BENCHMARK_FIXTURE_FILE"
 private const val BENCHMARK_CONVERSATION_TITLE = "Benchmark question 0."
+/** Label of the search field, present only while the provider list is on screen. */
+private const val PROVIDER_DRAWER_MARKER = "Find provider"
 
 /**
  * Clears Aistee's local data so native chat journeys start from the same archive: the long-chat fixture is
@@ -64,6 +66,13 @@ internal fun MacrobenchmarkScope.switchWebProvider(providerName: String) {
         ?: error("Web provider $providerName did not become visible")
     visibleDrawerProvider.click()
     device.waitForIdle()
+    // The modal drawer can still be closing when the device reports idle. A following switch would
+    // then pick up a row that is about to disappear. The persistent panel on wide layouts stays.
+    if (isCompactWidthDevice()) {
+        check(device.wait(Until.gone(By.text(PROVIDER_DRAWER_MARKER)), UI_TIMEOUT_MS)) {
+            "Provider drawer did not close after selecting $providerName"
+        }
+    }
 }
 
 /**
