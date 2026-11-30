@@ -58,6 +58,12 @@
     <string name="web_provider_panel_expand">Expand provider panel</string>
     <string name="web_provider_search_clear">Clear provider search</string>
     <string name="web_provider_search_empty">No matching providers</string>
+    <string name="web_text_zoom_menu">Text size: %1$s</string>
+    <string name="web_text_zoom_title">%1$s text size</string>
+    <string name="web_text_zoom_default">Default</string>
+    <string name="web_text_zoom_percent">%1$d%%</string>
+    <string name="web_text_zoom_hint">Applies to this provider’s entire WebView. Default restores its original text size.</string>
+    <string name="web_text_zoom_close">Close</string>
     <string name="web_find_title">Find in page</string>
     <string name="web_find_close">Close search</string>
     <string name="web_find_loaded_text">Search text loaded on this page</string>
