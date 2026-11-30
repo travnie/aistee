@@ -7,6 +7,7 @@ import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.engine.McpDiscoveryOutcome
 import ais.tee.data.engine.McpOAuthResult
 import ais.tee.data.engine.McpOAuthSignIn
+import ais.tee.data.engine.MCP_HOSTED_CLIENT_ID
 import ais.tee.data.engine.validatedMcpEndpoint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -118,6 +119,18 @@ internal fun McpAuthorizationControls(
                         }, enabled = !state.busy && state.oauthClientId.isNotBlank() &&
                             state.oauthClientId.none { it.isWhitespace() || it.isISOControl() },
                             modifier = Modifier.testTag("mcp_oauth_sign_in")) { Text("Sign in with browser") }
+                        if (server.supportsClientMetadata) {
+                            Text("Aistee public client: $MCP_HOSTED_CLIENT_ID. Uses a registered loopback redirect; no remote registration or client secret.",
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = {
+                                state.startMcpOAuth(challenge, scope, signIn, hostedMetadata = true) { url ->
+                                    launchAuthorization(context, url)
+                                }
+                            }, enabled = !state.busy && state.oauthClientId.isBlank(),
+                                modifier = Modifier.testTag("mcp_oauth_hosted_sign_in")) {
+                                Text("Sign in as Aistee (CIMD)")
+                            }
+                        }
                         if (server.hasRegistrationEndpoint && server.registrationEndpoint != null) {
                             Text("Legacy dynamic registration: ${server.registrationEndpoint}",
                                 style = MaterialTheme.typography.bodySmall)
@@ -205,12 +218,14 @@ internal fun McpPreviewState.startMcpOAuth(
     scope: CoroutineScope,
     signIn: McpOAuthSignIn,
     dynamicRegistration: Boolean = false,
+    hostedMetadata: Boolean = false,
     launchBrowser: (String) -> Boolean,
 ) {
     val resource = (resourceInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
     val server = (authorizationInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
     val clientId = oauthClientId
     var expectedClientId = clientId
+    if (hostedMetadata && (dynamicRegistration || clientId.isNotBlank() || !server.supportsClientMetadata)) return
     if (dynamicRegistration && (clientId.isNotBlank() || !server.hasRegistrationEndpoint ||
             server.registrationEndpoint == null)) return
     val target = validatedMcpEndpoint(endpoint.trim()) ?: return
@@ -229,8 +244,11 @@ internal fun McpPreviewState.startMcpOAuth(
         var attempt: McpOAuthSignIn.Attempt? = null
         try {
             withContext(Dispatchers.IO) {
-                attempt = if (dynamicRegistration) signIn.startRegistered(target.toString(), resource, server)
-                    else signIn.start(target.toString(), resource, server, clientId)
+                attempt = when {
+                    hostedMetadata -> signIn.startHosted(target.toString(), resource, server)
+                    dynamicRegistration -> signIn.startRegistered(target.toString(), resource, server)
+                    else -> signIn.start(target.toString(), resource, server, clientId)
+                }
             }
             if (epoch != requestEpoch || !current()) return@launch
             registeringClient = false
@@ -276,6 +294,7 @@ internal fun McpPreviewState.startMcpOAuth(
         } catch (_: Exception) { // skipcq: KT-W1064
             if (epoch == requestEpoch && current()) oauthNotice = if (dynamicRegistration)
                 "Could not complete sign-in. A remote client may already exist."
+            else if (hostedMetadata) "Could not complete Aistee sign-in. The loopback port may be busy; check the issuer or try again."
             else "Could not complete browser sign-in."
         } finally {
             attempt?.close()
