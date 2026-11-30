@@ -26,6 +26,10 @@ import okhttp3.Request
 import okhttp3.Response
 import kotlin.coroutines.resume
 
+// Public client metadata: https://bartek.lol/.well-known/aistee-oauth-client.json
+internal const val MCP_HOSTED_CLIENT_ID = "https://bartek.lol/.well-known/aistee-oauth-client.json"
+internal const val MCP_HOSTED_CALLBACK_PORT = 47836
+
 private const val TOKEN_BYTES = 65_536
 private const val MAX_SESSION_SECONDS = 3_600L
 private const val DEFAULT_SESSION_SECONDS = 900L
@@ -162,13 +166,31 @@ internal class McpOAuthSignIn(
         }
     }
 
+    /** CIMD only when the inspected issuer advertises it. No DCR or implicit fallback. */
+    fun startHosted(
+        endpoint: String,
+        resource: McpProtectedResourceMetadata,
+        server: McpAuthorizationServerMetadata,
+    ): Attempt? {
+        if (!server.supportsClientMetadata) return null
+        return startOnPort(endpoint, resource, server, MCP_HOSTED_CLIENT_ID, MCP_HOSTED_CALLBACK_PORT)
+    }
+
     fun start(
         endpoint: String,
         resource: McpProtectedResourceMetadata,
         server: McpAuthorizationServerMetadata,
         clientId: String,
+    ): Attempt? = startOnPort(endpoint, resource, server, clientId, 0)
+
+    private fun startOnPort(
+        endpoint: String,
+        resource: McpProtectedResourceMetadata,
+        server: McpAuthorizationServerMetadata,
+        clientId: String,
+        port: Int,
     ): Attempt? {
-        val listener = OAuthLoopback.open()
+        val listener = OAuthLoopback.open(port)
         return try {
             val pending = McpOAuthPending.prepare(endpoint, resource, server, clientId, listener.port)
             if (pending == null) {

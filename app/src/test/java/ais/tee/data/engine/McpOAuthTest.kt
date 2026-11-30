@@ -3,6 +3,7 @@ package ais.tee.data.engine
 import ais.tee.data.model.McpAuthorizationServerMetadata
 import ais.tee.data.model.McpProtectedResourceMetadata
 import ais.tee.data.security.OAuthLoopback
+import java.net.BindException
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -125,6 +126,37 @@ class McpOAuthTest {
         val buffer = okio.Buffer()
         requireNotNull(attempt.takeExchangeRequest(callback(attempt))?.body).writeTo(buffer)
         assertEquals(root, ("https://example.org/?" + buffer.readUtf8()).toHttpUrl().queryParameter("resource"))
+    }
+
+    @Test fun hostedClientRequiresAdvertisedSupportAndExactRedirect() {
+        assertNull(McpOAuthSignIn().startHosted(MCP_RESOURCE, resourceMetadata, issuerMetadata))
+        val server = issuerMetadata.copy(supportsClientMetadata = true)
+        val pending = requireNotNull(McpOAuthPending.prepare(
+            MCP_RESOURCE, resourceMetadata, server, MCP_HOSTED_CLIENT_ID, MCP_HOSTED_CALLBACK_PORT))
+        val auth = pending.authorizationUrl.toHttpUrl()
+        assertEquals("https://bartek.lol/.well-known/aistee-oauth-client.json", auth.queryParameter("client_id"))
+        assertEquals("http://127.0.0.1:47836/mcp/oauth/callback", pending.redirectUri)
+        assertEquals(pending.redirectUri, auth.queryParameter("redirect_uri"))
+        assertNull(pending.inspectCallback(callback(pending).replace(":47836", ":47837")))
+        assertEquals(OAuthLoopback.Disposition.CODE, pending.inspectCallback(callback(pending)))
+    }
+
+    @Test fun hostedClientBindsPublishedLoopbackPort() {
+        val server = issuerMetadata.copy(supportsClientMetadata = true)
+        val hosted = try {
+            McpOAuthSignIn().startHosted(MCP_RESOURCE, resourceMetadata, server)
+        } catch (busy: BindException) {
+            org.junit.Assume.assumeNoException("Published loopback port is already occupied", busy)
+            return
+        }
+        requireNotNull(hosted).use { attempt ->
+            val launched = attempt.authorizationUrl.toHttpUrl()
+            assertEquals(MCP_HOSTED_CLIENT_ID, launched.queryParameter("client_id"))
+            assertEquals("http://127.0.0.1:47836/mcp/oauth/callback", launched.queryParameter("redirect_uri"))
+            Socket("127.0.0.1", MCP_HOSTED_CALLBACK_PORT).use { socket ->
+                assertTrue(socket.isConnected)
+            }
+        }
     }
 
     @Test fun expiryUsesInjectedElapsedClockIncludingSleep() {
