@@ -1956,7 +1956,7 @@ private fun WebChatToolbar(
     val context = LocalContext.current
     val brandColor = Color(selectedService.brandHexColor)
     var menuExpanded by remember { mutableStateOf(false) }
-    var showTextZoom by remember(selectedService, activeWebView) { mutableStateOf(false) }
+    var showTextZoom by remember(selectedService) { mutableStateOf(false) }
     if (showTextZoom) {
         WebTextZoomDialog(
             selectedService = selectedService,
@@ -2292,7 +2292,7 @@ private fun WebChatToolbar(
                             modifier = Modifier.testTag("toggle_web_comfortable_width"),
                         )
                         DropdownMenuItem(
-                            text = { Text("Text size: " + (webTextZoom?.let { "$it%" } ?: "Default")) },
+                            text = { Text(stringResource(R.string.web_text_zoom_menu, webTextZoomLabel(webTextZoom))) },
                             onClick = {
                                 menuExpanded = false
                                 showTextZoom = true
@@ -2354,6 +2354,11 @@ private fun WebChatToolbar(
 }
 
 @Composable
+private fun webTextZoomLabel(percent: Int?): String =
+    if (percent == null) stringResource(R.string.web_text_zoom_default)
+    else stringResource(R.string.web_text_zoom_percent, percent)
+
+@Composable
 private fun WebTextZoomDialog(
     selectedService: WebAiService,
     percent: Int?,
@@ -2362,12 +2367,12 @@ private fun WebTextZoomDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${selectedService.shortName} text size") },
+        title = { Text(stringResource(R.string.web_text_zoom_title, selectedService.shortName)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                Text("Applies to this provider's entire WebView. Default restores its original text size.")
+                Text(stringResource(R.string.web_text_zoom_hint))
                 (listOf<Int?>(null) + webTextZoomOptions).forEach { option ->
-                    val label = option?.let { "$it%" } ?: "Default"
+                    val label = webTextZoomLabel(option)
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .selectable(
@@ -2384,7 +2389,7 @@ private fun WebTextZoomDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.web_text_zoom_close)) } },
     )
 }
 
