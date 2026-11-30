@@ -60,9 +60,9 @@ class McpToolCatalog private constructor(
     /** Metadata only; nonblank query up to 256 code units, phrase matches first. */
     fun browse(query: String = "", limit: Int = 20): List<McpToolSummary> {
         require(limit in 1..MAX_MCP_TOOLS)
-        require(query.length <= 256) { "MCP search query exceeds 256 characters" }
         val term = query.trim()
         if (term.isEmpty()) return entries.take(limit).map { it.summary }
+        require(term.length <= 256) { "MCP search query exceeds 256 characters" }
         val words = term.split(MCP_SEARCH_WHITESPACE).distinct()
         // At most 128 summaries. Rank all candidates before applying the result limit.
         return entries.mapNotNull { entry ->

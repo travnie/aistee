@@ -83,7 +83,8 @@ class McpToolCatalogTest {
         assertEquals("tools.save", catalog.browse("private save").single().remoteName)
         assertTrue(catalog.browse("nonexistent search").isEmpty())
         assertFailsWith<IllegalArgumentException> { catalog.browse("q".repeat(257)) }
-        assertEquals(catalog.browse(), catalog.browse("   "))
+        assertEquals(catalog.browse(), catalog.browse(" ".repeat(300)))
+        assertEquals(catalog.browse("search"), catalog.browse(" ".repeat(300) + "search" + " ".repeat(300)))
     }
 
     @Test
