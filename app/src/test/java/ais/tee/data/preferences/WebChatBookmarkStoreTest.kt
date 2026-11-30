@@ -93,6 +93,62 @@ class WebChatBookmarkStoreTest {
     }
 
     @Test
+    fun relinkPreservesIdentityAndRejectsStaleDuplicateOrUnsafeTargets() {
+        val persistence = FakePersistence()
+        val store = WebChatBookmarkStore(persistence)
+        val original = (store.save(service, address, "Saved", "Work") as WebChatBookmarkSaveResult.Saved).bookmark
+        val moved = "https://chatgpt.com/c/moved"
+        val duplicate = "https://chatgpt.com/c/duplicate"
+        store.save(service, duplicate, "Other", "")
+        val before = persistence.value
+        listOf(address to duplicate, address to "$moved?token=x", address to "https://claude.ai/chat/id",
+            moved to duplicate).forEach {
+            assertTrue(store.updateMetadata(service, original.id, "Saved", "Work", it) is WebChatBookmarkSaveResult.Rejected)
+            assertEquals(before, persistence.value)
+        }
+        assertEquals(WebChatBookmarkSaveResult.Saved(original.copy(url = moved)),
+            store.updateMetadata(service, original.id, "Saved", "Work", address to moved))
+        val after = persistence.value
+        assertTrue(store.updateMetadata(service, original.id, "Saved", "Work", address to "https://chatgpt.com/c/another") is WebChatBookmarkSaveResult.Rejected)
+        assertEquals(after, persistence.value)
+        assertEquals(listOf(moved, duplicate), store.load().bookmarks.map { it.url })
+    }
+
+    @Test
+    fun olderBackupCannotResurrectRelinkedBookmarkWithSamePortableId() {
+        val source = WebChatBookmarkStore(FakePersistence())
+        val original = (source.save(service, address, "Saved", "Work") as WebChatBookmarkSaveResult.Saved).bookmark
+        val old = requireNotNull(source.exportPortableArchive())
+        val local = WebChatBookmarkStore(FakePersistence())
+        assertEquals(WebChatBookmarkImportResult.Imported(1, 0), local.importPortableArchive(old))
+        assertEquals(original, local.load().bookmarks.single())
+        val moved = "https://chatgpt.com/c/moved"
+        assertTrue(local.updateMetadata(service, original.id, "Saved", "Work", address to moved) is WebChatBookmarkSaveResult.Saved)
+        assertEquals(WebChatBookmarkImportResult.Imported(0, 1), local.importPortableArchive(old))
+        assertEquals(original.copy(url = moved), local.load().bookmarks.single())
+    }
+
+    @Test
+    fun oldBackupAliasesCannotResurrectRelinkedAddressInEitherOrder() {
+        val source = WebChatBookmarkStore(FakePersistence())
+        val original = (source.save(service, address, "Saved", "Work") as WebChatBookmarkSaveResult.Saved).bookmark
+        val local = WebChatBookmarkStore(FakePersistence())
+        val old = requireNotNull(source.exportPortableArchive())
+        assertEquals(WebChatBookmarkImportResult.Imported(1, 0), local.importPortableArchive(old))
+        val moved = "https://chatgpt.com/c/moved"
+        assertTrue(local.updateMetadata(service, original.id, "Saved", "Work", address to moved) is WebChatBookmarkSaveResult.Saved)
+        val entry = old.substringAfter('[').substringBeforeLast(']')
+        val alias = entry.replace(original.id, "legacy-alias")
+            .replace(address, "https://CHATGPT.COM.:443/c/bookmark-123")
+        assertTrue(alias != entry)
+        for (entries in listOf("$entry,$alias", "$alias,$entry")) {
+            val archive = old.substringBefore('[') + "[" + entries + "]" + old.substringAfterLast(']')
+            assertEquals(WebChatBookmarkImportResult.Imported(0, 2), local.importPortableArchive(archive))
+            assertEquals(original.copy(url = moved), local.load().bookmarks.single())
+        }
+    }
+
+    @Test
     fun rejectsInvalidSaveWithoutChangingStorage() {
         val persistence = FakePersistence()
         val store = WebChatBookmarkStore(persistence)

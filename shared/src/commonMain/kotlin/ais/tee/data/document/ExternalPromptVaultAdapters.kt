@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 // file-level byte cap enforced at document read keep the real limits in bytes.
 private const val MAX_EXTERNAL_VAULT_CHARS = 8 * 1024 * 1024
 private const val MAX_EXTERNAL_PROMPT_TEXT_UTF8_BYTES = 8 * 1024 * 1024
+private const val MAX_EXTERNAL_VAULT_UTF8_BYTES = 8 * 1024 * 1024
 private val EXTERNAL_TITLE_KEYS = listOf("title", "name")
 private val EXTERNAL_TEXT_KEYS = listOf("content", "text", "prompt")
 
@@ -40,7 +41,7 @@ class ExternalPromptVaultImport private constructor(
 }
 
 /**
- * Import-only adapter for an external prompt-vault file shape. External files are untrusted data:
+ * Adapter for an external prompt-vault file shape. External files are untrusted data:
  * only bounded title/text pairs become Library prompts, everything else is dropped and counted.
  * Importing never executes code, connects anywhere or grants provider/session access.
  */
@@ -50,10 +51,13 @@ interface ExternalPromptVaultAdapter {
 
     /** Null when the parsed document is not this shape or yields no portable prompt. */
     fun decode(root: JsonElement): ExternalPromptVaultImport?
+
+    /** Title/content only; no local IDs, folders or provider metadata. */
+    fun encode(prompts: List<PortablePrompt>): JsonElement? = null
 }
 
 /**
- * Registry of external prompt-vault import adapters. Aistee's own single-prompt and
+ * Registry of external prompt-vault adapters. Aistee's own single-prompt and
  * [PortablePromptBackup] formats are decoded before these adapters run; a file carrying the
  * Aistee backup kind is never reinterpreted as an external vault. The file is parsed once here
  * and each adapter only inspects the tree.
@@ -63,6 +67,26 @@ object ExternalPromptVaultAdapters {
         PromptListEnvelopeAdapter,
         BarePromptArrayAdapter,
     )
+
+    /** Lossy external export, bounded by the same portable prompt and UTF-8 limits. */
+    fun encode(prompts: List<PortablePrompt>, adapterId: String, maxUtf8Bytes: Int): TextDocument? {
+        val adapter = adapters.firstOrNull { it.id == adapterId } ?: return null
+        if (maxUtf8Bytes <= 0 || prompts.size !in 1..PortablePromptBackup.MAX_PROMPTS) return null
+        val limit = minOf(maxUtf8Bytes, MAX_EXTERNAL_VAULT_UTF8_BYTES)
+        // JSON punctuation, keys and quotes, plus array separators and optional envelope.
+        var remaining = limit - 2 - (prompts.size - 1) -
+            (if (adapter === PromptListEnvelopeAdapter) 12 else 0)
+        for (prompt in prompts) {
+            if (!prompt.isValid() || hasUnpairedSurrogate(prompt.title) ||
+                hasUnpairedSurrogate(prompt.text)) return null
+            remaining -= 25 // {"title":"","content":""}
+            remaining = consumeJsonStringBytes(prompt.title, remaining) ?: return null
+            remaining = consumeJsonStringBytes(prompt.text, remaining) ?: return null
+        }
+        val raw = adapter.encode(prompts)?.toString() ?: return null
+        if (raw.length > MAX_EXTERNAL_VAULT_CHARS || raw.encodeToByteArray().size > limit) return null
+        return TextDocument(raw, hadUtf8Bom = false, lineEndings = TextDocumentCodec.detectLineEndings(raw))
+    }
 
     /** First matching adapter wins. Strict JSON only; oversized files are rejected up front. */
     fun decode(raw: String): ExternalPromptVaultImport? {
@@ -103,6 +127,9 @@ private object PromptListEnvelopeAdapter : ExternalPromptVaultAdapter {
     override val id: String = "prompt-list-envelope"
     override val label: String = "external prompt list"
 
+    override fun encode(prompts: List<PortablePrompt>): JsonElement =
+        JsonObject(mapOf("prompts" to encodeEntries(prompts)))
+
     override fun decode(root: JsonElement): ExternalPromptVaultImport? {
         val obj = root as? JsonObject ?: return null
         if (obj["kind"]?.stringContent() == PortablePromptBackup.KIND) return null
@@ -116,11 +143,39 @@ private object BarePromptArrayAdapter : ExternalPromptVaultAdapter {
     override val id: String = "bare-prompt-array"
     override val label: String = "prompt array"
 
+    override fun encode(prompts: List<PortablePrompt>): JsonElement = encodeEntries(prompts)
+
     override fun decode(root: JsonElement): ExternalPromptVaultImport? {
         val entries = root as? JsonArray ?: return null
         return buildImport(this, entries)
     }
 }
+
+/** Count escaped UTF-8 bytes before allocating JSON; input has valid surrogate pairs. */
+private fun consumeJsonStringBytes(value: String, budget: Int): Int? {
+    var remaining = budget
+    if (remaining < 0) return null
+    var i = 0
+    while (i < value.length) {
+        val c = value[i++]
+        remaining -= when {
+            c == '"' || c == '\\' || c == '\b' || c == '\t' ||
+                c == '\n' || c == '\r' || c == '\u000c' -> 2
+            c.code < 0x20 -> 6
+            c.code < 0x80 -> 1
+            c.code < 0x800 -> 2
+            c.isHighSurrogate() -> { i++; 4 }
+            else -> 3
+        }
+        if (remaining < 0) return null
+    }
+    return remaining
+}
+
+private fun encodeEntries(prompts: List<PortablePrompt>): JsonArray =
+    JsonArray(prompts.map { prompt ->
+        JsonObject(mapOf("title" to JsonPrimitive(prompt.title), "content" to JsonPrimitive(prompt.text)))
+    })
 
 private fun buildImport(
     adapter: ExternalPromptVaultAdapter,

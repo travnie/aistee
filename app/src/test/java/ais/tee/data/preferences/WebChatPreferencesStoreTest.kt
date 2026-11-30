@@ -55,6 +55,18 @@ class WebChatPreferencesStoreTest {
     }
 
     @Test
+    fun webTextZoomRejectsUnknownOrOutOfRangeValues() {
+        val expected = listOf(100, 110, 125, 150, 175, 200)
+        assertEquals(expected, webTextZoomOptions)
+        for (option in expected) {
+            assertEquals(option, resolveWebTextZoom(option.toString()))
+        }
+        for (invalid in listOf(null, "", "broken", "0", "99", "101", "201", "2147483648")) {
+            assertNull(resolveWebTextZoom(invalid))
+        }
+    }
+
+    @Test
     fun preferredIdentityMethodResolvesCaseInsensitivelyAndRejectsUnknownValues() {
         assertEquals(
             ProviderIdentityMethod.GITHUB,

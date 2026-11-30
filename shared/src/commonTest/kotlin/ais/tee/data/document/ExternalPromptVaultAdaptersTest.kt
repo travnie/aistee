@@ -1,5 +1,8 @@
 package ais.tee.data.document
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -154,6 +157,61 @@ class ExternalPromptVaultAdaptersTest {
         assertEquals(listOf("Emoji"), import.prompts.map { it.title })
         assertEquals("🙂 works", import.prompts.single().text)
         assertEquals(2, import.skipped)
+    }
+
+    @Test
+    fun externalExportRoundTripsBothShapesWithoutMetadata() {
+        val prompts = listOf(
+            PortablePrompt.fromLibrary("Żółć", "line 1\n\"quoted\" 🙂"),
+            PortablePrompt.fromLibrary("Other", "  keep whitespace  "),
+        )
+        for (adapter in ExternalPromptVaultAdapters.adapters) {
+            val document = assertNotNull(ExternalPromptVaultAdapters.encode(prompts, adapter.id, 4_096))
+            val imported = assertNotNull(ExternalPromptVaultAdapters.decode(document.text))
+            assertEquals(adapter.id, imported.adapterId)
+            assertEquals(0, imported.skipped)
+            assertEquals(prompts.map { it.title to it.text }, imported.prompts.map { it.title to it.text })
+            assertNull(PortablePromptBackup.decode(document.text))
+            assertEquals(document.text, ExternalPromptVaultAdapters.encode(prompts, adapter.id, 4_096)?.text)
+            val root = Json.parseToJsonElement(document.text)
+            val entries = if (adapter.id == "prompt-list-envelope") {
+                val envelope = root as JsonObject
+                assertEquals(setOf("prompts"), envelope.keys)
+                envelope["prompts"] as JsonArray
+            } else root as JsonArray
+            entries.forEach { assertEquals(setOf("title", "content"), (it as JsonObject).keys) }
+        }
+    }
+
+    @Test
+    fun externalExportRejectsInvalidAndOversizedInputs() {
+        val id = "bare-prompt-array"
+        val prompts = listOf(PortablePrompt.fromLibrary("T", "€\n"))
+        val raw = assertNotNull(ExternalPromptVaultAdapters.encode(prompts, id, 4_096)).text
+        val bytes = raw.encodeToByteArray().size
+        assertNotNull(ExternalPromptVaultAdapters.encode(prompts, id, bytes))
+        assertNull(ExternalPromptVaultAdapters.encode(prompts, id, bytes - 1))
+        assertNull(ExternalPromptVaultAdapters.encode(prompts, "unknown", 4_096))
+        assertNull(ExternalPromptVaultAdapters.encode(emptyList(), id, 4_096))
+        assertNull(ExternalPromptVaultAdapters.encode(List(501) { prompts.single() }, id, 1_000_000))
+        assertNull(ExternalPromptVaultAdapters.encode(listOf(PortablePrompt.fromLibrary("", "body")), id, 4_096))
+        assertNull(ExternalPromptVaultAdapters.encode(listOf(PortablePrompt.fromLibrary("T", "\uD800")), id, 4_096))
+    }
+
+    @Test
+    fun escapedBytesAndEnvelopeOverheadAreBounded() {
+        val prompts = listOf(
+            PortablePrompt.fromLibrary("T", "\u0000\n\t\"\\€🙂"),
+            PortablePrompt.fromLibrary("X", "text"),
+        )
+        for (adapter in ExternalPromptVaultAdapters.adapters) {
+            val raw = assertNotNull(ExternalPromptVaultAdapters.encode(prompts, adapter.id, 4096)).text
+            val size = raw.encodeToByteArray().size
+            assertNotNull(ExternalPromptVaultAdapters.encode(prompts, adapter.id, size))
+            assertNull(ExternalPromptVaultAdapters.encode(prompts, adapter.id, size - 1))
+        }
+        val huge = PortablePrompt.fromLibrary("T", "\u0000".repeat(2 * 1024 * 1024))
+        assertNull(ExternalPromptVaultAdapters.encode(listOf(huge), "bare-prompt-array", 8 * 1024 * 1024))
     }
 
     @Test

@@ -162,7 +162,10 @@ internal class OAuthLoopback private constructor(private val server: ServerSocke
         private const val PAGE_INVALID = "<!doctype html><title>Aistee</title><p>Invalid request.</p>"
 
         /** Binds the IPv4 literal; `getLoopbackAddress()` may resolve to `::1`. */
-        fun open(): OAuthLoopback =
-            OAuthLoopback(ServerSocket(0, 4, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))))
+        fun open(): OAuthLoopback = open(0)
+
+        /** Fixed port for a published CIMD redirect; fail closed if already occupied. */
+        fun open(port: Int): OAuthLoopback =
+            OAuthLoopback(ServerSocket(port, 4, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))))
     }
 }

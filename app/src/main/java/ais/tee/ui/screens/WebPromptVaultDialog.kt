@@ -1,5 +1,6 @@
 package ais.tee.ui.screens
 
+import ais.tee.data.document.ExternalPromptVaultAdapters
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.ProjectLibraryAssetKind
@@ -109,7 +110,7 @@ internal fun WebPromptVaultDialog(
     onCopy: (String) -> Boolean,
     onImport: () -> Unit,
     onExport: (ProjectLibraryAsset) -> Unit,
-    onExportAll: () -> Unit,
+    onExportAll: (String?) -> Unit,
     transferBusy: Boolean,
     onDismiss: () -> Unit,
 ) {
@@ -236,10 +237,28 @@ internal fun WebPromptVaultDialog(
                     if (libraryReady && files.isNotEmpty()) {
                         item(key = "export-all") {
                             TextButton(
-                                onClick = onExportAll,
+                                onClick = { onExportAll(null) },
                                 enabled = !transferBusy,
                                 modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_export_all"),
                             ) { Text("Back up saved prompts as unencrypted JSON") }
+                        }
+                        item(key = "export-external") {
+                            var expanded by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(
+                                    onClick = { expanded = true },
+                                    enabled = !transferBusy,
+                                    modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_export_external"),
+                                ) { Text("Export unencrypted JSON (title and text only)") }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    ExternalPromptVaultAdapters.adapters.forEach { adapter ->
+                                        DropdownMenuItem(
+                                            text = { Text(adapter.label) },
+                                            onClick = { expanded = false; onExportAll(adapter.id) },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {

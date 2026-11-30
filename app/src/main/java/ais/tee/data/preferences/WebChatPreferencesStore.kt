@@ -37,6 +37,11 @@ internal fun resolvePreferredIdentityMethod(id: String?): ProviderIdentityMethod
         id?.equals(method.name, ignoreCase = true) == true
     }
 
+internal val webTextZoomOptions = listOf(100, 110, 125, 150, 175, 200)
+
+internal fun resolveWebTextZoom(value: String?): Int? =
+    value?.toIntOrNull()?.takeIf { it in webTextZoomOptions }
+
 internal class WebChatPreferencesStore(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
@@ -87,6 +92,17 @@ internal class WebChatPreferencesStore(context: Context) {
         preferences.edit().putBoolean(COMFORTABLE_WIDTH_PREFIX + service.id, enabled).apply()
     }
 
+    fun loadTextZoom(service: WebAiService): Int? =
+        resolveWebTextZoom(preferences.getString(TEXT_ZOOM_PREFIX + service.id, null))
+
+    fun saveTextZoom(service: WebAiService, percent: Int?) {
+        require(percent == null || percent in webTextZoomOptions)
+        val editor = preferences.edit()
+        if (percent == null) editor.remove(TEXT_ZOOM_PREFIX + service.id)
+        else editor.putString(TEXT_ZOOM_PREFIX + service.id, percent.toString())
+        editor.apply()
+    }
+
     fun loadPreferredIdentityMethod(): ProviderIdentityMethod? = resolvePreferredIdentityMethod(
         preferences.getString(PREFERRED_IDENTITY_METHOD_KEY, null)
     )
@@ -110,5 +126,6 @@ internal class WebChatPreferencesStore(context: Context) {
         const val PREFERRED_IDENTITY_METHOD_KEY = "preferred_identity_method"
         const val DISABLED_TURN_NAVIGATION_KEY = "disabled_turn_navigation_services"
         const val COMFORTABLE_WIDTH_PREFIX = "comfortable_width_"
+        const val TEXT_ZOOM_PREFIX = "text_zoom_"
     }
 }
