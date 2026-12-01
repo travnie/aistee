@@ -29,6 +29,7 @@ Delivered feature index, reviewed **29 November 2026** against the documented ma
 ## 💬 Native conversation ergonomics
 
 - Locally persisted native chat history, branching/forks from finished replies and provider-scoped inherited-turn replay.
+- Native conversation list search by title or provider. Local, in-memory query.
 - Long-chat turn timeline with star markers, 48dp targets on dense rails and on-press/hover text previews.
 - Persistent native starred turns and editable one-line notes (140 characters), branch-preserving star/notes behavior.
 - Native quote selection and reviewed insertion, code-fence language/source copy, display and inline math TeX copy, and Markdown table CSV copy.

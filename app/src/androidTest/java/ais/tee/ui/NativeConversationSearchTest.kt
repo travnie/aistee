@@ -1,0 +1,62 @@
+package ais.tee.ui
+
+import ais.tee.data.model.AiProvider
+import ais.tee.data.model.NativeChatConversation
+import ais.tee.ui.screens.NativeConversationsPane
+import ais.tee.ui.theme.AisteeTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NativeConversationSearchTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun searchMatchesTitleAndProviderAndOpensSelectedConversation() {
+        val chats = listOf(
+            NativeChatConversation(id = "one", title = "Launch notes", createdAtEpochMs = 1,
+                selectedProvider = AiProvider.CLAUDE),
+            NativeChatConversation(id = "two", title = "Other chat", createdAtEpochMs = 2,
+                selectedProvider = AiProvider.GEMINI),
+        )
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            AisteeTheme {
+                NativeConversationsPane(
+                    conversations = chats,
+                    activeConversationId = "one",
+                    incognitoConversationId = null,
+                    onNew = {},
+                    onNewIncognito = {},
+                    onSelect = { opened.add(it) },
+                    onDelete = {},
+                )
+            }
+        }
+        val search = compose.onNodeWithTag("native_conversations_search")
+        val first = compose.onNodeWithTag("native_conversation_one")
+        val second = compose.onNodeWithTag("native_conversation_two")
+        search.performTextReplacement("  LAUNCH  ")
+        first.assertIsDisplayed()
+        second.assertDoesNotExist()
+        search.performTextReplacement("gemini")
+        first.assertDoesNotExist()
+        second.assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("two"), opened) }
+        search.performTextReplacement("missing")
+        compose.onNodeWithText("No matching conversations.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear conversation search").performClick()
+        first.assertIsDisplayed()
+        second.assertIsDisplayed()
+    }
+}
