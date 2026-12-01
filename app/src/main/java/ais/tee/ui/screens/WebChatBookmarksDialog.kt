@@ -1,5 +1,6 @@
 package ais.tee.ui.screens
 
+import ais.tee.R
 import ais.tee.data.model.WebAiService
 import ais.tee.data.preferences.WebChatBookmark
 import ais.tee.data.preferences.WebChatBookmarkImportResult
@@ -21,9 +22,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -175,6 +179,18 @@ internal fun WebChatBookmarksDialog(
     val actionsEnabled = !busy && !backup.busy
     val listScrollState = rememberScrollState()
     val bookmarkListState = rememberLazyListState()
+    var searchQuery by remember(service) { mutableStateOf("") }
+    val matchingBookmarks = remember(bookmarks, searchQuery) {
+        val query = searchQuery.trim()
+        bookmarks.filter { bookmark ->
+            bookmark.title.contains(query, ignoreCase = true) || bookmark.folder.contains(query, ignoreCase = true)
+        }
+    }
+
+    fun updateSearch(query: String) {
+        if (query.trim() != searchQuery.trim()) bookmarkListState.requestScrollToItem(0)
+        searchQuery = query
+    }
 
     suspend fun refresh() {
         val snapshot = withContext(Dispatchers.IO) { store.load() }
@@ -227,26 +243,6 @@ internal fun WebChatBookmarksDialog(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("web_bookmarks_error"))
                     }
-                    Text("Export includes bookmarks from ALL providers, not just ${service.shortName}. The JSON file is not encrypted and contains conversation links.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                error = null
-                                backup.export()
-                            },
-                            enabled = readable && !loading && actionsEnabled,
-                            modifier = Modifier.testTag("web_bookmarks_export")
-                        ) { Text("Export all JSON") }
-                        TextButton(
-                            onClick = {
-                                error = null
-                                backup.importBackup()
-                            },
-                            enabled = readable && !loading && actionsEnabled,
-                            modifier = Modifier.testTag("web_bookmarks_import")
-                        ) { Text("Import JSON") }
-                    }
                     if (!readable) {
                         Text("Encrypted bookmarks cannot be read on this device. They will not be overwritten.",
                             color = MaterialTheme.colorScheme.error)
@@ -273,15 +269,38 @@ internal fun WebChatBookmarksDialog(
                             Text("No bookmarks yet. Give a conversation a name, and it gets a home here.",
                                 style = MaterialTheme.typography.bodySmall)
                         } else {
-                            val grouped = bookmarks.sortedWith(
-                                compareBy<WebChatBookmark>({ it.folder.lowercase() }, { it.title.lowercase() })
-                            ).groupBy { it.folder }
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { if (it.length <= 100) updateSearch(it) },
+                                singleLine = true,
+                                label = { Text(stringResource(R.string.web_bookmarks_search)) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                trailingIcon = if (searchQuery.isEmpty()) null else {
+                                    {
+                                        IconButton(onClick = { updateSearch("") }) {
+                                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.web_bookmarks_clear_search))
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search"),
+                            )
+                            val grouped = remember(matchingBookmarks) {
+                                matchingBookmarks.sortedWith(
+                                    compareBy<WebChatBookmark>({ it.folder.lowercase() }, { it.title.lowercase() })
+                                ).groupBy { it.folder }
+                            }
                             LazyColumn(
                                 state = bookmarkListState,
                                 modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
                                     .testTag("web_bookmarks_list"),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                if (grouped.isEmpty()) {
+                                    item(key = "no-match") {
+                                        Text(stringResource(R.string.web_bookmarks_no_matches),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                                 val renderedFolders = mutableSetOf<String>()
                                 grouped.forEach { (group, entries) ->
                                     val headings = webBookmarkFolderHeadings(group)
@@ -340,6 +359,26 @@ internal fun WebChatBookmarksDialog(
                                 }
                             }
                         }
+                    }
+                    Text("Export includes bookmarks from ALL providers, not just ${service.shortName}. The JSON file is not encrypted and contains conversation links.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                error = null
+                                backup.export()
+                            },
+                            enabled = readable && !loading && actionsEnabled,
+                            modifier = Modifier.testTag("web_bookmarks_export")
+                        ) { Text("Export all JSON") }
+                        TextButton(
+                            onClick = {
+                                error = null
+                                backup.importBackup()
+                            },
+                            enabled = readable && !loading && actionsEnabled,
+                            modifier = Modifier.testTag("web_bookmarks_import")
+                        ) { Text("Import JSON") }
                     }
                 }
             } else {

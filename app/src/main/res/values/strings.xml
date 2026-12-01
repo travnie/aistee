@@ -58,6 +58,9 @@
     <string name="web_provider_panel_expand">Expand provider panel</string>
     <string name="web_provider_search_clear">Clear provider search</string>
     <string name="web_provider_search_empty">No matching providers</string>
+    <string name="web_bookmarks_search">Find bookmarks</string>
+    <string name="web_bookmarks_clear_search">Clear bookmark search</string>
+    <string name="web_bookmarks_no_matches">No matching bookmarks.</string>
     <string name="web_text_zoom_menu">Text size: %1$s</string>
     <string name="web_text_zoom_title">%1$s text size</string>
     <string name="web_text_zoom_default">Default</string>
