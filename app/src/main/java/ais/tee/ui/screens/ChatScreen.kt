@@ -1682,7 +1682,7 @@ private fun NativeChatDetailPane(
 }
 
 @Composable
-private fun NativeConversationsPane(
+internal fun NativeConversationsPane(
     conversations: List<NativeChatConversation>,
     activeConversationId: String,
     incognitoConversationId: String?,
@@ -1693,6 +1693,20 @@ private fun NativeConversationsPane(
 ) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val pendingDelete = conversations.firstOrNull { it.id == pendingDeleteId }
+    var searchQuery by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val query = searchQuery.trim()
+    val matchingConversations = remember(conversations, query) {
+        if (query.isEmpty()) conversations else conversations.filter { conversation ->
+            conversation.title.contains(query, ignoreCase = true) ||
+                conversation.selectedProvider.shortName.contains(query, ignoreCase = true)
+        }
+    }
+
+    fun updateSearch(value: String) {
+        if (value.trim() != query) listState.requestScrollToItem(0)
+        searchQuery = value
+    }
 
     Surface(
         tonalElevation = 1.dp,
@@ -1705,6 +1719,7 @@ private fun NativeConversationsPane(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .imePadding()
                 .padding(16.dp),
         ) {
             Text(
@@ -1734,13 +1749,35 @@ private fun NativeConversationsPane(
                 Text("New incognito chat")
             }
 
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { if (it.length <= 100) updateSearch(it) },
+                singleLine = true,
+                label = { Text(stringResource(R.string.native_conversations_search)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = if (searchQuery.isEmpty()) null else {
+                    {
+                        IconButton(onClick = { updateSearch("") }) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.native_conversations_clear_search))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().testTag("native_conversations_search"),
+            )
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
             ) {
-                items(conversations, key = { it.id }) { conversation ->
+                if (query.isNotEmpty() && matchingConversations.isEmpty()) {
+                    item(key = "no-match") {
+                        Text(stringResource(R.string.native_conversations_no_matches),
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                items(matchingConversations, key = { it.id }) { conversation ->
                     val isActive = conversation.id == activeConversationId
                     val userTurns = conversation.messages.count { it.sender == CHAT_ROLE_USER }
                     Row(
