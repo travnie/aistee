@@ -39,6 +39,39 @@ class WebChatBookmarkEditorTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun searchMatchesTitleAndNestedFolderWithinSelectedProvider() {
+        val store = WebChatBookmarkStore(MemoryPersistence())
+        val targetUrl = "https://chatgpt.com/c/target"
+        store.save(WebAiService.CHATGPT, targetUrl, "Launch notes", "Work/Project")
+        store.save(WebAiService.CHATGPT, "https://chatgpt.com/c/other", "Other chat", "")
+        store.save(WebAiService.CLAUDE, "https://claude.ai/chat/target", "Launch plan", "Project")
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            AisteeTheme {
+                WebChatBookmarksDialog(WebAiService.CHATGPT, "https://chatgpt.com/", { opened.add(it) }, {},
+                    WebChatBookmarkBackupActions(false, {}, {}), store)
+            }
+        }
+        val search = compose.onNodeWithTag("web_bookmarks_search")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("web_bookmarks_search").fetchSemanticsNodes().isNotEmpty()
+        }
+        search.performScrollTo().performTextReplacement("  LAUNCH  ")
+        compose.onNodeWithText("Launch notes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Other chat").assertDoesNotExist()
+        compose.onNodeWithText("Launch plan").assertDoesNotExist()
+        search.performScrollTo().performTextReplacement("work/project")
+        compose.onNodeWithText("Launch notes").performScrollTo().assertIsDisplayed()
+        search.performScrollTo().performTextReplacement("missing")
+        compose.onNodeWithText("No matching bookmarks.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear bookmark search").performScrollTo().performClick()
+        compose.onNodeWithText("Other chat").performScrollTo().assertIsDisplayed()
+        search.performScrollTo().performTextReplacement("project")
+        compose.onNodeWithText("Launch notes").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(targetUrl), opened) }
+    }
+
+    @Test
     fun editSavedBookmarkWithoutOpeningConversation() {
         val store = WebChatBookmarkStore(MemoryPersistence())
         val saved = (store.save(WebAiService.CHATGPT, "https://chatgpt.com/c/saved",
