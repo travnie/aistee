@@ -75,7 +75,7 @@ class WebChatBookmarksScreenshotTest {
             }
         }
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("web_bookmarks_search").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("web_bookmarks_search_open").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Other provider").assertDoesNotExist()
         compose.onNodeWithText("Edit this bookmark").assertExists()
