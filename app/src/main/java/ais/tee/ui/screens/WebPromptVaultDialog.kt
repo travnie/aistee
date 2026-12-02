@@ -11,6 +11,7 @@ import ais.tee.data.security.TextInspectionResult
 import ais.tee.data.security.TextInspector
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
@@ -277,44 +278,7 @@ internal fun WebPromptVaultDialog(
                         val fullText = preview.orEmpty()
                         val prompt = prepared?.takeIf { it.text == fullText }
                         val safetyReady = prompt?.safetyReady == true
-                        item(key = "readiness") {
-                            val label = when {
-                                prompt == null -> "Preparing preview…"
-                                prompt.canStage -> "Ready to stage"
-                                else -> "Too large for a Web draft; copy it instead."
-                            }
-                            Text(label, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (prompt != null && !safetyReady) {
-                            item(key = "safety-pending") {
-                                Text("Checking prompt…", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        prompt?.warning?.let { warning ->
-                            item(key = "safety") {
-                                Text(
-                                    warning,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("web_prompt_vault_safety"),
-                                )
-                            }
-                        }
-                        val previewChunks = prompt?.chunks
-                        if (prompt != null && previewChunks == null) {
-                            item(key = "unsafe-preview") {
-                                Text(
-                                    "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.testTag("web_prompt_vault_preview_warning"),
-                                )
-                            }
-                        } else if (previewChunks != null) {
-                            items(previewChunks.size, key = { it }) { index ->
-                                Text(previewChunks[index], style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.testTag("web_prompt_vault_preview"))
-                            }
-                        }
+                        webPromptPreviewItems(prompt)
                         if (pendingDraft) {
                             item(key = "warning") {
                                 Text(
@@ -331,7 +295,7 @@ internal fun WebPromptVaultDialog(
                                     if (onStage(fullText)) onDismiss()
                                     else error = "Could not stage this prompt"
                                 },
-                                enabled = safetyReady && prompt?.canStage == true && !draftBusy,
+                                enabled = safetyReady && prompt.canStage && !draftBusy,
                                 modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_stage"),
                             ) {
                                 Text(if (pendingDraft) "Replace Web draft" else "Stage for ${service.shortName}")
@@ -407,4 +371,45 @@ internal fun WebPromptVaultDialog(
         },
         modifier = Modifier.testTag("web_prompt_vault_dialog"),
     )
+}
+
+private fun LazyListScope.webPromptPreviewItems(prompt: PreparedWebPrompt?) {
+    item(key = "readiness") {
+        val label = when {
+            prompt == null -> "Preparing preview…"
+            prompt.canStage -> "Ready to stage"
+            else -> "Too large for a Web draft; copy it instead."
+        }
+        Text(label, style = MaterialTheme.typography.bodySmall)
+    }
+    if (prompt?.safetyReady == false) {
+        item(key = "safety-pending") {
+            Text("Checking prompt…", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    prompt?.warning?.let { warning ->
+        item(key = "safety") {
+            Text(
+                warning,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("web_prompt_vault_safety"),
+            )
+        }
+    }
+    val previewChunks = prompt?.chunks
+    if (prompt != null && previewChunks == null) {
+        item(key = "unsafe-preview") {
+            Text(
+                "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("web_prompt_vault_preview_warning"),
+            )
+        }
+    } else if (previewChunks != null) {
+        items(previewChunks.size, key = { it }) { index ->
+            Text(previewChunks[index], style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("web_prompt_vault_preview"))
+        }
+    }
 }
