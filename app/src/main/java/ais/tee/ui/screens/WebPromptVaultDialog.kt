@@ -1,6 +1,7 @@
 package ais.tee.ui.screens
 
 import ais.tee.data.document.ExternalPromptVaultAdapters
+import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.ProjectLibraryAssetKind
@@ -108,7 +109,7 @@ internal fun WebPromptVaultDialog(
     loadText: suspend (String) -> String?,
     onStage: (String) -> Boolean,
     onCopy: (String) -> Boolean,
-    onImport: () -> Unit,
+    onImport: (projectId: String) -> Unit,
     onExport: (ProjectLibraryAsset) -> Unit,
     onExportAll: (String?) -> Unit,
     transferBusy: Boolean,
@@ -363,8 +364,35 @@ internal fun WebPromptVaultDialog(
                     error = null
                 }) { Text("Back") }
             } else if (selected == null) {
-                TextButton(onClick = onImport, enabled = libraryReady && !transferBusy) {
-                    Text("Import prompt JSON")
+                var chooseProject by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(
+                        onClick = {
+                            if (archive.projects.size > 1) chooseProject = true
+                            else onImport(archive.projects.singleOrNull()?.id ?: DEFAULT_PROJECT_ID)
+                        },
+                        enabled = libraryReady && !transferBusy,
+                        modifier = Modifier.testTag("web_prompt_vault_import"),
+                    ) { Text("Import prompt JSON") }
+                    DropdownMenu(
+                        expanded = chooseProject && libraryReady && !transferBusy,
+                        onDismissRequest = { chooseProject = false },
+                    ) {
+                        Text(
+                            "Import into project",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                        archive.projects.forEach { project ->
+                            DropdownMenuItem(
+                                text = { Text(project.name) },
+                                onClick = {
+                                    chooseProject = false
+                                    onImport(project.id)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         },

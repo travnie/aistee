@@ -104,6 +104,14 @@ class WebPromptVaultTest {
             "Import stopped: 2 imported, 1 already saved. Storage write failed.",
             promptBackupImportMessage(PromptImportResult(2, 1, complete = false)),
         )
+        assertEquals(
+            "Imported 2 prompts into the selected project, 1 already saved.",
+            promptBackupImportMessage(PromptImportResult(2, 1, complete = true), projectId = "work"),
+        )
+        assertEquals(
+            "Import destination is unavailable. Choose a project and try again.",
+            promptBackupImportMessage(PromptImportResult(0, 0, complete = false, destinationMissing = true)),
+        )
         assertEquals("Exported 5 prompts as JSON.", promptBackupExportMessage(5, 0))
         assertEquals(
             "Exported 5 prompts as JSON. 2 unreadable or non-portable left out.",

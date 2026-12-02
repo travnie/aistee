@@ -1164,9 +1164,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return asset
     }
 
-    internal suspend fun importPortablePrompt(prompt: PortablePrompt): Boolean {
+    internal suspend fun importPortablePrompt(prompt: PortablePrompt, projectId: String): Boolean {
         withContext(Dispatchers.IO) {
             projectLibraryStore.saveTextAsset(
+                projectId = projectId,
                 title = prompt.title,
                 mediaType = "text/plain",
                 extension = "txt",
@@ -1179,16 +1180,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return true
     }
 
-    internal suspend fun importPortablePrompts(backup: PortablePromptBackup): PromptImportResult =
-        importPromptPairs(backup.prompts.map { it.title to it.text })
+    internal suspend fun importPortablePrompts(backup: PortablePromptBackup, projectId: String): PromptImportResult =
+        importPromptPairs(backup.prompts.map { it.title to it.text }, projectId)
 
     /** Merge-only external vault import; invalid entries were already dropped by the adapter. */
-    internal suspend fun importExternalPromptVault(external: ExternalPromptVaultImport): PromptImportResult =
-        importPromptPairs(external.prompts.map { it.title to it.text })
+    internal suspend fun importExternalPromptVault(
+        external: ExternalPromptVaultImport,
+        projectId: String,
+    ): PromptImportResult =
+        importPromptPairs(external.prompts.map { it.title to it.text }, projectId)
 
-    private suspend fun importPromptPairs(pairs: List<Pair<String, String>>): PromptImportResult {
+    private suspend fun importPromptPairs(pairs: List<Pair<String, String>>, projectId: String): PromptImportResult {
         val result = withContext(Dispatchers.IO) {
-            projectLibraryStore.importPrompts(pairs)
+            projectLibraryStore.importPrompts(pairs, projectId = projectId)
         }
         if (result.imported > 0) reloadProjectLibraryFromDisk()
         return result
