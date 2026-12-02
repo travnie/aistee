@@ -32,6 +32,7 @@ on: # yamllint disable-line rule:truthy
       - "app/src/main/java/ais/tee/MainActivity.kt"
       - "app/src/main/java/ais/tee/ui/screens/ChatScreen.kt"
       - "app/src/main/java/ais/tee/ui/screens/WebChatScreen.kt"
+      - "app/src/main/java/ais/tee/ui/screens/WebPromptVaultTransfer.kt"
       - "app/src/**/baselineProfiles/**"
       - "gradle/libs.versions.toml"
       - "gradle.properties"

@@ -79,6 +79,37 @@ class WebPromptVaultScreenshotTest {
     @Config(qualifiers = "w610dp-h500dp-xxhdpi")
     fun mediumLandscape() = capture("web_prompt_vault_medium")
 
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun promptImportPassesTheSelectedProject() {
+        val inbox = LocalProject("inbox", "Inbox", 1)
+        val work = LocalProject("work", "Work", 2)
+        val destinations = mutableListOf<String>()
+        compose.setContent {
+            AisteeTheme {
+                WebPromptVaultDialog(
+                    service = WebAiService.CHATGPT,
+                    archive = ProjectLibraryArchive(projects = listOf(inbox, work)),
+                    libraryReady = true,
+                    pendingDraft = false,
+                    draftBusy = false,
+                    loadText = { null },
+                    onStage = { false },
+                    onCopy = { false },
+                    onImport = { destinations.add(it) },
+                    onExport = {},
+                    onExportAll = {},
+                    transferBusy = false,
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("web_prompt_vault_import").performClick()
+        compose.runOnIdle { assertEquals(emptyList<String>(), destinations) }
+        compose.onNodeWithText(work.name).performClick()
+        compose.runOnIdle { assertEquals(listOf(work.id), destinations) }
+    }
+
     private fun capture(name: String, scale: Float = 1f) {
         val archive = ProjectLibraryArchive(
             projects = listOf(LocalProject("inbox", "Inbox", 1L)),
