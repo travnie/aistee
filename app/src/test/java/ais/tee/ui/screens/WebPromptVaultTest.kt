@@ -37,21 +37,22 @@ class WebPromptVaultTest {
     }
 
     @Test
-    fun longPromptPreviewPreservesTheEntireText() {
-        val text = "start" + "x".repeat(6_000) + "end"
-        val chunks = webPromptPreviewChunks(text)
+    fun longPromptPreviewPreservesTheEntireText() = runBlocking<Unit> {
+        val text = "start" + "x".repeat(8 * 1024 * 1024 - 8) + "end"
+        val chunks = requireNotNull(webPromptPreviewChunks(text))
         assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length in 1..2_048 })
         assertEquals(text, chunks.joinToString(""))
         assertTrue(chunks.last().endsWith("end"))
         assertThrows(IndexOutOfBoundsException::class.java) { chunks[chunks.size] }
     }
 
     @Test
-    fun previewSlicesKeepUnicodeCharactersAndCombiningMarksWhole() {
+    fun previewSlicesKeepUnicodeCharactersAndCombiningMarksWhole() = runBlocking {
         val brain = "\uD83E\uDDE0"
         val combining = "e\u0301"
         val text = "x".repeat(2_047) + brain + combining + "y".repeat(4_100)
-        val chunks = webPromptPreviewChunks(text)
+        val chunks = requireNotNull(webPromptPreviewChunks(text))
         assertEquals(text, chunks.joinToString(""))
         assertTrue(chunks.size > 2)
         assertTrue(chunks.any { brain in it })
@@ -61,14 +62,10 @@ class WebPromptVaultTest {
     }
 
     @Test
-    fun enormousGraphemeNeverCreatesUnboundedPreviewText() {
-        val text = "a" + "\u0301".repeat(9_000) + "end"
-        val chunks = webPromptPreviewChunks(text)
-        assertEquals(text, chunks.joinToString(""))
-        assertTrue(chunks.size >= 5)
-        assertTrue(chunks.all { it.length in 1..2_048 })
-        assertTrue(webPromptHasOversizedGrapheme(text))
-        assertFalse(webPromptHasOversizedGrapheme("x".repeat(9_100)))
+    fun previewRejectsAnOversizedGraphemeButAcceptsOneAtTheLimit() = runBlocking {
+        val grapheme = "a" + "\u0301".repeat(2_047)
+        assertEquals(listOf("x", grapheme, "end"), webPromptPreviewChunks("x" + grapheme + "end"))
+        assertNull(webPromptPreviewChunks("x" + grapheme + "\u0301" + "end"))
     }
 
     @Test
