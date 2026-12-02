@@ -1,5 +1,6 @@
 package ais.tee.screenshots
 
+import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.data.model.LocalProject
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
@@ -82,7 +83,7 @@ class WebPromptVaultScreenshotTest {
     @Test
     @Config(qualifiers = "w400dp-h800dp-xxhdpi")
     fun promptImportPassesTheSelectedProject() {
-        val inbox = LocalProject("inbox", "Inbox", 1)
+        val inbox = LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1)
         val work = LocalProject("work", "Work", 2)
         val destinations = mutableListOf<String>()
         compose.setContent {
@@ -112,15 +113,15 @@ class WebPromptVaultScreenshotTest {
 
     private fun capture(name: String, scale: Float = 1f) {
         val archive = ProjectLibraryArchive(
-            projects = listOf(LocalProject("inbox", "Inbox", 1L)),
+            projects = listOf(LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1L)),
             assets = listOf(
                 ProjectLibraryAsset(
-                    id = "p1", projectId = "inbox", title = "Source-aware writing",
+                    id = "p1", projectId = DEFAULT_PROJECT_ID, title = "Source-aware writing",
                     mediaType = "text/plain", fileName = "source-aware.md", sizeBytes = 64,
                     createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.PROMPT,
                 ),
                 ProjectLibraryAsset(
-                    id = "d1", projectId = "inbox", title = "Not a prompt",
+                    id = "d1", projectId = DEFAULT_PROJECT_ID, title = "Not a prompt",
                     mediaType = "text/plain", fileName = "notes.txt", sizeBytes = 64,
                     createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.DOCUMENT,
                 ),

@@ -76,3 +76,5 @@ PLais/tee/ui/viewmodel/StudioViewModel;->scheduleNativeChatDraftPersistence()V
 PLais/tee/ui/viewmodel/StudioViewModel;->updateActiveNativeConversation(ZLkotlin/jvm/functions/Function1;)V
 PLais/tee/ui/viewmodel/StudioViewModel;->updateNativeConversationDraft(Ljava/lang/String;)V
 PLais/tee/widget/NativeChatWidgetMessage;->equals(Ljava/lang/Object;)Z
+SPLais/tee/ui/screens/WebPromptVaultTransfer;-><init>(ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+SPLais/tee/ui/screens/WebPromptVaultTransferKt;->rememberWebPromptVaultTransfer$transferPending(Lais/tee/ui/screens/PromptBulkExportState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;)Z
