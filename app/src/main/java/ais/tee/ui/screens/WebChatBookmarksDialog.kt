@@ -31,6 +31,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -181,6 +183,7 @@ internal fun WebChatBookmarksDialog(
     val actionsEnabled = !busy && !backup.busy
     val bookmarkListState = rememberLazyListState()
     var searchExpanded by remember(service) { mutableStateOf(false) }
+    var focusSearch by remember(service) { mutableStateOf(false) }
     var searchQuery by remember(service) { mutableStateOf("") }
     val query = searchQuery.trim()
     val grouped = remember(bookmarks, query) {
@@ -201,6 +204,7 @@ internal fun WebChatBookmarksDialog(
         bookmarks = snapshot.bookmarks.filter { it.providerId == service.id }
         if (bookmarks.isEmpty()) {
             searchExpanded = false
+            focusSearch = false
             searchQuery = ""
         }
         readable = snapshot.readable
@@ -286,6 +290,13 @@ internal fun WebChatBookmarksDialog(
                     if (readable && !loading && bookmarks.isNotEmpty()) {
                         item(key = "search") {
                             if (searchExpanded) {
+                                val searchFocusRequester = remember { FocusRequester() }
+                                LaunchedEffect(focusSearch) {
+                                    if (focusSearch) {
+                                        searchFocusRequester.requestFocus()
+                                        focusSearch = false
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = ::updateSearch,
@@ -300,11 +311,15 @@ internal fun WebChatBookmarksDialog(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search"),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
+                                        .testTag("web_bookmarks_search"),
                                 )
                             } else {
                                 OutlinedButton(
-                                    onClick = { searchExpanded = true },
+                                    onClick = {
+                                        searchExpanded = true
+                                        focusSearch = true
+                                    },
                                     modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search_open"),
                                 ) {
                                     Icon(Icons.Default.Search, contentDescription = null)
@@ -338,7 +353,7 @@ internal fun WebChatBookmarksDialog(
                                     }
                                 }
                             }
-                            items(entries, key = { it.id }) { bookmark ->
+                            items(entries, key = { "bookmark:${it.id}" }) { bookmark ->
                                 Row(
                                     modifier = Modifier.padding(start = (headings.size * 16).dp),
                                     verticalAlignment = Alignment.CenterVertically,

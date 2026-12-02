@@ -2,6 +2,7 @@ package ais.tee.ui
 
 import ais.tee.TestExpandedWidth
 import ais.tee.data.model.WebAiService
+import ais.tee.data.preferences.WebChatBookmarkImportResult
 import ais.tee.data.preferences.WebChatBookmarkPersistence
 import ais.tee.data.preferences.WebChatBookmarkSaveResult
 import ais.tee.data.preferences.WebChatBookmarkStore
@@ -12,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -47,8 +49,13 @@ class WebChatBookmarkEditorTest {
         val targetUrl = "https://chatgpt.com/c/target"
         val targetTitle = "Launch notes"
         val otherTitle = "Other chat"
-        store.save(WebAiService.CHATGPT, targetUrl, targetTitle, "Work/Project")
-        store.save(WebAiService.CHATGPT, "https://chatgpt.com/c/other", otherTitle, "")
+        val backup = """
+            {"version":1,"bookmarks":[
+                {"id":"backup","providerId":"chatgpt","url":"$targetUrl","title":"$targetTitle","folder":"Work/Project"},
+                {"id":"search","providerId":"chatgpt","url":"https://chatgpt.com/c/other","title":"$otherTitle","folder":""}
+            ]}
+        """.trimIndent()
+        assertEquals(WebChatBookmarkImportResult.Imported(2, 0), store.importPortableArchive(backup))
         store.save(WebAiService.CLAUDE, "https://claude.ai/chat/target", "Launch plan", "Project")
         val opened = mutableListOf<String>()
         compose.setContent {
@@ -64,7 +71,7 @@ class WebChatBookmarkEditorTest {
             compose.onAllNodesWithTag("web_bookmarks_search_open").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("web_bookmarks_search_open").performScrollTo().performClick()
-        search.performScrollTo().performTextReplacement("  LAUNCH  ")
+        search.assertIsFocused().performTextReplacement("  LAUNCH  ")
         list.performScrollToNode(hasText(targetTitle))
         compose.onNodeWithText(targetTitle).assertIsDisplayed()
         compose.onNodeWithText(otherTitle).assertDoesNotExist()
