@@ -26,6 +26,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeConversationSearchTest {
     @get:Rule val compose = createComposeRule()
+    private val searchTag = "native_conversations_search"
 
     @Test
     fun searchMatchesTitleAndProviderAndOpensSelectedConversation() {
@@ -49,7 +50,7 @@ class NativeConversationSearchTest {
                 )
             }
         }
-        val search = compose.onNodeWithTag("native_conversations_search")
+        val search = compose.onNodeWithTag(searchTag)
         val first = compose.onNodeWithTag("native_conversation_one")
         val second = compose.onNodeWithTag("native_conversation_two")
         search.performTextReplacement("  LAUNCH  ")
@@ -68,12 +69,13 @@ class NativeConversationSearchTest {
 
     @Test
     fun searchAndResultsAreReachableInShortViewport() {
+        val chat = NativeChatConversation(id = "short", title = "Short window", createdAtEpochMs = 1)
         compose.setContent {
             AisteeTheme {
                 Box(Modifier.height(160.dp)) {
                     NativeConversationsPane(
-                        conversations = listOf(NativeChatConversation("short", "Short window", 1)),
-                        activeConversationId = "short",
+                        conversations = listOf(chat),
+                        activeConversationId = chat.id,
                         incognitoConversationId = null,
                         onNew = {},
                         onNewIncognito = {},
@@ -84,10 +86,9 @@ class NativeConversationSearchTest {
             }
         }
         val list = compose.onNodeWithTag("native_conversations_list")
-        val searchTag = "native_conversations_search"
-        val resultTag = "native_conversation_short"
+        val resultTag = "native_conversation_${chat.id}"
         list.performScrollToNode(hasTestTag(searchTag))
-        compose.onNodeWithTag(searchTag).performTextReplacement("short")
+        compose.onNodeWithTag(searchTag).performTextReplacement("window")
         list.performScrollToNode(hasTestTag(resultTag))
         compose.onNodeWithTag(resultTag).assertIsDisplayed()
     }
