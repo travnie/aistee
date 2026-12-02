@@ -61,9 +61,10 @@ class WebChatBookmarkEditorTest {
         val search = compose.onNodeWithTag(searchTag)
         val list = compose.onNodeWithTag("web_bookmarks_list")
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag(searchTag).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("web_bookmarks_search_open").fetchSemanticsNodes().isNotEmpty()
         }
-        search.performTextReplacement("  LAUNCH  ")
+        compose.onNodeWithTag("web_bookmarks_search_open").performScrollTo().performClick()
+        search.performScrollTo().performTextReplacement("  LAUNCH  ")
         list.performScrollToNode(hasText(targetTitle))
         compose.onNodeWithText(targetTitle).assertIsDisplayed()
         compose.onNodeWithText(otherTitle).assertDoesNotExist()
@@ -206,7 +207,7 @@ class WebChatBookmarkEditorTest {
             }
         }
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("web_bookmarks_search").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("web_bookmarks_search_open").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("web_bookmarks_list").performScrollToNode(hasContentDescription("Edit Chat 11"))
         compose.onNodeWithContentDescription("Edit Chat 11").performScrollTo().assertIsDisplayed().performClick()

@@ -180,6 +180,7 @@ internal fun WebChatBookmarksDialog(
     var confirmReset by remember { mutableStateOf(false) }
     val actionsEnabled = !busy && !backup.busy
     val bookmarkListState = rememberLazyListState()
+    var searchExpanded by remember(service) { mutableStateOf(false) }
     var searchQuery by remember(service) { mutableStateOf("") }
     val query = searchQuery.trim()
     val grouped = remember(bookmarks, query) {
@@ -198,7 +199,10 @@ internal fun WebChatBookmarksDialog(
     suspend fun refresh() {
         val snapshot = withContext(Dispatchers.IO) { store.load() }
         bookmarks = snapshot.bookmarks.filter { it.providerId == service.id }
-        if (bookmarks.isEmpty()) searchQuery = ""
+        if (bookmarks.isEmpty()) {
+            searchExpanded = false
+            searchQuery = ""
+        }
         readable = snapshot.readable
         loading = false
     }
@@ -281,22 +285,33 @@ internal fun WebChatBookmarksDialog(
                     }
                     if (readable && !loading && bookmarks.isNotEmpty()) {
                         item(key = "search") {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = ::updateSearch,
-                                singleLine = true,
-                                label = { Text(stringResource(R.string.web_bookmarks_search)) },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { updateSearch("") }) {
-                                            Icon(Icons.Default.Close,
-                                                contentDescription = stringResource(R.string.web_bookmarks_clear_search))
+                            if (searchExpanded) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = ::updateSearch,
+                                    singleLine = true,
+                                    label = { Text(stringResource(R.string.web_bookmarks_search)) },
+                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { updateSearch("") }) {
+                                                Icon(Icons.Default.Close,
+                                                    contentDescription = stringResource(R.string.web_bookmarks_clear_search))
+                                            }
                                         }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search"),
-                            )
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search"),
+                                )
+                            } else {
+                                OutlinedButton(
+                                    onClick = { searchExpanded = true },
+                                    modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search_open"),
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.web_bookmarks_search))
+                                }
+                            }
                         }
                         if (grouped.isEmpty()) {
                             item(key = "no-match") {
