@@ -4,13 +4,19 @@ import ais.tee.data.model.AiProvider
 import ais.tee.data.model.NativeChatConversation
 import ais.tee.ui.screens.NativeConversationsPane
 import ais.tee.ui.theme.AisteeTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -58,5 +64,31 @@ class NativeConversationSearchTest {
         compose.onNodeWithContentDescription("Clear conversation search").performClick()
         first.assertIsDisplayed()
         second.assertIsDisplayed()
+    }
+
+    @Test
+    fun searchAndResultsAreReachableInShortViewport() {
+        compose.setContent {
+            AisteeTheme {
+                Box(Modifier.height(160.dp)) {
+                    NativeConversationsPane(
+                        conversations = listOf(NativeChatConversation("short", "Short window", 1)),
+                        activeConversationId = "short",
+                        incognitoConversationId = null,
+                        onNew = {},
+                        onNewIncognito = {},
+                        onSelect = {},
+                        onDelete = {},
+                    )
+                }
+            }
+        }
+        val list = compose.onNodeWithTag("native_conversations_list")
+        val searchTag = "native_conversations_search"
+        val resultTag = "native_conversation_short"
+        list.performScrollToNode(hasTestTag(searchTag))
+        compose.onNodeWithTag(searchTag).performTextReplacement("short")
+        list.performScrollToNode(hasTestTag(resultTag))
+        compose.onNodeWithTag(resultTag).assertIsDisplayed()
     }
 }
