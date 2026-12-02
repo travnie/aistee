@@ -29,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val NO_DOCUMENT_PICKER = "No document picker is available."
+
 internal data class WebPromptVaultTransfer(
     val busy: Boolean,
     val importPrompt: (projectId: String) -> Unit,
@@ -206,7 +208,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                     importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     pickerLaunched = true
                 } catch (_: ActivityNotFoundException) {
-                    viewModel.showSnackbar("No document picker is available.")
+                    viewModel.showSnackbar(NO_DOCUMENT_PICKER)
                 } finally {
                     if (!pickerLaunched) importProjectId = null
                 }
@@ -226,7 +228,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                             pickerLaunched = true
                             null
                         } catch (_: ActivityNotFoundException) {
-                            "No document picker is available."
+                            NO_DOCUMENT_PICKER
                         } finally {
                             if (!pickerLaunched) {
                                 exportAssetId = null
@@ -253,7 +255,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                             pickerLaunched = true
                             null
                         } catch (_: ActivityNotFoundException) {
-                            "No document picker is available."
+                            NO_DOCUMENT_PICKER
                         } finally {
                             if (!pickerLaunched) {
                                 bulkExport.format = null

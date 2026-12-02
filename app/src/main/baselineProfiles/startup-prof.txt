@@ -41,3 +41,5 @@ SPLais/tee/data/model/AiBrandMarkKt;->brandMark(Lais/tee/data/model/WebAiService
 SPLais/tee/ui/components/AiBrandIconKt$WhenMappings;-><clinit>()V
 SPLais/tee/ui/components/AiBrandIconKt;->AiBrandIcon-cf5BqRc(Lais/tee/data/model/AiBrandMark;Landroidx/compose/ui/Modifier;JLjava/lang/String;Landroidx/compose/runtime/Composer;II)V
 SPLais/tee/ui/components/AiBrandIconKt;->brandMarkDrawable(Lais/tee/data/model/AiBrandMark;)Ljava/lang/Integer;
+SPLais/tee/ui/screens/WebPromptVaultTransfer;-><init>(ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+SPLais/tee/ui/screens/WebPromptVaultTransferKt;->rememberWebPromptVaultTransfer$transferPending(Lais/tee/ui/screens/PromptBulkExportState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;)Z
