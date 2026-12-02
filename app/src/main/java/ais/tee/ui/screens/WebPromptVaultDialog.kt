@@ -27,6 +27,8 @@ import java.io.IOException
 import java.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -35,46 +37,35 @@ internal fun webPromptVaultItems(archive: ProjectLibraryArchive): List<ProjectLi
     archive.assets.filter { it.kind == ProjectLibraryAssetKind.PROMPT && it.sizeBytes > 0 }
         .sortedWith(compareBy({ it.title.lowercase() }, { it.id }))
 
-/** Lazy text slices with grapheme-aligned offsets. Avoid broken emoji/combining marks. */
-internal fun webPromptPreviewChunks(text: String): List<String> = object : AbstractList<String>() {
-    private val offsets: IntArray by lazy(LazyThreadSafetyMode.NONE) {
-        val breaker = BreakIterator.getCharacterInstance(Locale.ROOT)
-        breaker.setText(text)
-        val cuts = mutableListOf(0)
-        var start = 0
-        while (start < text.length) {
-            val target = minOf(start + 2_048, text.length)
-            val aligned = if (target == text.length) target else breaker.preceding(target + 1)
-            // Pathological grapheme clusters can be megabytes long. Bound each Text item.
-            val end = if (aligned > start) aligned else if (
-                target < text.length && Character.isHighSurrogate(text[target - 1]) &&
-                Character.isLowSurrogate(text[target])
-            ) target - 1 else target
-            check(end > start && end <= text.length)
-            cuts.add(end)
-            start = end
-        }
-        cuts.toIntArray()
-    }
-
-    override val size: Int get() = offsets.size - 1
-
-    override fun get(index: Int): String {
-        if (index !in 0 until size) throw IndexOutOfBoundsException()
-        return text.substring(offsets[index], offsets[index + 1])
-    }
-}
-
-/** A single oversized grapheme cannot be split into separately rendered Text nodes. */
-internal fun webPromptHasOversizedGrapheme(text: String): Boolean {
+/** Lazy slices from one forward scan. Null if any grapheme exceeds the Text item limit. */
+internal suspend fun webPromptPreviewChunks(text: String): List<String>? {
+    val context = currentCoroutineContext()
+    context.ensureActive()
     val breaker = BreakIterator.getCharacterInstance(Locale.ROOT)
     breaker.setText(text)
-    var start = breaker.first()
+    val cuts = mutableListOf(0)
+    var chunkStart = 0
+    var previous = breaker.first()
     while (true) {
         val end = breaker.next()
-        if (end == BreakIterator.DONE) return false
-        if (end - start > 2_048) return true
-        start = end
+        if (end == BreakIterator.DONE) break
+        if (end - previous > 2_048) return null
+        if (end - chunkStart > 2_048) {
+            context.ensureActive()
+            cuts.add(previous)
+            chunkStart = previous
+        }
+        previous = end
+    }
+    if (previous > chunkStart) cuts.add(previous)
+    val offsets = cuts.toIntArray()
+    return object : AbstractList<String>() {
+        override val size: Int get() = offsets.size - 1
+
+        override fun get(index: Int): String {
+            if (index !in 0 until size) throw IndexOutOfBoundsException()
+            return text.substring(offsets[index], offsets[index + 1])
+        }
     }
 }
 
@@ -82,7 +73,7 @@ internal suspend fun loadWebPromptText(id: String, loader: suspend (String) -> S
     try { loader(id) } catch (_: IOException) { null }
 
 internal fun webPromptCanStage(text: String): Boolean =
-    text.isNotBlank() && text.length <= WebChatDraftStore.MAX_DRAFT_CHARS &&
+    text.length <= WebChatDraftStore.MAX_DRAFT_CHARS && text.isNotBlank() &&
         text.toByteArray(Charsets.UTF_8).size <= WebChatDraftStore.MAX_DRAFT_UTF8_BYTES
 
 /** Labels and positions only; decoded payloads stay in the Bench Text Inspector. Null: nothing found. */
@@ -98,6 +89,14 @@ internal fun webPromptSafetySummary(inspection: TextInspectionResult): String? {
     return "Safety check: ${inspection.detectedCount} suspicious pattern(s) ($scope).$first " +
         "Review the text before sending; Aistee did not change it."
 }
+
+private data class PreparedWebPrompt(
+    val text: String,
+    val chunks: List<String>?,
+    val canStage: Boolean,
+    val safetyReady: Boolean = false,
+    val warning: String? = null,
+)
 
 @Composable
 internal fun WebPromptVaultDialog(
@@ -126,16 +125,19 @@ internal fun WebPromptVaultDialog(
     val files = remember(archive) { webPromptVaultItems(archive) }
     // Local pre-flight before a saved or imported prompt can reach a provider draft. Warns, never blocks.
     // Key = inspected text, so Stage/Copy stay off until the warning for this exact preview is known.
-    val safety by produceState<Pair<String, String?>?>(null, preview) {
+    val prepared by produceState<PreparedWebPrompt?>(null, preview) {
         value = null
-        val text = preview
-        if (!text.isNullOrEmpty()) {
-            value = text to withContext(Dispatchers.Default) { webPromptSafetySummary(TextInspector.inspect(text)) }
+        val text = preview ?: return@produceState
+        val display = withContext(Dispatchers.Default) {
+            PreparedWebPrompt(
+                text = text,
+                chunks = webPromptPreviewChunks(text),
+                canStage = webPromptCanStage(text),
+            )
         }
-    }
-    val previewChunks = remember(preview) { webPromptPreviewChunks(preview.orEmpty()) }
-    val previewHasOversizedGrapheme = remember(preview) {
-        webPromptHasOversizedGrapheme(preview.orEmpty())
+        value = display
+        val warning = withContext(Dispatchers.Default) { webPromptSafetySummary(TextInspector.inspect(text)) }
+        value = display.copy(safetyReady = true, warning = warning)
     }
     val filtered = remember(files, search, archive.projects) {
         files.filter { asset ->
@@ -212,7 +214,8 @@ internal fun WebPromptVaultDialog(
                                     scope.launch {
                                         try {
                                             val text = loadWebPromptText(asset.id, loadText)
-                                            if (text.isNullOrBlank()) {
+                                            val hasText = withContext(Dispatchers.Default) { !text.isNullOrBlank() }
+                                            if (!hasText) {
                                                 error = "Could not read this local prompt"
                                                 selected = null
                                             } else {
@@ -272,20 +275,22 @@ internal fun WebPromptVaultDialog(
                         }
                     } else {
                         val fullText = preview.orEmpty()
+                        val prompt = prepared?.takeIf { it.text == fullText }
+                        val safetyReady = prompt?.safetyReady == true
                         item(key = "readiness") {
-                            Text(
-                                if (webPromptCanStage(fullText)) "Ready to stage"
-                                else "Too large for a Web draft; copy it instead.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            val label = when {
+                                prompt == null -> "Preparing preview…"
+                                prompt.canStage -> "Ready to stage"
+                                else -> "Too large for a Web draft; copy it instead."
+                            }
+                            Text(label, style = MaterialTheme.typography.bodySmall)
                         }
-                        val safetyReady = safety?.first == fullText
-                        if (!safetyReady) {
+                        if (prompt != null && !safetyReady) {
                             item(key = "safety-pending") {
                                 Text("Checking prompt…", style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        safety?.takeIf { safetyReady }?.second?.let { warning ->
+                        prompt?.warning?.let { warning ->
                             item(key = "safety") {
                                 Text(
                                     warning,
@@ -295,7 +300,8 @@ internal fun WebPromptVaultDialog(
                                 )
                             }
                         }
-                        if (previewHasOversizedGrapheme) {
+                        val previewChunks = prompt?.chunks
+                        if (prompt != null && previewChunks == null) {
                             item(key = "unsafe-preview") {
                                 Text(
                                     "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
@@ -303,7 +309,7 @@ internal fun WebPromptVaultDialog(
                                     modifier = Modifier.testTag("web_prompt_vault_preview_warning"),
                                 )
                             }
-                        } else {
+                        } else if (previewChunks != null) {
                             items(previewChunks.size, key = { it }) { index ->
                                 Text(previewChunks[index], style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.testTag("web_prompt_vault_preview"))
@@ -325,7 +331,7 @@ internal fun WebPromptVaultDialog(
                                     if (onStage(fullText)) onDismiss()
                                     else error = "Could not stage this prompt"
                                 },
-                                enabled = safetyReady && webPromptCanStage(fullText) && !draftBusy,
+                                enabled = safetyReady && prompt?.canStage == true && !draftBusy,
                                 modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_stage"),
                             ) {
                                 Text(if (pendingDraft) "Replace Web draft" else "Stage for ${service.shortName}")
