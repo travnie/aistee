@@ -167,6 +167,20 @@ class NativeMcpChatToolsTest {
     }
 
     @Test
+    fun revokedScopeDoesNotPromptForAuthorization() = runBlocking {
+        val tools = adapter(run = { review ->
+            assertTrue(review.approveOnce())
+            assertTrue(review.takeForExecution())
+            allowed = false
+            McpToolCallOutcome.AuthorizationRequired(McpAuthorizationChallenge(endpoint), requestSent = false)
+        })
+        val result = tools.executeWithReceipt(provider, call)
+        assertTrue(result.result.isError)
+        assertEquals(CapabilityDecision.DENY, result.receipt.decision)
+        assertEquals("Blocked", result.receipt.outcome)
+    }
+
+    @Test
     fun unknownOutcomeNeverRetriesOrSharesRemoteContent() = runBlocking {
         var runs = 0
         val tools = adapter(run = { review ->
