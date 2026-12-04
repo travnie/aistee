@@ -344,10 +344,8 @@ private fun McpToolCard(state: McpPreviewState, catalog: McpToolCatalog, summary
 internal fun McpServerHintText(hints: McpToolHints) {
     val labels = buildList {
         hints.readOnly?.let { add(if (it) "read-only" else "may modify data") }
-        if (hints.readOnly != true) {
-            hints.destructive?.let { add(if (it) "potentially destructive" else "additive updates") }
-            hints.idempotent?.let { add(if (it) "idempotent" else "repeat effects possible") }
-        }
+        hints.destructive?.let { add(if (it) "potentially destructive" else "non-destructive") }
+        hints.idempotent?.let { add(if (it) "idempotent" else "repeat effects possible") }
         hints.openWorld?.let { add(if (it) "external interaction" else "closed domain") }
     }
     if (labels.isNotEmpty()) {
