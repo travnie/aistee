@@ -42,6 +42,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = Application::class)
 class WebPromptVaultScreenshotTest {
     @get:Rule val compose = createComposeRule()
+    private val workProject = LocalProject("work", "Work", 2)
+    private val inboxProject = LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1)
     private val prompt = "Be concise, cite your sources, and preserve the full context."
 
     @Test
@@ -83,8 +85,8 @@ class WebPromptVaultScreenshotTest {
     @Test
     @Config(qualifiers = "w400dp-h800dp-xxhdpi")
     fun promptImportPassesTheSelectedProject() {
-        val inbox = LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1)
-        val work = LocalProject("work", "Work", 2)
+        val inbox = inboxProject
+        val work = workProject
         val destinations = mutableListOf<String>()
         compose.setContent {
             AisteeTheme {
@@ -114,15 +116,18 @@ class WebPromptVaultScreenshotTest {
     @Test
     @Config(qualifiers = "w400dp-h800dp-xxhdpi")
     fun projectFilterScopesVisiblePromptsAndCanBeCleared() {
-        val inbox = LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1)
-        val work = LocalProject("work", "Work", 2)
+        val inbox = inboxProject
+        val work = workProject
         fun asset(id: String, projectId: String, title: String) = ProjectLibraryAsset(
             id = id, projectId = projectId, title = title, mediaType = "text/plain",
             fileName = "$id.md", sizeBytes = 32, createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.PROMPT,
         )
+        val inboxTitle = "Inbox prompt"
+        val workTitle = "Work prompt"
+        val filterTag = "web_prompt_vault_project_filter"
         val archive = ProjectLibraryArchive(
             projects = listOf(inbox, work),
-            assets = listOf(asset("a", inbox.id, "Inbox prompt"), asset("b", work.id, "Work prompt")),
+            assets = listOf(asset("a", inbox.id, inboxTitle), asset("b", work.id, workTitle)),
         )
         compose.setContent {
             AisteeTheme {
@@ -134,15 +139,15 @@ class WebPromptVaultScreenshotTest {
                 )
             }
         }
-        compose.onNodeWithTag("web_prompt_vault_project_filter").performClick()
-        compose.onNodeWithText("Work").performClick()
+        compose.onNodeWithTag(filterTag).performClick()
+        compose.onNodeWithText(work.name).performClick()
         compose.onNodeWithText("Project: Work").assertIsDisplayed()
-        compose.onNodeWithText("Work prompt").assertIsDisplayed()
-        compose.onNodeWithText("Inbox prompt").assertDoesNotExist()
-        compose.onNodeWithTag("web_prompt_vault_project_filter").performClick()
+        compose.onNodeWithText(workTitle).assertIsDisplayed()
+        compose.onNodeWithText(inboxTitle).assertDoesNotExist()
+        compose.onNodeWithTag(filterTag).performClick()
         compose.onNodeWithText("All projects").performClick()
         compose.onNodeWithText("Project: All projects").assertIsDisplayed()
-        compose.onNodeWithText("Inbox prompt").assertIsDisplayed()
+        compose.onNodeWithText(inboxTitle).assertIsDisplayed()
     }
 
     private fun capture(name: String, scale: Float = 1f) {
