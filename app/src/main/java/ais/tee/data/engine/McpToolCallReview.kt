@@ -20,10 +20,12 @@ internal class McpToolCallReview private constructor(
 
     val wasDispatched: Boolean get() = dispatched.get()
 
-    fun approveOnce(): Boolean = dispatchAllowed() && approved.compareAndSet(false, true)
+    fun isDispatchAllowed(): Boolean = dispatchAllowed() && catalog.isCurrent(target)
+
+    fun approveOnce(): Boolean = isDispatchAllowed() && approved.compareAndSet(false, true)
 
     fun takeForExecution(): Boolean =
-        dispatchAllowed() && catalog.isCurrent(target) && catalog.callDecision(call.name, rawArguments,
+        isDispatchAllowed() && catalog.callDecision(call.name, rawArguments,
             BenchToolInvocationMode.EXPLICIT_USER_ACTION, approved.get()) == CapabilityDecision.ALLOW &&
             dispatched.compareAndSet(false, true)
 
@@ -31,9 +33,21 @@ internal class McpToolCallReview private constructor(
 
     companion object {
         fun prepare(endpoint: String, catalog: McpToolCatalog, nativeName: String,
-                    arguments: String, epoch: Int,
-                    dispatchAllowed: () -> Boolean = { true }): McpToolCallReview? {
+                    arguments: String, epoch: Int): McpToolCallReview? =
+            prepareGuarded(endpoint, catalog, nativeName, arguments, epoch) { true }
+
+        /** Native calls require a live scope check and transport-bound discovery. */
+        fun prepareForChat(endpoint: String, catalog: McpToolCatalog, nativeName: String,
+                           arguments: String, dispatchAllowed: () -> Boolean): McpToolCallReview? {
+            if (catalog.discoveryEndpoint == null) return null
+            return prepareGuarded(endpoint, catalog, nativeName, arguments, 0, dispatchAllowed)
+        }
+
+        private fun prepareGuarded(endpoint: String, catalog: McpToolCatalog, nativeName: String,
+                                   arguments: String, epoch: Int,
+                                   dispatchAllowed: () -> Boolean): McpToolCallReview? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
+            if (catalog.discoveryEndpoint != null && catalog.discoveryEndpoint != url) return null
             if (catalog.callDecision(nativeName, arguments, BenchToolInvocationMode.EXPLICIT_USER_ACTION,
                     approved = false) != CapabilityDecision.ASK) return null
             val target = catalog.resolveTarget(nativeName) ?: return null

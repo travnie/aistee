@@ -4,6 +4,7 @@ import kotlinx.serialization.json.*
 
 private const val STRUCTURED_CONTENT_FIELD = "structuredContent"
 const val MAX_MCP_ARGUMENT_CHARS = 8_192
+private const val MAX_MCP_ARGUMENT_DEPTH = 24
 private val jsonLiteral = Regex("^(true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?)$")
 
 /** Existing catalog and capability contract; manual, per-call consent only. */
@@ -23,7 +24,7 @@ fun McpToolCatalog.callDecision(
 
 /** Bounded strict JSON object. Never silently truncate an argument or accept bare literals. */
 fun parseMcpArguments(raw: String): JsonObject? {
-    if (raw.length > MAX_MCP_ARGUMENT_CHARS || !hasBoundedMcpJsonDepth(raw, 24)) return null
+    if (raw.length > MAX_MCP_ARGUMENT_CHARS || !hasBoundedMcpJsonDepth(raw, MAX_MCP_ARGUMENT_DEPTH)) return null
     val parsed = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
     return parsed.takeIf { validJsonLiterals(it) }
 }
@@ -37,11 +38,11 @@ fun encodeMcpArguments(arguments: JsonObject): String? {
         return true
     }
     fun fits(value: JsonElement, depth: Int): Boolean = when (value) {
-        is JsonObject -> depth < 24 && consume(2) && value.entries.withIndex().all { (index, entry) ->
+        is JsonObject -> depth < MAX_MCP_ARGUMENT_DEPTH && consume(2) && value.entries.withIndex().all { (index, entry) ->
             (index == 0 || consume(1)) && consume(3) && consume(entry.key.length) &&
                 fits(entry.value, depth + 1)
         }
-        is JsonArray -> depth < 24 && consume(2) && value.withIndex().all { (index, element) ->
+        is JsonArray -> depth < MAX_MCP_ARGUMENT_DEPTH && consume(2) && value.withIndex().all { (index, element) ->
             (index == 0 || consume(1)) && fits(element, depth + 1)
         }
         is JsonPrimitive -> consume(value.content.length) && (!value.isString || consume(2))

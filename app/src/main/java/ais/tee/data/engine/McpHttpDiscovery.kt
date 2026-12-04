@@ -49,6 +49,8 @@ import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
+private class McpDispatchBlockedException : Exception()
+
 private const val JSON_RPC_FIELD = "jsonrpc"
 private const val JSON_RPC_ID_FIELD = "id"
 private const val JSON_RPC_RESULT_FIELD = "result"
@@ -161,7 +163,7 @@ internal class McpHttpDiscovery(
                         return@withContext McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_RESPONSE)
                     }
                 } while (cursor != null)
-                val catalog = McpToolCatalog.fromToolsListResponses(serverId, generation, pages)
+                val catalog = McpToolCatalog.fromToolsListResponses(serverId, generation, pages, url.toString())
                 if (catalog == null) McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_RESPONSE)
                 else McpDiscoveryOutcome.Success(catalog)
             } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
@@ -211,11 +213,13 @@ internal class McpHttpDiscovery(
                             }
                         }
                         .build()
-                    val raw = requestPage(request, 1)
+                    val raw = requestPage(request, 1, review::isDispatchAllowed)
                     val result = raw?.let { Json.parseToJsonElement(it).jsonObject[JSON_RPC_RESULT_FIELD] as? JsonObject }
                     val parsed = result?.let { parseMcpToolResult(review.call, it) }
                     if (parsed == null) McpToolCallOutcome.Failure(McpToolCallFailure.INVALID_RESPONSE)
                     else McpToolCallOutcome.Completed(parsed)
+                } catch (_: McpDispatchBlockedException) { // skipcq: KT-W1064
+                    McpToolCallOutcome.Failure(McpToolCallFailure.BLOCKED)
                 } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
                     McpToolCallOutcome.AuthorizationRequired(required.challenge, required.requestSent)
                 } catch (cancelled: CancellationException) {
@@ -250,7 +254,11 @@ internal class McpHttpDiscovery(
     }
 
     /** Asynchronous OkHttp call: coroutine cancellation immediately closes the active request. */
-    private suspend fun requestPage(request: Request, expectedId: Int): String? =
+    private suspend fun requestPage(
+        request: Request,
+        expectedId: Int,
+        dispatchAllowed: () -> Boolean = { true },
+    ): String? =
         suspendCancellableCoroutine { continuation ->
             val header = authorization?.let { grant ->
                 grant.authorizationFor(request.url) ?: throw McpAuthorizationRequiredException(
@@ -260,6 +268,13 @@ internal class McpHttpDiscovery(
                 .header("Authorization", header).build()
             val call = calls.newCall(outgoing)
             continuation.invokeOnCancellation { call.cancel() }
+            // Last local check before enqueue. Cancellation cannot undo a request already sent.
+            if (!dispatchAllowed()) {
+                call.cancel()
+                continuation.resumeWithException(McpDispatchBlockedException())
+                return@suspendCancellableCoroutine
+            }
+            if (!continuation.isActive) return@suspendCancellableCoroutine
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) continuation.resumeWithException(e)
