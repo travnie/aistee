@@ -267,8 +267,7 @@ class McpOAuthTest {
             .also { assertTrue(it.approveOnce()) }
         assertTrue(transport.callToolChecked(review(MCP_RESOURCE)) is McpToolCallOutcome.Completed)
         assertTrue(transport.discoverChecked("https://other.example.org/mcp", "demo") is McpDiscoveryOutcome.AuthorizationRequired)
-        val mismatched = transport.callToolChecked(review("https://tools.example.org/other")) as McpToolCallOutcome.AuthorizationRequired
-        assertFalse(mismatched.requestSent)
+        assertNull(McpToolCallReview.prepare("https://tools.example.org/other", catalog, name, "{}", 1))
         assertEquals(3, requests.get())
         grant.discard()
         assertTrue(transport.discoverChecked(MCP_RESOURCE, "demo") is McpDiscoveryOutcome.AuthorizationRequired)

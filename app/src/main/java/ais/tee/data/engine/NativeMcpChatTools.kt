@@ -37,7 +37,8 @@ internal class NativeMcpChatTools private constructor(
 ) {
     private val usedCallIds = mutableSetOf<String>()
 
-    fun definitions() = if (isCurrent()) selection.definitions else emptyList()
+    fun definitions(provider: AiProvider) =
+        if (provider == this.provider && isCurrent()) selection.definitions else emptyList()
 
     fun handles(name: String): Boolean = selection.contains(name)
 
@@ -84,7 +85,7 @@ internal class NativeMcpChatTools private constructor(
                 } else reviewResult(call, result)
             }
             is McpToolCallOutcome.AuthorizationRequired -> {
-                if (isCurrent()) onAuthorizationRequired(outcome)
+                notifyAuthorizationRequired(outcome)
                 if (outcome.requestSent) failed(call, dispatched = true)
                 else execution(call, "MCP authorization required.", "No destination", "Sign-in required")
             }
@@ -93,6 +94,17 @@ internal class NativeMcpChatTools private constructor(
                 else -> failed(call, dispatched = true)
             }
             null -> failed(call, dispatched = true)
+        }
+    }
+
+    private fun notifyAuthorizationRequired(outcome: McpToolCallOutcome.AuthorizationRequired) {
+        if (!isCurrent()) return
+        try {
+            onAuthorizationRequired(outcome)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { // skipcq: KT-W1064
+            // Host notification failure must not discard the tool outcome.
         }
     }
 

@@ -31,29 +31,39 @@ fun parseMcpArguments(raw: String): JsonObject? {
 
 /** Bound a provider-parsed tree before serializing it for the existing manual review parser. */
 fun encodeMcpArguments(arguments: JsonObject): String? {
-    var remaining = MAX_MCP_ARGUMENT_CHARS
-    fun consume(chars: Int): Boolean {
+    if (!McpArgumentBudget().fits(arguments, 0)) return null
+    // Escaping can expand the final encoding. Reuse the strict parser for the exact bound.
+    return arguments.toString().takeIf { parseMcpArguments(it) != null }
+}
+
+/** Cheap lower bound on encoded size before creating the serialized string. */
+private class McpArgumentBudget {
+    private var remaining = MAX_MCP_ARGUMENT_CHARS
+
+    private fun consume(chars: Int): Boolean {
         if (chars > remaining) return false
         remaining -= chars
         return true
     }
-    fun fits(value: JsonElement, depth: Int): Boolean {
-        if (value is JsonPrimitive) return consume(value.content.length + if (value.isString) 2 else 0)
-        if (depth >= MAX_MCP_ARGUMENT_DEPTH || !consume(2)) return false
-        return when (value) {
-            is JsonObject -> value.entries.withIndex().all { (index, entry) ->
-                consume(if (index == 0) 3 else 4) &&
-                    consume(entry.key.length) && fits(entry.value, depth + 1)
-            }
-            is JsonArray -> value.withIndex().all { (index, element) ->
-                consume(if (index == 0) 0 else 1) && fits(element, depth + 1)
-            }
-            else -> false
-        }
+
+    fun fits(value: JsonElement, depth: Int): Boolean = when (value) {
+        is JsonPrimitive -> consume(value.content.length) && (!value.isString || consume(2))
+        is JsonObject -> containerFits(depth) && objectFits(value, depth + 1)
+        is JsonArray -> containerFits(depth) && arrayFits(value, depth + 1)
     }
-    if (!fits(arguments, 0)) return null
-    // Escaping can expand the final encoding. Reuse the strict parser for the exact bound.
-    return arguments.toString().takeIf { parseMcpArguments(it) != null }
+
+    private fun containerFits(depth: Int) = depth < MAX_MCP_ARGUMENT_DEPTH && consume(2)
+
+    private fun objectFits(value: JsonObject, depth: Int): Boolean =
+        value.entries.withIndex().all { (index, entry) ->
+            consume(if (index == 0) 3 else 4) &&
+                consume(entry.key.length) && fits(entry.value, depth)
+        }
+
+    private fun arrayFits(value: JsonArray, depth: Int): Boolean =
+        value.withIndex().all { (index, element) ->
+            consume(if (index == 0) 0 else 1) && fits(element, depth)
+        }
 }
 
 private fun validJsonLiterals(value: JsonElement): Boolean = when (value) {

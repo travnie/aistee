@@ -52,7 +52,7 @@ class NativeMcpChatToolsTest {
             assertEquals(privateResult, result.output)
             true
         })
-        assertEquals(listOf(selected), tools.definitions().map { it.name })
+        assertEquals(listOf(selected), tools.definitions(provider).map { it.name })
         assertFalse(tools.handles(other))
         assertTrue(tools.executeWithReceipt(provider, call.copy(name = other)).result.isError)
         assertEquals(0, reviews)
@@ -87,7 +87,7 @@ class NativeMcpChatToolsTest {
     fun scopeChangeBlocksApprovalDispatchAndSharing() = runBlocking {
         val stale = adapter(run = { throw AssertionError("No handoff allowed") })
         current = null
-        assertTrue(stale.definitions().isEmpty())
+        assertTrue(stale.definitions(provider).isEmpty())
         assertTrue(stale.executeWithReceipt(provider, call).result.isError)
         current = catalog
 
@@ -125,6 +125,7 @@ class NativeMcpChatToolsTest {
         assertNull(NativeMcpChatTools.prepare(AiProvider.ALL, endpoint, catalog,
             listOf(selected), { current }, { allowed }, { null }, { false }, {}))
         val tools = adapter(run = { throw AssertionError("Wrong provider must not run") })
+        assertTrue(tools.definitions(AiProvider.ALL).isEmpty())
         assertTrue(tools.executeWithReceipt(AiProvider.ALL, call).result.isError)
     }
 
@@ -151,6 +152,18 @@ class NativeMcpChatToolsTest {
         assertTrue(result.result.isError)
         assertEquals("Sign-in required", result.receipt.outcome)
         assertEquals(1, challenges)
+    }
+
+    @Test
+    fun authorizationNotificationFailureKeepsDefiniteOutcome() = runBlocking {
+        val tools = adapter(run = { review ->
+            assertTrue(review.approveOnce())
+            assertTrue(review.takeForExecution())
+            McpToolCallOutcome.AuthorizationRequired(McpAuthorizationChallenge(endpoint), requestSent = false)
+        }, authorization = { throw IllegalStateException("Host unavailable") })
+        val result = tools.executeWithReceipt(provider, call)
+        assertTrue(result.result.isError)
+        assertEquals("Sign-in required", result.receipt.outcome)
     }
 
     @Test
