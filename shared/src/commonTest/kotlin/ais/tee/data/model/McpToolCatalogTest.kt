@@ -103,6 +103,40 @@ class McpToolCatalogTest {
     }
 
     @Test
+    fun serverHintsAreOptionalMetadataNotPermissionOrExecutionPolicy() {
+        val raw = toolsList.replace(
+            "\"title\": \"Search documents\",",
+            """"title": "Search documents", "annotations": {"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},""",
+        )
+        val catalog = assertNotNull(parse(raw))
+        val tool = catalog.browse("documents").single()
+        assertEquals(McpToolHints(true, false, true, false), tool.hints)
+        assertEquals(tool, catalog.summary(tool.nativeName))
+        assertEquals(McpToolHints(), catalog.browse("save").single().hints)
+        assertNull(catalog.summary("unknown"))
+        assertEquals(CapabilityDecision.ASK,
+            catalog.callDecision(tool.nativeName, "{}", BenchToolInvocationMode.EXPLICIT_USER_ACTION, false))
+        assertEquals(CapabilityDecision.REQUIRES_USER_INTERACTION,
+            catalog.callDecision(tool.nativeName, "{}", BenchToolInvocationMode.MODEL_TOOL_CALL, true))
+        assertFalse(assertNotNull(catalog.exportToolSpec(tool.nativeName)).contains("annotations"))
+    }
+
+    @Test
+    fun malformedHintValuesNeverBecomePositiveClaims() {
+        val raw = toolsList.replace(
+            "\"title\": \"Search documents\",",
+            """"title": "Search documents", "annotations": {"readOnlyHint":"true","destructiveHint":1,"idempotentHint":null,"openWorldHint":true},""",
+        )
+        val tool = assertNotNull(parse(raw)).browse("documents").single()
+        assertEquals(McpToolHints(openWorld = true), tool.hints)
+        val invalid = toolsList.replace(
+            "\"title\": \"Search documents\",",
+            """"title": "Search documents", "annotations": [],""",
+        )
+        assertEquals(McpToolHints(), assertNotNull(parse(invalid)).browse("documents").single().hints)
+    }
+
+    @Test
     fun callDraftContainsOnlyRequestFieldsAndNeverExecutes() {
         val catalog = assertNotNull(parse(toolsList))
         val name = catalog.browse().first().nativeName

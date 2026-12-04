@@ -52,6 +52,7 @@ internal fun McpManualToolCallControls(
                     Text(review.endpoint, modifier = Modifier.testTag("mcp_review_endpoint"))
                     Text("Server tool name")
                     Text(review.target.remoteName)
+                    review.catalog.summary(review.call.name)?.let { McpServerHintText(it.hints) }
                     Text("Arguments sent")
                     Text(review.call.arguments.toString(), modifier = Modifier.testTag("mcp_review_arguments"))
                     if (review.parameterHeaders.isNotEmpty()) {
