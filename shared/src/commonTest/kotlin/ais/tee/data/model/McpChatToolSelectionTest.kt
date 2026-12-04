@@ -4,10 +4,12 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class McpChatToolSelectionTest {
-    private val nameKey = "name"
-    private val descriptionKey = "description"
-    private val schemaKey = "inputSchema"
-    private val valueKey = "value"
+    private companion object {
+        const val NAME_KEY = "name"
+        const val DESCRIPTION_KEY = "description"
+        const val SCHEMA_KEY = "inputSchema"
+        const val VALUE_KEY = "value"
+    }
     private val refreshedGeneration = "b".repeat(32)
 
     private fun catalog(count: Int = 3, padding: Int = 0, generation: String = "a".repeat(32)): McpToolCatalog {
@@ -18,11 +20,11 @@ class McpChatToolSelectionTest {
                 putJsonArray("tools") {
                     repeat(count) { index ->
                         add(buildJsonObject {
-                            put(nameKey, "tool_$index")
-                            put(descriptionKey, "Tool $index")
-                            putJsonObject(schemaKey) {
+                            put(NAME_KEY, "tool_$index")
+                            put(DESCRIPTION_KEY, "Tool $index")
+                            putJsonObject(SCHEMA_KEY) {
                                 put("type", "object")
-                                put(descriptionKey, "x".repeat(padding))
+                                put(DESCRIPTION_KEY, "x".repeat(padding))
                             }
                         })
                     }
@@ -44,9 +46,9 @@ class McpChatToolSelectionTest {
         val encoded = buildJsonArray {
             selected.definitions.forEach { definition ->
                 add(buildJsonObject {
-                    put(nameKey, definition.name)
-                    put(descriptionKey, definition.description)
-                    put(schemaKey, definition.inputSchema)
+                    put(NAME_KEY, definition.name)
+                    put(DESCRIPTION_KEY, definition.description)
+                    put(SCHEMA_KEY, definition.inputSchema)
                 })
             }
         }.toString()
@@ -78,9 +80,9 @@ class McpChatToolSelectionTest {
             JsonArray(listOf(child))
         }
         assertNull(encodeMcpArguments(JsonObject(mapOf("nested" to nested))))
-        assertNull(encodeMcpArguments(buildJsonObject { put(valueKey, "x".repeat(MAX_MCP_ARGUMENT_CHARS)) }))
-        assertNull(encodeMcpArguments(buildJsonObject { put(valueKey, "\n".repeat(5_000)) }))
-        val valid = buildJsonObject { put(valueKey, "a\n\"b") }
+        assertNull(encodeMcpArguments(buildJsonObject { put(VALUE_KEY, "x".repeat(MAX_MCP_ARGUMENT_CHARS)) }))
+        assertNull(encodeMcpArguments(buildJsonObject { put(VALUE_KEY, "\n".repeat(5_000)) }))
+        val valid = buildJsonObject { put(VALUE_KEY, "a\n\"b") }
         assertEquals(valid, parseMcpArguments(assertNotNull(encodeMcpArguments(valid))))
     }
 }

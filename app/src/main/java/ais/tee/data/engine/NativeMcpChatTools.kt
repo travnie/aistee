@@ -37,6 +37,7 @@ internal class NativeMcpChatTools private constructor(
 ) {
     private val usedCallIds = mutableSetOf<String>()
     private val serverDestination = "MCP server"
+    private val noDestination = "No destination"
 
     fun definitions(provider: AiProvider) =
         if (provider == this.provider && isCurrent()) selection.definitions else emptyList()
@@ -76,7 +77,7 @@ internal class NativeMcpChatTools private constructor(
         call: NativeToolCall, review: McpToolCallReview, outcome: McpToolCallOutcome?,
     ): NativeToolExecution {
         if (!review.wasDispatched) {
-            return execution(call, "The user did not run this MCP tool.", "No destination", "Not run")
+            return execution(call, "The user did not run this MCP tool.", noDestination, "Not run")
         }
         return when (outcome) {
             is McpToolCallOutcome.Completed -> {
@@ -85,15 +86,7 @@ internal class NativeMcpChatTools private constructor(
                     failed(call, dispatched = true)
                 } else reviewResult(call, result)
             }
-            is McpToolCallOutcome.AuthorizationRequired -> {
-                val notified = notifyAuthorizationRequired(outcome)
-                when {
-                    outcome.requestSent -> failed(call, dispatched = true)
-                    !notified -> execution(call, "MCP authorization required; open the server settings to sign in.",
-                        "No destination", "Sign-in handoff unavailable")
-                    else -> execution(call, "MCP authorization required.", "No destination", "Sign-in required")
-                }
-            }
+            is McpToolCallOutcome.AuthorizationRequired -> authorizationOutcome(call, outcome)
             is McpToolCallOutcome.Failure -> when (outcome.reason) {
                 McpToolCallFailure.BLOCKED, McpToolCallFailure.DENIED -> blocked(call)
                 else -> failed(call, dispatched = true)
@@ -102,15 +95,32 @@ internal class NativeMcpChatTools private constructor(
         }
     }
 
-    private fun notifyAuthorizationRequired(outcome: McpToolCallOutcome.AuthorizationRequired): Boolean {
-        if (!isCurrent()) return false
+    private enum class AuthorizationHandoff { NOTIFIED, REVOKED, UNAVAILABLE }
+
+    private fun authorizationOutcome(
+        call: NativeToolCall, outcome: McpToolCallOutcome.AuthorizationRequired,
+    ): NativeToolExecution {
+        val handoff = notifyAuthorizationRequired(outcome)
+        if (outcome.requestSent) return failed(call, dispatched = true)
+        return when (handoff) {
+            AuthorizationHandoff.REVOKED -> blocked(call)
+            AuthorizationHandoff.UNAVAILABLE -> execution(call,
+                "MCP authorization required; open the server settings to sign in.",
+                noDestination, "Sign-in handoff unavailable")
+            AuthorizationHandoff.NOTIFIED -> execution(call,
+                "MCP authorization required.", noDestination, "Sign-in required")
+        }
+    }
+
+    private fun notifyAuthorizationRequired(outcome: McpToolCallOutcome.AuthorizationRequired): AuthorizationHandoff {
+        if (!isCurrent()) return AuthorizationHandoff.REVOKED
         return try {
             onAuthorizationRequired(outcome)
-            true
+            AuthorizationHandoff.NOTIFIED
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { // skipcq: KT-W1064
-            false
+            AuthorizationHandoff.UNAVAILABLE
         }
     }
 
@@ -130,7 +140,7 @@ internal class NativeMcpChatTools private constructor(
     }
 
     private fun blocked(call: NativeToolCall) =
-        execution(call, "MCP tool is not available in this send.", "No destination", "Blocked",
+        execution(call, "MCP tool is not available in this send.", noDestination, "Blocked",
             decision = CapabilityDecision.DENY)
 
     private fun failed(call: NativeToolCall, dispatched: Boolean): NativeToolExecution =

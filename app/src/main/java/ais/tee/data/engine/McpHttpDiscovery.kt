@@ -118,7 +118,7 @@ internal class McpHttpDiscovery(
             if (!MCP_SERVER_ID.matches(serverId)) {
                 return@withContext McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_ENDPOINT)
             }
-            val url = validatedMcpEndpoint(endpoint)
+            val url: HttpUrl = validatedMcpEndpoint(endpoint)
                 ?: return@withContext McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_ENDPOINT)
             try {
                 val generation = ByteArray(16).also(random::nextBytes)
