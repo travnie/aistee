@@ -1,5 +1,6 @@
 package ais.tee.data.engine
 
+import ais.tee.data.model.AiProvider
 import ais.tee.data.model.BenchToolInvocationMode
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.MAX_NATIVE_TOOL_CALLS_PER_ROUND
@@ -17,18 +18,22 @@ import kotlinx.coroutines.ensureActive
 
 /**
  * Per-send adapter for a foreground, explicitly selected MCP catalog subset.
- * The host supplies live route/privacy/catalog checks and two separate UI handoffs.
+ * One foreground provider stream. The host supplies live scope checks and separate UI handoffs.
+ * Result approval only returns a decision; it must never send content to a provider.
+ * The future host must cancel the provider stream on scope revocation, including during I/O.
  * Only the explicit Run action may approve and dispatch the existing manual review.
  * This adapter never connects, approves, retries or persists a grant.
  */
 internal class NativeMcpChatTools private constructor(
+    private val provider: AiProvider,
     private val endpoint: String,
     private val catalog: McpToolCatalog,
     private val selection: McpChatToolSelection,
     private val currentCatalog: () -> McpToolCatalog?,
     private val isAllowed: () -> Boolean,
     private val runExplicitly: suspend (McpToolCallReview) -> McpToolCallOutcome?,
-    private val shareResult: suspend (NativeToolResult) -> Boolean,
+    private val approveResult: suspend (NativeToolResult) -> Boolean,
+    private val onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
 ) {
     private val usedCallIds = mutableSetOf<String>()
 
@@ -38,45 +43,70 @@ internal class NativeMcpChatTools private constructor(
 
     private fun isCurrent(): Boolean = isAllowed() && selection.isCurrent(currentCatalog())
 
-    suspend fun executeWithReceipt(call: NativeToolCall): NativeToolExecution {
-        if (!handles(call.name) || !isCurrent()) return blocked(call)
-        val raw = encodeMcpArguments(call.arguments) ?: return blocked(call)
-        if (catalog.callDecision(call.name, raw, BenchToolInvocationMode.MODEL_TOOL_CALL,
-                approved = false) != CapabilityDecision.REQUIRES_USER_INTERACTION) return blocked(call)
-        if (!synchronized(usedCallIds) {
-                usedCallIds.size < MAX_NATIVE_TOOL_ROUNDS * MAX_NATIVE_TOOL_CALLS_PER_ROUND &&
-                    usedCallIds.add(call.callId)
-            }) return blocked(call)
-        val review = McpToolCallReview.prepare(endpoint, catalog, call.name, raw, epoch = 0,
-            dispatchAllowed = ::isCurrent) ?: return blocked(call)
+    suspend fun executeWithReceipt(provider: AiProvider, call: NativeToolCall): NativeToolExecution {
+        if (provider != this.provider) return blocked(call)
+        val review = prepareReview(call) ?: return blocked(call)
         currentCoroutineContext().ensureActive()
         val outcome = try {
             runExplicitly(review)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (_: Exception) { // skipcq: KT-W1064
             return failed(call, review.wasDispatched)
         }
         currentCoroutineContext().ensureActive()
+        return complete(call, review, outcome)
+    }
+
+    private fun prepareReview(call: NativeToolCall): McpToolCallReview? {
+        if (!handles(call.name) || !isCurrent()) return null
+        val raw = encodeMcpArguments(call.arguments) ?: return null
+        if (catalog.callDecision(call.name, raw, BenchToolInvocationMode.MODEL_TOOL_CALL,
+                approved = false) != CapabilityDecision.REQUIRES_USER_INTERACTION) return null
+        if (!synchronized(usedCallIds) {
+                usedCallIds.size < MAX_NATIVE_TOOL_ROUNDS * MAX_NATIVE_TOOL_CALLS_PER_ROUND &&
+                    usedCallIds.add(call.callId)
+            }) return null
+        return McpToolCallReview.prepareForChat(endpoint, catalog, call.name, raw, ::isCurrent)
+    }
+
+    private suspend fun complete(
+        call: NativeToolCall, review: McpToolCallReview, outcome: McpToolCallOutcome?,
+    ): NativeToolExecution {
         if (!review.wasDispatched) {
             return execution(call, "The user did not run this MCP tool.", "No destination", "Not run")
         }
-        val completed = outcome as? McpToolCallOutcome.Completed
-            ?: return failed(call, dispatched = true)
-        val result = completed.result
-        if (result.callId != review.call.callId || result.name != review.call.name) {
-            return failed(call, dispatched = true)
+        return when (outcome) {
+            is McpToolCallOutcome.Completed -> {
+                val result = outcome.result
+                if (result.callId != review.call.callId || result.name != review.call.name) {
+                    failed(call, dispatched = true)
+                } else reviewResult(call, result)
+            }
+            is McpToolCallOutcome.AuthorizationRequired -> {
+                if (isCurrent()) onAuthorizationRequired(outcome)
+                if (outcome.requestSent) failed(call, dispatched = true)
+                else execution(call, "MCP authorization required.", "No destination", "Sign-in required")
+            }
+            is McpToolCallOutcome.Failure -> when (outcome.reason) {
+                McpToolCallFailure.BLOCKED, McpToolCallFailure.DENIED -> blocked(call)
+                else -> failed(call, dispatched = true)
+            }
+            null -> failed(call, dispatched = true)
         }
+    }
+
+    private suspend fun reviewResult(call: NativeToolCall, result: NativeToolResult): NativeToolExecution {
         if (!isCurrent()) return notShared(call)
-        val shared = try {
-            shareResult(result)
+        val approved = try {
+            approveResult(result)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (_: Exception) { // skipcq: KT-W1064
             false
         }
         currentCoroutineContext().ensureActive()
-        if (!shared || !isCurrent()) return notShared(call)
+        if (!approved || !isCurrent()) return notShared(call)
         return execution(call, result.output, "MCP server; current model turn",
             if (result.isError) "Error shared" else "Result shared", result.isError)
     }
@@ -104,18 +134,22 @@ internal class NativeMcpChatTools private constructor(
 
     companion object {
         fun prepare(
+            provider: AiProvider,
             endpoint: String,
             catalog: McpToolCatalog,
             selectedNames: List<String>,
             currentCatalog: () -> McpToolCatalog?,
             isAllowed: () -> Boolean,
             runExplicitly: suspend (McpToolCallReview) -> McpToolCallOutcome?,
-            shareResult: suspend (NativeToolResult) -> Boolean,
+            approveResult: suspend (NativeToolResult) -> Boolean,
+            onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
         ): NativeMcpChatTools? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
+            if (provider == AiProvider.ALL || catalog.discoveryEndpoint != url) return null
             if (!isAllowed() || currentCatalog() !== catalog) return null
             val selection = McpChatToolSelection.prepare(catalog, selectedNames) ?: return null
-            return NativeMcpChatTools(url, catalog, selection, currentCatalog, isAllowed, runExplicitly, shareResult)
+            return NativeMcpChatTools(provider, url, catalog, selection, currentCatalog, isAllowed,
+                runExplicitly, approveResult, onAuthorizationRequired)
         }
     }
 }

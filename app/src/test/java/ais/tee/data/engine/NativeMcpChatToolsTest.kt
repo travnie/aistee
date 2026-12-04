@@ -1,5 +1,6 @@
 package ais.tee.data.engine
 
+import ais.tee.data.model.AiProvider
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.McpToolCatalog
 import ais.tee.data.model.NativeToolCall
@@ -12,8 +13,10 @@ import org.junit.Test
 
 class NativeMcpChatToolsTest {
     private val endpoint = "https://example.com/mcp"
+    private val provider = AiProvider.GEMINI
+    private val privateResult = "private result"
     private val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse("demo", "a".repeat(32),
-        """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read","inputSchema":{"type":"object"}},{"name":"write","inputSchema":{"type":"object"}}]}}"""))
+        """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read","inputSchema":{"type":"object"}},{"name":"write","inputSchema":{"type":"object"}}]}}""", discoveryEndpoint = endpoint))
     private val selected = catalog.browse().first().nativeName
     private val other = catalog.browse().last().nativeName
     private val call = NativeToolCall("model-call", selected, buildJsonObject { put("query", "test") })
@@ -22,15 +25,16 @@ class NativeMcpChatToolsTest {
 
     private fun adapter(
         run: suspend (McpToolCallReview) -> McpToolCallOutcome?,
-        share: suspend (NativeToolResult) -> Boolean = { error("Unexpected result review") },
-    ) = requireNotNull(NativeMcpChatTools.prepare(endpoint, catalog, listOf(selected),
-        currentCatalog = { current }, isAllowed = { allowed }, runExplicitly = run, shareResult = share))
+        share: suspend (NativeToolResult) -> Boolean = { throw AssertionError("Unexpected result review") },
+        authorization: (McpToolCallOutcome.AuthorizationRequired) -> Unit = { throw AssertionError("Unexpected auth challenge") },
+    ) = requireNotNull(NativeMcpChatTools.prepare(provider, endpoint, catalog, listOf(selected),
+        currentCatalog = { current }, isAllowed = { allowed }, runExplicitly = run, approveResult = share, onAuthorizationRequired = authorization))
 
     private fun dispatch(review: McpToolCallReview): McpToolCallOutcome.Completed {
         assertTrue(review.approveOnce())
         assertTrue(review.takeForExecution())
         assertFalse(review.takeForExecution())
-        return McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, "private result"))
+        return McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, privateResult))
     }
 
     @Test
@@ -45,62 +49,91 @@ class NativeMcpChatToolsTest {
             dispatch(review)
         }, share = { result ->
             shares++
-            assertEquals("private result", result.output)
+            assertEquals(privateResult, result.output)
             true
         })
         assertEquals(listOf(selected), tools.definitions().map { it.name })
         assertFalse(tools.handles(other))
-        assertTrue(tools.executeWithReceipt(call.copy(name = other)).result.isError)
+        assertTrue(tools.executeWithReceipt(provider, call.copy(name = other)).result.isError)
         assertEquals(0, reviews)
-        val execution = tools.executeWithReceipt(call)
+        val execution = tools.executeWithReceipt(provider, call)
         assertEquals(call.callId, execution.result.callId)
         assertEquals(selected, execution.result.name)
-        assertEquals("private result", execution.result.output)
+        assertEquals(privateResult, execution.result.output)
         assertFalse(execution.result.isError)
         assertEquals(CapabilityDecision.REQUIRES_USER_INTERACTION, execution.receipt.decision)
-        assertTrue(tools.executeWithReceipt(call).result.isError)
+        assertTrue(tools.executeWithReceipt(provider, call).result.isError)
         assertEquals(1, reviews)
         assertEquals(1, shares)
     }
 
     @Test
     fun declinedAndUnapprovedResultsCannotReachModel() = runBlocking {
-        val declined = adapter(run = { null }).executeWithReceipt(call)
+        val declined = adapter(run = { null }).executeWithReceipt(provider, call)
         assertTrue(declined.result.isError)
         assertEquals("Not run", declined.receipt.outcome)
         val fabricated = adapter(run = { review ->
-            McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, "private result"))
-        }).executeWithReceipt(call)
+            McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, privateResult))
+        }).executeWithReceipt(provider, call)
         assertTrue(fabricated.result.isError)
-        assertFalse(fabricated.result.output.contains("private result"))
-        val withheld = adapter(run = { dispatch(it) }, share = { false }).executeWithReceipt(call)
+        assertFalse(fabricated.result.output.contains(privateResult))
+        val withheld = adapter(run = { dispatch(it) }, share = { false }).executeWithReceipt(provider, call)
         assertTrue(withheld.result.isError)
         assertEquals("Result not shared", withheld.receipt.outcome)
-        assertFalse(withheld.result.output.contains("private result"))
+        assertFalse(withheld.result.output.contains(privateResult))
     }
 
     @Test
     fun scopeChangeBlocksApprovalDispatchAndSharing() = runBlocking {
-        val stale = adapter(run = { error("No handoff allowed") })
+        val stale = adapter(run = { throw AssertionError("No handoff allowed") })
         current = null
         assertTrue(stale.definitions().isEmpty())
-        assertTrue(stale.executeWithReceipt(call).result.isError)
+        assertTrue(stale.executeWithReceipt(provider, call).result.isError)
         current = catalog
+
+        val deniedBeforeApproval = adapter(run = { review ->
+            allowed = false
+            assertFalse(review.approveOnce())
+            assertFalse(review.takeForExecution())
+            null
+        }).executeWithReceipt(provider, call)
+        assertTrue(deniedBeforeApproval.result.isError)
+        allowed = true
 
         val revoked = adapter(run = { review ->
             assertTrue(review.approveOnce())
             allowed = false
             assertFalse(review.takeForExecution())
             null
-        }).executeWithReceipt(call)
+        }).executeWithReceipt(provider, call)
         assertTrue(revoked.result.isError)
         allowed = true
 
+        var shares = 0
         val completed = adapter(run = { review ->
             dispatch(review).also { current = null }
-        }).executeWithReceipt(call)
+        }, share = { shares++; true }).executeWithReceipt(provider, call)
+        assertEquals(0, shares)
         assertTrue(completed.result.isError)
         assertEquals("Result not shared", completed.receipt.outcome)
+    }
+
+    @Test
+    fun endpointAndProviderAreBoundToOneStream() = runBlocking {
+        assertNull(NativeMcpChatTools.prepare(provider, "https://other.example.com/mcp", catalog,
+            listOf(selected), { current }, { allowed }, { null }, { false }, {}))
+        assertNull(NativeMcpChatTools.prepare(AiProvider.ALL, endpoint, catalog,
+            listOf(selected), { current }, { allowed }, { null }, { false }, {}))
+        val tools = adapter(run = { throw AssertionError("Wrong provider must not run") })
+        assertTrue(tools.executeWithReceipt(AiProvider.ALL, call).result.isError)
+    }
+
+    @Test
+    fun revocationDuringResultApprovalWithholdsContent() = runBlocking {
+        val result = adapter(run = { dispatch(it) }, share = { allowed = false; true })
+            .executeWithReceipt(provider, call)
+        assertTrue(result.result.isError)
+        assertFalse(result.result.output.contains(privateResult))
     }
 
     @Test
@@ -112,10 +145,10 @@ class NativeMcpChatToolsTest {
             assertTrue(review.takeForExecution())
             McpToolCallOutcome.Failure(McpToolCallFailure.TIMEOUT)
         })
-        val result = tools.executeWithReceipt(call)
+        val result = tools.executeWithReceipt(provider, call)
         assertTrue(result.result.isError)
         assertEquals("Outcome unknown", result.receipt.outcome)
-        assertTrue(tools.executeWithReceipt(call).result.isError)
+        assertTrue(tools.executeWithReceipt(provider, call).result.isError)
         assertEquals(1, runs)
     }
 }

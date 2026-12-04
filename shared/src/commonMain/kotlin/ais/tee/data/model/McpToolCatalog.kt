@@ -57,6 +57,7 @@ class McpToolCatalog private constructor(
     val serverId: String,
     private val discoveryId: String,
     private val entries: List<Entry>,
+    val discoveryEndpoint: String?,
 ) {
     private data class Entry(
         val summary: McpToolSummary,
@@ -162,7 +163,8 @@ class McpToolCatalog private constructor(
             serverId: String,
             discoveryId: String,
             rawResponse: String,
-        ): McpToolCatalog? = fromToolsListResponses(serverId, discoveryId, listOf(rawResponse))
+            discoveryEndpoint: String? = null,
+        ): McpToolCatalog? = fromToolsListResponses(serverId, discoveryId, listOf(rawResponse), discoveryEndpoint)
 
         /**
          * Parse a complete, ordered sequence of JSON-RPC tools/list pages. The transport must
@@ -173,6 +175,7 @@ class McpToolCatalog private constructor(
             serverId: String,
             discoveryId: String,
             rawResponses: List<String>,
+            discoveryEndpoint: String? = null,
         ): McpToolCatalog? = runCatching {
                 require(MCP_SERVER_ID.matches(serverId))
                 // Transport must create a new cryptographically random 128-bit ID per discovery.
@@ -236,7 +239,7 @@ class McpToolCatalog private constructor(
                         )
                     }
                 }
-                McpToolCatalog(serverId, discoveryId, entries)
+                McpToolCatalog(serverId, discoveryId, entries, discoveryEndpoint)
             }.getOrNull()
     }
 }
