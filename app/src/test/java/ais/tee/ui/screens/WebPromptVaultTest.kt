@@ -15,9 +15,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebPromptVaultTest {
-    private fun asset(id: String, name: String, kind: ProjectLibraryAssetKind, bytes: Int = 100) =
-        ProjectLibraryAsset(
-            id = id, projectId = "inbox", title = name, mediaType = "text/plain",
+    private fun asset(
+        id: String, name: String, kind: ProjectLibraryAssetKind, bytes: Int = 100, projectId: String = "inbox",
+    ) = ProjectLibraryAsset(
+            id = id, projectId = projectId, title = name, mediaType = "text/plain",
             fileName = "$id.md", sizeBytes = bytes, createdAtEpochMs = 1L, kind = kind,
         )
 
@@ -34,6 +35,24 @@ class WebPromptVaultTest {
             )
         )
         assertEquals(listOf("a", "z"), webPromptVaultItems(archive).map { it.id })
+    }
+
+    @Test
+    fun projectFilterCombinesWithTrimmedCaseInsensitiveMetadataSearch() {
+        val prompts = listOf(
+            asset("a", "Audit code", ProjectLibraryAssetKind.PROMPT),
+            asset("b", "Audit docs", ProjectLibraryAssetKind.PROMPT, projectId = "work"),
+            asset("c", "Summarize", ProjectLibraryAssetKind.PROMPT, projectId = "work"),
+        )
+        val projects = mapOf("inbox" to "Inbox", "work" to "Work")
+        fun ids(query: String, projectId: String? = null) =
+            filterWebPromptVaultItems(prompts, projects, query, projectId).map { it.id }
+        assertEquals(listOf("a", "b", "c"), ids(""))
+        assertEquals(listOf("a", "b"), ids("  AUDIT "))
+        assertEquals(listOf("b"), ids("audit", "work"))
+        assertEquals(listOf("b", "c"), ids("WORK"))
+        assertEquals(listOf("b", "c"), ids("", "work"))
+        assertTrue(ids("Inbox", "work").isEmpty())
     }
 
     @Test
