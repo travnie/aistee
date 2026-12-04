@@ -163,7 +163,7 @@ class NativeMcpChatToolsTest {
         }, authorization = { throw IllegalStateException("Host unavailable") })
         val result = tools.executeWithReceipt(provider, call)
         assertTrue(result.result.isError)
-        assertEquals("Sign-in required", result.receipt.outcome)
+        assertEquals("Sign-in handoff unavailable", result.receipt.outcome)
     }
 
     @Test

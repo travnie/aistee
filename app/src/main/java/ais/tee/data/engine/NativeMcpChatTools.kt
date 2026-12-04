@@ -36,6 +36,7 @@ internal class NativeMcpChatTools private constructor(
     private val onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
 ) {
     private val usedCallIds = mutableSetOf<String>()
+    private val serverDestination = "MCP server"
 
     fun definitions(provider: AiProvider) =
         if (provider == this.provider && isCurrent()) selection.definitions else emptyList()
@@ -85,9 +86,13 @@ internal class NativeMcpChatTools private constructor(
                 } else reviewResult(call, result)
             }
             is McpToolCallOutcome.AuthorizationRequired -> {
-                notifyAuthorizationRequired(outcome)
-                if (outcome.requestSent) failed(call, dispatched = true)
-                else execution(call, "MCP authorization required.", "No destination", "Sign-in required")
+                val notified = notifyAuthorizationRequired(outcome)
+                when {
+                    outcome.requestSent -> failed(call, dispatched = true)
+                    !notified -> execution(call, "MCP authorization required; open the server settings to sign in.",
+                        "No destination", "Sign-in handoff unavailable")
+                    else -> execution(call, "MCP authorization required.", "No destination", "Sign-in required")
+                }
             }
             is McpToolCallOutcome.Failure -> when (outcome.reason) {
                 McpToolCallFailure.BLOCKED, McpToolCallFailure.DENIED -> blocked(call)
@@ -97,14 +102,15 @@ internal class NativeMcpChatTools private constructor(
         }
     }
 
-    private fun notifyAuthorizationRequired(outcome: McpToolCallOutcome.AuthorizationRequired) {
-        if (!isCurrent()) return
-        try {
+    private fun notifyAuthorizationRequired(outcome: McpToolCallOutcome.AuthorizationRequired): Boolean {
+        if (!isCurrent()) return false
+        return try {
             onAuthorizationRequired(outcome)
+            true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { // skipcq: KT-W1064
-            // Host notification failure must not discard the tool outcome.
+            false
         }
     }
 
@@ -129,11 +135,11 @@ internal class NativeMcpChatTools private constructor(
 
     private fun failed(call: NativeToolCall, dispatched: Boolean): NativeToolExecution =
         if (dispatched) execution(call,
-            "MCP call outcome unknown. Check the server before trying again.", "MCP server", "Outcome unknown")
+            "MCP call outcome unknown. Check the server before trying again.", serverDestination, "Outcome unknown")
         else blocked(call)
 
     private fun notShared(call: NativeToolCall) =
-        execution(call, "MCP result was not shared with the model.", "MCP server", "Result not shared")
+        execution(call, "MCP result was not shared with the model.", serverDestination, "Result not shared")
 
     private fun execution(
         call: NativeToolCall, output: String, destination: String, outcome: String,
