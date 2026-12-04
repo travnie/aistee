@@ -38,6 +38,22 @@ internal fun webPromptVaultItems(archive: ProjectLibraryArchive): List<ProjectLi
     archive.assets.filter { it.kind == ProjectLibraryAssetKind.PROMPT && it.sizeBytes > 0 }
         .sortedWith(compareBy({ it.title.lowercase() }, { it.id }))
 
+/** Combine project scope with metadata-only search; preserve the existing sorted order. */
+internal fun filterWebPromptVaultItems(
+    files: List<ProjectLibraryAsset>,
+    projectNames: Map<String, String>,
+    search: String,
+    projectId: String?,
+): List<ProjectLibraryAsset> {
+    val query = search.trim()
+    if (query.isEmpty() && projectId == null) return files
+    return files.filter { asset ->
+        (projectId == null || asset.projectId == projectId) &&
+            (query.isEmpty() || asset.title.contains(query, ignoreCase = true) ||
+                projectNames[asset.projectId]?.contains(query, ignoreCase = true) == true)
+    }
+}
+
 /** Lazy slices from one forward scan. Null if any grapheme exceeds the Text item limit. */
 internal suspend fun webPromptPreviewChunks(text: String): List<String>? {
     val context = currentCoroutineContext()
@@ -119,7 +135,13 @@ internal fun WebPromptVaultDialog(
     var search by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ProjectLibraryAsset?>(null) }
-    val listState = remember(selected?.id, search) { LazyListState() }
+    val projectNames = remember(archive.projects) { archive.projects.associate { it.id to it.name } }
+    var selectedProjectId by remember { mutableStateOf<String?>(null) }
+    val activeProjectId = selectedProjectId?.takeIf { it in projectNames && projectNames.size > 1 }
+    LaunchedEffect(projectNames) {
+        if (selectedProjectId != activeProjectId) selectedProjectId = activeProjectId
+    }
+    val listState = remember(selected?.id, search, activeProjectId) { LazyListState() }
     var preview by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -140,12 +162,8 @@ internal fun WebPromptVaultDialog(
         val warning = withContext(Dispatchers.Default) { webPromptSafetySummary(TextInspector.inspect(text)) }
         value = display.copy(safetyReady = true, warning = warning)
     }
-    val filtered = remember(files, search, archive.projects) {
-        files.filter { asset ->
-            asset.title.contains(search, ignoreCase = true) ||
-                archive.projects.firstOrNull { it.id == asset.projectId }
-                    ?.name?.contains(search, ignoreCase = true) == true
-        }
+    val filtered = remember(files, search, projectNames, activeProjectId) {
+        filterWebPromptVaultItems(files, projectNames, search, activeProjectId)
     }
 
     AlertDialog(
@@ -192,6 +210,34 @@ internal fun WebPromptVaultDialog(
                             }
                         }
                     }
+                    if (libraryReady && projectNames.size > 1 && files.isNotEmpty()) {
+                        item(key = "project-filter") {
+                            var expanded by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(
+                                    onClick = { expanded = true },
+                                    modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_project_filter"),
+                                ) {
+                                    Text(
+                                        "Project: ${activeProjectId?.let(projectNames::get) ?: "All projects"}",
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("All projects") },
+                                        onClick = { selectedProjectId = null; expanded = false },
+                                    )
+                                    archive.projects.forEach { project ->
+                                        DropdownMenuItem(
+                                            text = { Text(project.name) },
+                                            onClick = { selectedProjectId = project.id; expanded = false },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!libraryReady) {
                         item(key = "loading") {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -231,8 +277,7 @@ internal fun WebPromptVaultDialog(
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(asset.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    val projectName = archive.projects.firstOrNull { it.id == asset.projectId }?.name
-                                        ?: "Project"
+                                    val projectName = projectNames[asset.projectId] ?: "Project"
                                     Text("$projectName · ${asset.sizeBytes} bytes",
                                         style = MaterialTheme.typography.labelSmall)
                                 }

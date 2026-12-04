@@ -111,6 +111,40 @@ class WebPromptVaultScreenshotTest {
         compose.runOnIdle { assertEquals(listOf(work.id), destinations) }
     }
 
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun projectFilterScopesVisiblePromptsAndCanBeCleared() {
+        val inbox = LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1)
+        val work = LocalProject("work", "Work", 2)
+        fun asset(id: String, projectId: String, title: String) = ProjectLibraryAsset(
+            id = id, projectId = projectId, title = title, mediaType = "text/plain",
+            fileName = "$id.md", sizeBytes = 32, createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.PROMPT,
+        )
+        val archive = ProjectLibraryArchive(
+            projects = listOf(inbox, work),
+            assets = listOf(asset("a", inbox.id, "Inbox prompt"), asset("b", work.id, "Work prompt")),
+        )
+        compose.setContent {
+            AisteeTheme {
+                WebPromptVaultDialog(
+                    service = WebAiService.CHATGPT, archive = archive, libraryReady = true,
+                    pendingDraft = false, draftBusy = false, loadText = { prompt },
+                    onStage = { false }, onCopy = { false }, onImport = {}, onExport = {},
+                    onExportAll = {}, transferBusy = false, onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("web_prompt_vault_project_filter").performClick()
+        compose.onNodeWithText("Work").performClick()
+        compose.onNodeWithText("Project: Work").assertIsDisplayed()
+        compose.onNodeWithText("Work prompt").assertIsDisplayed()
+        compose.onNodeWithText("Inbox prompt").assertDoesNotExist()
+        compose.onNodeWithTag("web_prompt_vault_project_filter").performClick()
+        compose.onNodeWithText("All projects").performClick()
+        compose.onNodeWithText("Project: All projects").assertIsDisplayed()
+        compose.onNodeWithText("Inbox prompt").assertIsDisplayed()
+    }
+
     private fun capture(name: String, scale: Float = 1f) {
         val archive = ProjectLibraryArchive(
             projects = listOf(LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1L)),
