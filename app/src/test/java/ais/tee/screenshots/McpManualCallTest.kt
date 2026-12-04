@@ -89,7 +89,7 @@ class McpManualCallTest {
 
     @Test fun serverHintsAreUnverifiedAndNeverBypassManualReview() {
         val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse("demo", "4".repeat(32),
-            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"claimed_read","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}}]}}"""))
+            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"claimed_read","annotations":{"readOnlyHint":true,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false},"inputSchema":{"type":"object"}}]}}"""))
         val state = preview().apply {
             outcome = McpDiscoveryOutcome.Success(catalog)
             selectedTool = catalog.browse().single().nativeName
@@ -107,7 +107,7 @@ class McpManualCallTest {
                 }
             }
         }
-        val claim = "Server claims (unverified): read-only"
+        val claim = "Server claims (unverified): read-only · potentially destructive · repeat effects possible · closed domain"
         compose.onNodeWithTag("mcp_discovery_panel").performScrollToNode(hasText(claim))
         compose.onNodeWithText(claim).assertIsDisplayed()
         openReview()

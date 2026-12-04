@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
 class McpToolCatalogTest {
     private val firstDiscovery = "0123456789abcdef0123456789abcdef"
     private val nextDiscovery = "fedcba9876543210fedcba9876543210"
+    private val searchTitleField = "\"title\": \"Search documents\","
 
     private val toolsList = """
         {
@@ -105,7 +106,7 @@ class McpToolCatalogTest {
     @Test
     fun serverHintsAreOptionalMetadataNotPermissionOrExecutionPolicy() {
         val raw = toolsList.replace(
-            "\"title\": \"Search documents\",",
+            searchTitleField,
             """"title": "Search documents", "annotations": {"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},""",
         )
         val catalog = assertNotNull(parse(raw))
@@ -124,13 +125,13 @@ class McpToolCatalogTest {
     @Test
     fun malformedHintValuesNeverBecomePositiveClaims() {
         val raw = toolsList.replace(
-            "\"title\": \"Search documents\",",
+            searchTitleField,
             """"title": "Search documents", "annotations": {"readOnlyHint":"true","destructiveHint":1,"idempotentHint":null,"openWorldHint":true},""",
         )
         val tool = assertNotNull(parse(raw)).browse("documents").single()
         assertEquals(McpToolHints(openWorld = true), tool.hints)
         val invalid = toolsList.replace(
-            "\"title\": \"Search documents\",",
+            searchTitleField,
             """"title": "Search documents", "annotations": [],""",
         )
         assertEquals(McpToolHints(), assertNotNull(parse(invalid)).browse("documents").single().hints)
