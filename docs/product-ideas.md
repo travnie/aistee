@@ -17,7 +17,7 @@ Prioritize the next feature wave in this order. Items 1 and 2 come first because
 6. **Adaptive workspace** — evolve the current [Material 3 Adaptive UI](#uiux-architecture-and-smoothness) into optional multi-pane chat, conversation and Project Library layouts.
 7. **Sign-in recovery UX** — refine provider-specific browser/embedded sign-in troubleshooting under [identity-assisted onboarding](#identity-assisted-provider-onboarding); never imply that external browser login transfers a WebView session.
 8. **Skill and plugin studio** — create/import/edit/validate portable `SKILL.md` bundles and multi-target plugin packages with Docbench and Project Library; deterministic scaffolding first, opt-in AI repair when needed. See [Skill and plugin studio](#skill-and-plugin-studio).
-9. **Gemini account-backed enhancements** — preserve the official Google-account Web experience while adding Aistee-owned skill/tool affordances only through supported host capabilities and explicit user actions. See [Gemini account-backed enhancements](#gemini-account-backed-enhancements).
+9. **Gemini account-backed enhancements** — preserve the official Google-account Web experience while adding Aistee-owned skill/tool affordances only through supported host capabilities and explicit user actions. See [Gemini account-backed enhancements](#gemini-account-backed-enhancements) and [native Android integrations](#native-android-gemini-integrations).
 
 ## Android development worklist
 
@@ -103,6 +103,17 @@ References: [Android device-AI agent skills](https://github.com/android/skills/t
 - First slice: local skill/prompt selection, user-reviewed insertion and clear capability badges in the existing Gemini Web tab. Next: official MCP-connected-app handoff for eligible accounts and deeper account-backed integration only if Google publishes a supported interface. Keep provider-owned data and capability boundaries intact.
 
 References: [OpenAI portable plugin packaging](https://developers.openai.com/plugins/build/plugins), [Gemini custom connected apps](https://support.google.com/gemini/answer/17209137), [Gems migration](https://support.google.com/gemini/answer/15146780), [Gemini consumer CLI deprecation](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals).
+
+### Native Android Gemini integrations
+
+Keep three distinct execution routes; never bridge consumer account sessions into API credentials.
+
+- **Gemini Live API:** opt-in native voice conversation first; microphone permission, interrupt/stop, explicit API funding, visible session state and bounded reconnect. Add camera and selected screen sharing later with explicit capture consent and lifecycle cleanup. No background capture or silent Web/account-plan fallback. Verify supported models and current [Live API](https://ai.google.dev/gemini-api/docs/live) contracts before implementation.
+- **Gemini Nano:** reuse the [on-device drafting assistant](#optional-on-device-drafting-assistant) and Android worklist. Extend to bounded local summarization, proofreading and prompt refinement only after device availability, download, latency and resource checks.
+- **Gemini Android Connected Apps (Android MCP):** extend the existing AppFunctions preview, not a second tool registry. First verify local invocation, consent, cancellation and App lock; then evaluate an eligible Google Connected Console developer-preview account, linked Play app and matching test-track AAB. Test `@Aistee` with authorized testers in Gemini on Android. Start with narrow read-only Bench actions; explicit confirmation for writes. Release only after external invocation and release-promotion gates pass. No assumption of consumer-plan access, regional eligibility or support on older devices.
+- **Installed Gemini app handoff:** investigate documented Android intents/share targets for explicitly selected text or files. No private activity invocation, UI scraping, cookie/token extraction or claim that Gems, memory, Live or other consumer-only features are accessible from Aistee without a supported interface.
+
+Reference: [Android MCP connected app setup](https://developer.android.com/ai/appfunctions/create-manage-connected-apps).
 
 ## Projects and libraries
 
