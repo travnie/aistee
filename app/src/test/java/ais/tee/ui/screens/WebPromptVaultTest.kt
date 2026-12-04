@@ -16,6 +16,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebPromptVaultTest {
+    private val workId = "work"
+
     private fun asset(
         id: String, name: String, kind: ProjectLibraryAssetKind, bytes: Int = 100, projectId: String = DEFAULT_PROJECT_ID,
     ) = ProjectLibraryAsset(
@@ -40,7 +42,6 @@ class WebPromptVaultTest {
 
     @Test
     fun projectFilterCombinesWithTrimmedCaseInsensitiveMetadataSearch() {
-        val workId = "work"
         val prompts = listOf(
             asset("a", "Audit code", ProjectLibraryAssetKind.PROMPT),
             asset("b", "Audit docs", ProjectLibraryAssetKind.PROMPT, projectId = workId),
