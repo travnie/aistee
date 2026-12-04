@@ -17,9 +17,9 @@ import org.junit.Test
 internal const val CALL_ENDPOINT = "https://tools.example.org/mcp"
 internal const val CALL_ARGUMENTS = "{\"value\":\"private input\"}"
 
-internal fun toolCallCatalog(): McpToolCatalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
+internal fun toolCallCatalog(discoveryEndpoint: String? = null): McpToolCatalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
     "demo", "1".repeat(32),
-    """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"sample.echo","inputSchema":{"type":"object","properties":{"value":{"type":"string"}}}}]}}"""))
+    """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"sample.echo","inputSchema":{"type":"object","properties":{"value":{"type":"string"}}}}]}}""", discoveryEndpoint = discoveryEndpoint))
 
 class McpToolCallTest {
     private val catalog = toolCallCatalog()
@@ -61,6 +61,27 @@ class McpToolCallTest {
         assertEquals(McpToolCallOutcome.Failure(McpToolCallFailure.BLOCKED), transport.callToolChecked(review))
         assertEquals(1, requests)
         assertEquals("McpToolCallReview([redacted])", review.toString())
+    }
+
+    @Test fun scopeRevokedDuringRequestPreparationPreventsEnqueue() = runBlocking {
+        var allowed = true
+        val review = requireNotNull(McpToolCallReview.prepareForChat(
+            CALL_ENDPOINT, toolCallCatalog(CALL_ENDPOINT), name, CALL_ARGUMENTS,
+            dispatchAllowed = { allowed },
+        ))
+        assertTrue(review.approveOnce())
+        var requests = 0
+        val client = OkHttpClient.Builder().addInterceptor {
+            requests++
+            throw AssertionError("Revoked request reached interceptor")
+        }.build()
+        val factory = Call.Factory { request ->
+            allowed = false
+            client.newCall(request)
+        }
+        assertEquals(McpToolCallOutcome.Failure(McpToolCallFailure.BLOCKED),
+            McpHttpDiscovery(factory).callToolChecked(review))
+        assertEquals(0, requests)
     }
 
     @Test fun approvedParameterHeadersMirrorBodyAndEncodeUnsafeValues() = runBlocking {

@@ -37,15 +37,19 @@ fun encodeMcpArguments(arguments: JsonObject): String? {
         remaining -= chars
         return true
     }
-    fun fits(value: JsonElement, depth: Int): Boolean = when (value) {
-        is JsonObject -> depth < MAX_MCP_ARGUMENT_DEPTH && consume(2) && value.entries.withIndex().all { (index, entry) ->
-            (index == 0 || consume(1)) && consume(3) && consume(entry.key.length) &&
-                fits(entry.value, depth + 1)
+    fun fits(value: JsonElement, depth: Int): Boolean {
+        if (value is JsonPrimitive) return consume(value.content.length + if (value.isString) 2 else 0)
+        if (depth >= MAX_MCP_ARGUMENT_DEPTH || !consume(2)) return false
+        return when (value) {
+            is JsonObject -> value.entries.withIndex().all { (index, entry) ->
+                consume(if (index == 0) 3 else 4) &&
+                    consume(entry.key.length) && fits(entry.value, depth + 1)
+            }
+            is JsonArray -> value.withIndex().all { (index, element) ->
+                consume(if (index == 0) 0 else 1) && fits(element, depth + 1)
+            }
+            else -> false
         }
-        is JsonArray -> depth < MAX_MCP_ARGUMENT_DEPTH && consume(2) && value.withIndex().all { (index, element) ->
-            (index == 0 || consume(1)) && fits(element, depth + 1)
-        }
-        is JsonPrimitive -> consume(value.content.length) && (!value.isString || consume(2))
     }
     if (!fits(arguments, 0)) return null
     // Escaping can expand the final encoding. Reuse the strict parser for the exact bound.
