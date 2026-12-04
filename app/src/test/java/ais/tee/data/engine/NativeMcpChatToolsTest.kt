@@ -137,6 +137,23 @@ class NativeMcpChatToolsTest {
     }
 
     @Test
+    fun authorizationChallengeStaysWithHostAndUnsentCallIsNotUnknown() = runBlocking {
+        var challenges = 0
+        val tools = adapter(run = { review ->
+            assertTrue(review.approveOnce())
+            assertTrue(review.takeForExecution())
+            McpToolCallOutcome.AuthorizationRequired(McpAuthorizationChallenge(endpoint), requestSent = false)
+        }, authorization = { required ->
+            assertFalse(required.requestSent)
+            challenges++
+        })
+        val result = tools.executeWithReceipt(provider, call)
+        assertTrue(result.result.isError)
+        assertEquals("Sign-in required", result.receipt.outcome)
+        assertEquals(1, challenges)
+    }
+
+    @Test
     fun unknownOutcomeNeverRetriesOrSharesRemoteContent() = runBlocking {
         var runs = 0
         val tools = adapter(run = { review ->
