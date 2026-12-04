@@ -13,14 +13,17 @@ internal class McpToolCallReview private constructor(
     val rawArguments: String,
     val parameterHeaders: Map<String, String>,
     val epoch: Int,
+    private val dispatchAllowed: () -> Boolean,
 ) {
     private val approved = AtomicBoolean(false)
     private val dispatched = AtomicBoolean(false)
 
-    fun approveOnce(): Boolean = approved.compareAndSet(false, true)
+    val wasDispatched: Boolean get() = dispatched.get()
+
+    fun approveOnce(): Boolean = dispatchAllowed() && approved.compareAndSet(false, true)
 
     fun takeForExecution(): Boolean =
-        catalog.isCurrent(target) && catalog.callDecision(call.name, rawArguments,
+        dispatchAllowed() && catalog.isCurrent(target) && catalog.callDecision(call.name, rawArguments,
             BenchToolInvocationMode.EXPLICIT_USER_ACTION, approved.get()) == CapabilityDecision.ALLOW &&
             dispatched.compareAndSet(false, true)
 
@@ -28,7 +31,8 @@ internal class McpToolCallReview private constructor(
 
     companion object {
         fun prepare(endpoint: String, catalog: McpToolCatalog, nativeName: String,
-                    arguments: String, epoch: Int): McpToolCallReview? {
+                    arguments: String, epoch: Int,
+                    dispatchAllowed: () -> Boolean = { true }): McpToolCallReview? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
             if (catalog.callDecision(nativeName, arguments, BenchToolInvocationMode.EXPLICIT_USER_ACTION,
                     approved = false) != CapabilityDecision.ASK) return null
@@ -36,7 +40,7 @@ internal class McpToolCallReview private constructor(
             val args = parseMcpArguments(arguments) ?: return null
             val headers = catalog.parameterHeaders(nativeName, args) ?: return null
             return McpToolCallReview(url, catalog, target,
-                NativeToolCall(UUID.randomUUID().toString(), nativeName, args), arguments, headers, epoch)
+                NativeToolCall(UUID.randomUUID().toString(), nativeName, args), arguments, headers, epoch, dispatchAllowed)
         }
     }
 }

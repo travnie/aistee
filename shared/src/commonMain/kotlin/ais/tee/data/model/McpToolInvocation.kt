@@ -28,6 +28,29 @@ fun parseMcpArguments(raw: String): JsonObject? {
     return parsed.takeIf { validJsonLiterals(it) }
 }
 
+/** Bound a provider-parsed tree before serializing it for the existing manual review parser. */
+fun encodeMcpArguments(arguments: JsonObject): String? {
+    var remaining = MAX_MCP_ARGUMENT_CHARS
+    fun consume(chars: Int): Boolean {
+        if (chars > remaining) return false
+        remaining -= chars
+        return true
+    }
+    fun fits(value: JsonElement, depth: Int): Boolean = when (value) {
+        is JsonObject -> depth < 24 && consume(2) && value.entries.withIndex().all { (index, entry) ->
+            (index == 0 || consume(1)) && consume(3) && consume(entry.key.length) &&
+                fits(entry.value, depth + 1)
+        }
+        is JsonArray -> depth < 24 && consume(2) && value.withIndex().all { (index, element) ->
+            (index == 0 || consume(1)) && fits(element, depth + 1)
+        }
+        is JsonPrimitive -> consume(value.content.length) && (!value.isString || consume(2))
+    }
+    if (!fits(arguments, 0)) return null
+    // Escaping can expand the final encoding. Reuse the strict parser for the exact bound.
+    return arguments.toString().takeIf { parseMcpArguments(it) != null }
+}
+
 private fun validJsonLiterals(value: JsonElement): Boolean = when (value) {
     is JsonObject -> value.values.all(::validJsonLiterals)
     is JsonArray -> value.all(::validJsonLiterals)
