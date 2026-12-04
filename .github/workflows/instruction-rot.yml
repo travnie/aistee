@@ -56,8 +56,7 @@ jobs:
             ':(glob,icase)**/vendor/**' ':(glob,icase)**/vendored/**' \
             ':(glob,icase)**/external/**' ':(glob,icase)**/*.license' \
             ':(glob)**/assets/**' ':(glob)**/resources/**' \
-            ':(glob)**/res/drawable*/**' ':(glob)**/res/mipmap*/**' \
-            ':(glob)**/res/raw*/**' ':(glob)**/res/font*/**' \
+            ':(glob)**/res/**' \
             ':(glob)**/gradle/wrapper/**' ':(glob)**/gradlew*' \
             '.github/workflows/instruction-rot.yml' && \
             git diff --quiet --no-renames -G 'SPDX-' "$range" --; then
