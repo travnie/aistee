@@ -1,5 +1,6 @@
 package ais.tee.ui.screens
 
+import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.data.model.LocalProject
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
@@ -16,16 +17,16 @@ import org.junit.Test
 
 class WebPromptVaultTest {
     private fun asset(
-        id: String, name: String, kind: ProjectLibraryAssetKind, bytes: Int = 100, projectId: String = "inbox",
+        id: String, name: String, kind: ProjectLibraryAssetKind, bytes: Int = 100, projectId: String = DEFAULT_PROJECT_ID,
     ) = ProjectLibraryAsset(
-            id = id, projectId = projectId, title = name, mediaType = "text/plain",
-            fileName = "$id.md", sizeBytes = bytes, createdAtEpochMs = 1L, kind = kind,
-        )
+        id = id, projectId = projectId, title = name, mediaType = "text/plain",
+        fileName = "$id.md", sizeBytes = bytes, createdAtEpochMs = 1L, kind = kind,
+    )
 
     @Test
     fun selectsOnlyNonEmptyPromptAssetsInStableOrder() {
         val archive = ProjectLibraryArchive(
-            projects = listOf(LocalProject("inbox", "Inbox", 1L)),
+            projects = listOf(LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1L)),
             assets = listOf(
                 asset("z", "Write tests", ProjectLibraryAssetKind.PROMPT),
                 asset("doc", "Other doc", ProjectLibraryAssetKind.DOCUMENT),
@@ -39,20 +40,21 @@ class WebPromptVaultTest {
 
     @Test
     fun projectFilterCombinesWithTrimmedCaseInsensitiveMetadataSearch() {
+        val workId = "work"
         val prompts = listOf(
             asset("a", "Audit code", ProjectLibraryAssetKind.PROMPT),
-            asset("b", "Audit docs", ProjectLibraryAssetKind.PROMPT, projectId = "work"),
-            asset("c", "Summarize", ProjectLibraryAssetKind.PROMPT, projectId = "work"),
+            asset("b", "Audit docs", ProjectLibraryAssetKind.PROMPT, projectId = workId),
+            asset("c", "Summarize", ProjectLibraryAssetKind.PROMPT, projectId = workId),
         )
-        val projects = mapOf("inbox" to "Inbox", "work" to "Work")
+        val projects = mapOf(DEFAULT_PROJECT_ID to "Inbox", workId to "Work")
         fun ids(query: String, projectId: String? = null) =
             filterWebPromptVaultItems(prompts, projects, query, projectId).map { it.id }
         assertEquals(listOf("a", "b", "c"), ids(""))
         assertEquals(listOf("a", "b"), ids("  AUDIT "))
-        assertEquals(listOf("b"), ids("audit", "work"))
+        assertEquals(listOf("b"), ids("audit", workId))
         assertEquals(listOf("b", "c"), ids("WORK"))
-        assertEquals(listOf("b", "c"), ids("", "work"))
-        assertTrue(ids("Inbox", "work").isEmpty())
+        assertEquals(listOf("b", "c"), ids("", workId))
+        assertTrue(ids("Inbox", workId).isEmpty())
     }
 
     @Test
@@ -122,7 +124,7 @@ class WebPromptVaultTest {
         )
         assertEquals(
             "Imported 2 prompts into the selected project, 1 already saved.",
-            promptBackupImportMessage(PromptImportResult(2, 1, complete = true), projectId = "work"),
+            promptBackupImportMessage(PromptImportResult(2, 1, complete = true), projectId = workId),
         )
         assertEquals(
             "Import destination is unavailable. Choose a project and try again.",
