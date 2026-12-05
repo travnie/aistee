@@ -28,6 +28,12 @@ precedence = "override"
 SPDX-FileCopyrightText = "2023 Knuddels, Philip Müller"
 SPDX-License-Identifier = "MIT"
 
+# Experimental imported source retains its archive license.
+[[annotations]]
+path = "experiments/ai-studio-webview/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 trvny"
+SPDX-License-Identifier = "ISC"
 # Lobe Icons upstream artwork and license.
 [[annotations]]
 path = [
