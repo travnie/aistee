@@ -9,7 +9,9 @@ import ais.tee.data.tokenizer.measureForArena
 import ais.tee.data.tokenizer.providerPreflightRequest
 import ais.tee.data.tokenizer.withBudget
 import ais.tee.ui.theme.AisteeTheme
+import ais.tee.ui.viewmodel.TokenArenaSession
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -38,9 +40,11 @@ class TokenArenaPanelTest {
         val asset = ProjectLibraryAsset("brief", "inbox", "Brief", "text/plain", "brief.txt", 15, 1L)
         val calls = mutableListOf<Triple<AiProvider, String, String>>()
         val input = "Draft prompt\n\nProject context"
+        val session = TokenArenaSession()
         compose.setContent {
             AisteeTheme {
                 TokenArenaPanelContent(
+                    session = session,
                     library = ProjectLibraryArchive(assets = listOf(asset)),
                     hasProviderKey = { true },
                     loadAsset = { LoadedProjectLibraryAsset(asset, "Project context") },
@@ -74,19 +78,26 @@ class TokenArenaPanelTest {
         compose.onNodeWithText("Send for count").performClick()
         compose.runOnIdle { assertEquals(listOf(Triple(AiProvider.CLAUDE, AiProvider.CLAUDE.defaultModel, input)), calls) }
         compose.onNodeWithText("20 tokens · Provider estimate").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Claude messages/count_tokens · ${AiProvider.CLAUDE.defaultModel}")
+            .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("200 input limit · 180 left").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun missingKeyKeepsLocalCountAvailable() {
+    fun localCountWithoutAKeySurvivesNavigation() {
+        val session = TokenArenaSession()
+        val visible = mutableStateOf(true)
         compose.setContent {
             AisteeTheme {
-                TokenArenaPanelContent(
-                    library = ProjectLibraryArchive(),
-                    hasProviderKey = { false },
-                    loadAsset = { null },
-                    measureProvider = { _, _, _ -> error("Provider count must remain disabled") },
-                )
+                if (visible.value) {
+                    TokenArenaPanelContent(
+                        session = session,
+                        library = ProjectLibraryArchive(),
+                        hasProviderKey = { false },
+                        loadAsset = { null },
+                        measureProvider = { _, _, _ -> error("Provider count must remain disabled") },
+                    )
+                }
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("One local prompt")
@@ -95,6 +106,10 @@ class TokenArenaPanelTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Exact for o200k_base", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.runOnIdle { visible.value = false }
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { visible.value = true }
+        compose.onNodeWithText("One local prompt").assertIsDisplayed()
         compose.onNodeWithText("Exact for o200k_base", substring = true).performScrollTo().assertIsDisplayed()
     }
 }
