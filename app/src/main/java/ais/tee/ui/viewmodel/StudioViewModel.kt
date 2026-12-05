@@ -284,6 +284,7 @@ enum class NavigationTab {
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val aiChatService = AiChatService()
+    internal val tokenArenaSession by lazy { TokenArenaSession() }
     private val apiKeyStore = ApiKeyStore(application.applicationContext)
     // Lazy: Keystore and vault reads stay off the startup path.
     private val chatGptPlanTokens by lazy { ChatGptPlanTokenSource(getApplication<Application>()) }
