@@ -194,6 +194,23 @@ class NativeMcpChatSessionTest {
     }
 
     @Test
+    fun revokedAuthorizationFormCannotTransferLateGrant() = runBlocking {
+        val h = Harness(this)
+        try {
+            val request = h.requestAuthorization()
+            val candidate = h.grant()
+            h.revision.value++
+            assertFalse(h.session.canPauseForAuthorization(request))
+            assertFalse(h.session.acceptAuthorization(request, candidate))
+            candidate.discard()
+            assertEquals(1, h.discoveries)
+            assertEquals(0, h.calls)
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
     fun rejectedGrantIsNeverRetriedAnonymously() = runBlocking {
         val h = Harness(this)
         try {

@@ -193,7 +193,19 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                     }
                     state.catalog?.let { catalog ->
                         item {
-                            Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available",
+                                    modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) query = ""
+                                }, modifier = Modifier.testTag("native_mcp_search_toggle")) {
+                                    Text(if (searchOpen) "Clear search" else "Search")
+                                }
+                            }
                         }
                         if (searchOpen) item {
                             OutlinedTextField(
@@ -226,16 +238,8 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                             Text("Up to 20 matches shown. Refine the search to find other tools.",
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = {
-                                    searchOpen = !searchOpen
-                                    if (!searchOpen) query = ""
-                                }) { Text(if (searchOpen) "Clear search" else "Search") }
-                                state.server?.let { server ->
-                                    TextButton(onClick = { session.chooseServer(server) }) { Text("Change server") }
-                                }
-                            }
+                        state.server?.let { server ->
+                            item { TextButton(onClick = { session.chooseServer(server) }) { Text("Change server") } }
                         }
                     }
                     state.notice?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.error) } }
