@@ -2566,10 +2566,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val userMessageId = "user_$now"
                 val mcpTools = if (mcpSelection != null) {
                     nativeMcpChatSession.start(mcpSelection) { receipt ->
+                        val receiptMessageId = "stream_${userMessageId}_${targetProvider.id}"
                         appendStreamingToolReceipt(
-                            generationId, "stream_${userMessageId}_${targetProvider.id}",
+                            generationId, receiptMessageId,
                             targetProvider, initialState.selectedChatModel, receipt,
                         )
+                        // Confirm the queued receipt through the shared disk writer before dispatch.
+                        try {
+                            nativeChatWriter.updateAndPersist { archive ->
+                                archive.takeIf {
+                                    generationId == activeChatGenerationId.get() &&
+                                        it.conversations.any { conversation ->
+                                            conversation.id == conversationId &&
+                                                conversation.messages.any { message ->
+                                                    message.id == receiptMessageId && receipt in message.toolReceipts
+                                                }
+                                        }
+                                }
+                            } != null
+                        } catch (_: IOException) {
+                            false
+                        }
                     } ?: return@launch
                 } else null
                 if (generationId != activeChatGenerationId.get()) return@launch
