@@ -294,7 +294,6 @@ Lais/tee/data/model/ApiKeyConfig$Companion;
 SPLais/tee/data/model/ApiKeyConfig$Companion;-><init>()V
 SPLais/tee/data/model/ApiKeyConfig$Companion;-><init>(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 Lais/tee/data/model/ChatModelsKt;
-SPLais/tee/data/model/ChatModelsKt;->webChatSections(Ljava/util/Set;)Lais/tee/data/model/WebChatSections;
 Lais/tee/data/model/CollaborationConfig;
 SPLais/tee/data/model/CollaborationConfig;-><clinit>()V
 SPLais/tee/data/model/CollaborationConfig;-><init>(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZZZZLkotlinx/serialization/internal/SerializationConstructorMarker;)V
@@ -632,7 +631,6 @@ SPLais/tee/data/model/StudioStateSnapshot$Companion;->serializer()Lkotlinx/seria
 Lais/tee/data/model/WebAiService;
 SPLais/tee/data/model/WebAiService;->$values()[Lais/tee/data/model/WebAiService;
 SPLais/tee/data/model/WebAiService;-><clinit>()V
-SPLais/tee/data/model/WebAiService;-><init>(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
 SPLais/tee/data/model/WebAiService;->access$getAdditionalChats$cp()Ljava/util/List;
 SPLais/tee/data/model/WebAiService;->access$getPrimaryChats$cp()Ljava/util/List;
 SPLais/tee/data/model/WebAiService;->getBrandHexColor()J
@@ -22473,7 +22471,6 @@ SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-19206713
 SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-516657645$app()Lkotlin/jvm/functions/Function2;
 SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$webChatContent$1$1$1$13$1;-><init>(Ljava/lang/Object;)V
 SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$webChatContent$1$1$1$6$1;-><init>(Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/State;Landroidx/compose/runtime/MutableIntState;Landroidx/compose/runtime/MutableState;)V
-SPLais/tee/ui/screens/WebChatScreenKt;->WebChatDraftVaultHost(Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V
 SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1082090759$app()Lkotlin/jvm/functions/Function2;
 SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1493586241$app()Lkotlin/jvm/functions/Function2;
 SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1964410172$app()Lkotlin/jvm/functions/Function2;
@@ -22662,6 +22659,21 @@ SPLais/tee/ui/screens/PromptBulkExportState;-><clinit>()V
 SPLais/tee/ui/screens/PromptBulkExportState;-><init>(Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/MutableState;)V
 SPLais/tee/ui/screens/PromptBulkExportState;->getFormat()Ljava/lang/String;
 SPLais/tee/ui/screens/WebChatScreenKt$$ExternalSyntheticTypeSwitchClass176;->switchDispatch$13(Ljava/lang/Object;I)I
-SPLais/tee/ui/screens/WebChatScreenKt;->WebChatToolbar(Landroid/webkit/WebView;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lais/tee/data/model/WebAiService;Lais/tee/data/model/WebChatActivityStatus;Landroid/graphics/Bitmap;Ljava/lang/String;ZZZZILjava/lang/Boolean;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function0;Ljava/lang/Integer;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;IIII)V
 SPLais/tee/ui/screens/WebPromptVaultTransfer;-><init>(ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
 SPLais/tee/ui/screens/WebPromptVaultTransferKt;->rememberPromptBulkExportState(Landroidx/compose/runtime/Composer;I)Lais/tee/ui/screens/PromptBulkExportState;
+SPLais/tee/data/model/ChatModelsKt;->webChatSections$default(Ljava/util/Set;ZILjava/lang/Object;)Lais/tee/data/model/WebChatSections;
+SPLais/tee/data/model/ChatModelsKt;->webChatSections$visible(ZLais/tee/data/model/WebAiService;)Z
+SPLais/tee/data/model/ChatModelsKt;->webChatSections(Ljava/util/Set;Z)Lais/tee/data/model/WebChatSections;
+SPLais/tee/data/model/WebAiService;-><init>(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZ)V
+SPLais/tee/data/model/WebAiService;-><init>(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+SPLais/tee/data/model/WebAiService;->getBrowserOnly()Z
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-1680906614$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/ComposableSingletons$WebChatScreenKt;->getLambda$-388356645$app()Lkotlin/jvm/functions/Function2;
+SPLais/tee/ui/screens/WebChatScreenKt;->WebChatDraftVaultHost(Ljava/lang/String;ZLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V
+SPLais/tee/ui/screens/WebChatScreenKt;->WebChatToolbar(Landroid/webkit/WebView;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lais/tee/data/model/WebAiService;Lais/tee/data/model/WebChatActivityStatus;Landroid/graphics/Bitmap;Ljava/lang/String;ZZZZILjava/lang/Boolean;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function0;Ljava/lang/Integer;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;IIII)V
+SPLais/tee/ui/screens/WebChatScreenKt$$ExternalSyntheticTypeSwitchClass181;->switchDispatch$13(Ljava/lang/Object;I)I
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$39$1;-><init>(Ljava/lang/Object;)V
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$41$1;-><init>(Ljava/lang/Object;)V
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$5$1;-><init>(ZLandroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/State;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lkotlin/coroutines/Continuation;)V
+SPLais/tee/ui/screens/WebChatScreenKt$WebChatScreen$webChatContent$1$1$1$8$1;-><init>(Lais/tee/ui/viewmodel/StudioUiState;Lais/tee/ui/viewmodel/StudioViewModel;Landroidx/compose/runtime/State;Landroidx/compose/runtime/MutableState;)V
+SPLais/tee/ui/screens/WebRendererPolicyKt;->nextWebViewLru$default(Ljava/util/List;Lais/tee/data/model/WebAiService;Ljava/util/Set;ILjava/lang/Object;)Ljava/util/List;

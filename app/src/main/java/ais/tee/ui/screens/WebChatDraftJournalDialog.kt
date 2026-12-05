@@ -229,6 +229,11 @@ internal fun WebChatDraftJournalDialog(
             editor.dismiss(onDismiss)
         }
     }
+    LaunchedEffect(editor, visible, editor.error) {
+        if (!visible && editor.dirty && editor.error != null) {
+            onMessage("Draft save failed. Open Draft Vault to retry.")
+        }
+    }
     if (!visible) return
 
     AlertDialog(

@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ais.tee.data.document.MarkdownDocumentFileAccess
 import ais.tee.data.document.TextDocument
 import ais.tee.data.document.TextDocumentCodec
@@ -379,7 +380,8 @@ internal fun LocalSkillLibrarySection(
         if (model != null) {
             val name = document.manifest.name
             val prompt = oneShotSkillPrompt(document.source)
-            val webProvider = model.uiState.value.selectedWebService
+            val skillUiState by model.uiState.collectAsStateWithLifecycle()
+            val webProvider = skillUiState.selectedWebService
             AlertDialog(
                 onDismissRequest = { if (!oneShotBusy) pendingUseSkill = null },
                 title = { Text("Use '$name' once?") },

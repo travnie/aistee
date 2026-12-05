@@ -273,6 +273,7 @@ internal fun WebChatScreen(
     var showPromptHelperDialog by remember(selectedService) { mutableStateOf(false) }
     var showPromptVaultDialog by remember(selectedService, isActive) { mutableStateOf(false) }
     var draftVaultServiceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDraftVault by rememberSaveable(selectedService, isActive) { mutableStateOf(false) }
     var bookmarksServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     val bookmarkBackup = rememberWebChatBookmarkBackupActions(viewModel::showSnackbar)
     val promptVaultTransfer = rememberWebPromptVaultTransfer(viewModel)
@@ -947,6 +948,11 @@ internal fun WebChatScreen(
         showPromptVaultDialog = true
     }
 
+    fun openDraftVault() {
+        if (draftVaultServiceId == null) draftVaultServiceId = selectedService.id
+        showDraftVault = true
+    }
+
     fun refreshProviderDiagnostics() {
         val service = selectedService
         val webView = webViewMap[service]
@@ -1291,7 +1297,7 @@ internal fun WebChatScreen(
                             onApplyStudio = ::applyStudioPrompt,
                             onShowPromptHelper = { showPromptHelperDialog = true },
                             onShowPromptVault = ::openPromptVault,
-                            onShowDraftVault = { draftVaultServiceId = selectedService.id },
+                            onShowDraftVault = ::openDraftVault,
                             onShowBookmarks = { bookmarksServiceId = selectedService.id },
                             onShowDiagnostics = ::openProviderDiagnostics,
                             onShowSignInHelp = {
@@ -1349,7 +1355,7 @@ internal fun WebChatScreen(
                 BrowserChatContent(
                     service = selectedService,
                     onOpenBrowser = ::openBrowserChat,
-                    onShowDraftVault = { draftVaultServiceId = selectedService.id },
+                    onShowDraftVault = ::openDraftVault,
                     onShowPromptVault = ::openPromptVault,
                     onShowStudioInstructions = { showPromptHelperDialog = true },
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -1669,9 +1675,7 @@ internal fun WebChatScreen(
             title = { Text("Clear provider web sessions?") },
             text = {
                 Text(
-                    "This signs out account-backed Web chats in Aistee by clearing all provider " +
-                        "cookies, site storage and WebView cache. Native/API chats, Project Library " +
-                        "files and API keys are not deleted."
+                    "This signs out embedded Web chats in Aistee by clearing their cookies, site storage and WebView cache."
                 )
             },
             dismissButton = {
@@ -1862,13 +1866,17 @@ internal fun WebChatScreen(
         )
     }
 
+    val openDraftVaultServiceId = draftVaultServiceId
     WebChatDraftVaultHost(
-        serviceId = draftVaultServiceId,
-        visible = isActive && selectedService.id == draftVaultServiceId,
+        serviceId = openDraftVaultServiceId,
+        visible = isActive && showDraftVault,
         onStageDraft = viewModel::stageVaultWebDraftReply,
         onDismiss = {
-            draftVaultServiceId = null
-            draftPresenceRefresh++
+            if (draftVaultServiceId == openDraftVaultServiceId) {
+                draftVaultServiceId = null
+                showDraftVault = false
+                draftPresenceRefresh++
+            }
         },
         onMessage = viewModel::showSnackbar,
     )
@@ -2138,9 +2146,10 @@ private fun WebChatToolbar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (selectedService.browserOnly) return@Row
                 Spacer(Modifier.width(8.dp))
-                WebProviderActivityIndicator(selectedService, activityStatus, brandColor)
+                if (!selectedService.browserOnly) {
+                    WebProviderActivityIndicator(selectedService, activityStatus, brandColor)
+                }
                 Spacer(Modifier.weight(1f))
 
                 ProviderWebRegistry.toolbarShortcut(selectedService)?.let { shortcut ->
@@ -2158,13 +2167,15 @@ private fun WebChatToolbar(
                     }
                 }
 
-                IconButton(
-                    onClick = onApplyStudio,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("btn_web_apply_studio")
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = "Apply Studio profile")
+                if (!selectedService.browserOnly) {
+                    IconButton(
+                        onClick = onApplyStudio,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("btn_web_apply_studio")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = "Apply Studio profile")
+                    }
                 }
 
                 Box {
@@ -2180,6 +2191,13 @@ private fun WebChatToolbar(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        if (selectedService.browserOnly) {
+                            ClearWebSessionsMenuItem {
+                                menuExpanded = false
+                                onClearProviderSessions()
+                            }
+                            return@DropdownMenu
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.web_find_title)) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -2417,15 +2435,10 @@ private fun WebChatToolbar(
                             }
                         )
                         HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Clear provider web sessions") },
-                            leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onClearProviderSessions()
-                            },
-                            modifier = Modifier.testTag("btn_clear_provider_sessions"),
-                        )
+                        ClearWebSessionsMenuItem {
+                            menuExpanded = false
+                            onClearProviderSessions()
+                        }
                     }
                 }
             }
@@ -2442,6 +2455,16 @@ private fun WebChatToolbar(
             }
         }
     }
+}
+
+@Composable
+private fun ClearWebSessionsMenuItem(onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text("Clear provider web sessions") },
+        leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+        onClick = onClick,
+        modifier = Modifier.testTag("btn_clear_provider_sessions"),
+    )
 }
 
 @Composable

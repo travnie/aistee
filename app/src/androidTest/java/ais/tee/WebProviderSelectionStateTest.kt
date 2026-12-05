@@ -6,6 +6,7 @@ import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
@@ -40,6 +41,10 @@ class WebProviderSelectionStateTest {
         composeRule.runOnIdle {
             assertNull(visibleWebView(composeRule.activity.window.decorView))
         }
+        composeRule.onNodeWithTag("btn_web_more").performClick()
+        composeRule.onNodeWithTag("btn_clear_provider_sessions").performClick()
+        composeRule.onNodeWithTag("btn_confirm_clear_provider_sessions").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
 
         switchProvider(chatGptId)
         composeRule.runOnIdle {
