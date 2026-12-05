@@ -37,8 +37,15 @@ internal data class NativeChatSendRequest(
     val executeTool: (suspend (NativeToolCall) -> NativeToolExecution)? = null,
     /** Chat's ChatGPT plan binding; ChatGPT then runs only on that plan, never on the API key. */
     val chatGptPlanClientId: String? = null,
+    /** Non-null only for an explicitly scoped foreground OpenAI MCP send. */
+    val openAiToolRequestAllowed: (() -> Boolean)? = null,
 ) {
     init {
+        require(openAiToolRequestAllowed == null || (
+            targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
+                chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
+                !allowSingleProviderSimulationFallback && tools.isNotEmpty()
+            )) { "Scoped tools require a single direct OpenAI API-key send" }
         require(tools.isEmpty() || executeTool != null) {
             "A tool executor is required when native tools are offered"
         }
@@ -126,7 +133,9 @@ internal suspend fun executeNativeChatSend(
         val providerReceipts = mutableListOf<NativeToolReceipt>()
         val providerToolExecutor = request.executeTool?.let { execute ->
             suspend { call: NativeToolCall ->
+                if (request.openAiToolRequestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
                 val execution = execute(call)
+                if (request.openAiToolRequestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
                 providerReceipts += execution.receipt
                 onToolReceipt(provider, model, execution.receipt)
                 execution.result
@@ -147,6 +156,7 @@ internal suspend fun executeNativeChatSend(
             tools = providerTools,
             executeTool = providerToolExecutor,
             chatGptPlan = planAuth,
+            openAiToolRequestAllowed = request.openAiToolRequestAllowed,
         )
         return NativeChatGeneratedResponse(
             provider = provider,

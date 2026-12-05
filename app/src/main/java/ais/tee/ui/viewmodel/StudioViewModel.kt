@@ -11,6 +11,8 @@ import ais.tee.data.engine.AiChatService
 import ais.tee.data.engine.AsyncJobBackends
 import ais.tee.data.engine.InstructionRenderer
 import ais.tee.data.engine.NativeActiveSkillChatTools
+import ais.tee.data.engine.McpHttpDiscovery
+import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.NativeBenchChatTools
 import ais.tee.data.engine.NativeChatSendRequest
 import ais.tee.data.engine.NetworkAvailability
@@ -59,6 +61,7 @@ import ais.tee.notifications.canNativeChatDirectReply
 import ais.tee.notifications.nativeChatConversationIdForShortcut
 import ais.tee.notifications.nativeChatReplyIdFromUserMessageId
 import ais.tee.notifications.nativeChatReplyUserMessageId
+import ais.tee.security.QuickPrivacyModeStore
 import ais.tee.share.IncomingSharePayload
 import ais.tee.share.PendingWebShare
 import ais.tee.share.claimText
@@ -334,6 +337,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val pendingNativeChatShare = AtomicReference<PendingNativeChatShare?>(null)
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
+    private val nativeMcpSessionDelegate = lazy {
+        val privacy = QuickPrivacyModeStore.get(getApplication<Application>())
+        val servers = McpServerStore(getApplication<Application>())
+        val transport = McpHttpDiscovery()
+        NativeMcpChatSession(
+            scope = viewModelScope,
+            chatState = uiState,
+            privacyEnabled = privacy.enabled,
+            privacyRevision = privacy.revision,
+            loadServers = { withContext(Dispatchers.IO) { servers.load() } },
+            discoverServer = { server -> transport.discoverChecked(server.endpoint, server.id) },
+            callTool = transport::callToolChecked,
+            cancelSend = ::cancelChatGeneration,
+            message = ::showSnackbar,
+        )
+    }
+    internal val nativeMcpChatSession by nativeMcpSessionDelegate
+
+    private fun revokeNativeMcpSession() {
+        if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.clear()
+    }
+
+
     init {
         _uiState.update { it.copy(apiKeyConfig = apiKeyStore.load()) }
         val cachedStudioState = StudioStateWriter.currentSnapshot()
@@ -514,6 +540,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectTab(tab: NavigationTab) {
+        if (tab != NavigationTab.COMPARE_HUB) revokeNativeMcpSession()
         _uiState.update { it.copy(currentTab = tab) }
     }
 
@@ -1668,6 +1695,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             knownModels.isNotEmpty() -> knownModels.first()
             else -> ""
         }
+        if (provider != state.selectedChatProvider || newModel != state.selectedChatModel) revokeNativeMcpSession()
         updateActiveNativeConversation { conversation ->
             conversation.copy(
                 selectedProvider = provider,
@@ -1681,6 +1709,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** Binds this chat's ChatGPT replies to a plan account, or back to the API key with null. */
     fun setChatGptPlanAccount(clientId: String?) {
         if (!_uiState.value.isNativeConversationStoreReady) return
+        if (clientId != _uiState.value.chatGptPlanClientId) revokeNativeMcpSession()
         updateActiveNativeConversation { it.copy(chatGptPlanClientId = clientId) }
         if (clientId != null) {
             refreshChatGptPlanModels(clientId)
@@ -1741,6 +1770,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setChatModel(modelName: String) {
         if (!_uiState.value.isNativeConversationStoreReady) return
+        if (modelName != _uiState.value.selectedChatModel) revokeNativeMcpSession()
         updateActiveNativeConversation { it.copy(selectedModel = modelName) }
     }
 
@@ -1748,6 +1778,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (!state.isNativeConversationStoreReady) return
         val normalized = state.selectedChatProvider.normalizeApiProcessingMode(mode)
+        if (normalized != state.apiProcessingMode) revokeNativeMcpSession()
         updateActiveNativeConversation { it.copy(apiProcessingMode = normalized) }
     }
 
@@ -1855,6 +1886,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             customEndpointKey = customEndpointKey.trim(),
             customEndpointModel = customEndpointModel.trim(),
         )
+        if (config.openAiKey != previous.openAiKey) revokeNativeMcpSession()
         val stored = apiKeyStore.save(config)
         val customEndpointChanged = !config.hasSameCustomEndpointAs(previous)
         _uiState.update {
@@ -1927,6 +1959,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelChatGeneration() {
+        if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         if (!_uiState.value.isChatGenerating) return
         val now = System.currentTimeMillis()
         var cancelled = false
@@ -2417,6 +2450,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return false
         }
         if (trimmed.isBlank() || initialState.isChatGenerating) return false
+        val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
+        if (mcpSelection != null && !networkAvailability.isOnline.value) {
+            showSnackbar("MCP sends need an active connection and cannot be queued.")
+            return false
+        }
         val activeConversation = initialState.nativeChat.activeConversation
         val sourceAssetIds = activeConversation
             ?.stagedSourceAssetIdsForPrompt(trimmed)
@@ -2487,6 +2525,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (generationId != activeChatGenerationId.get()) return@launch
                 if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
+                val mcpTools = if (mcpSelection != null) {
+                    nativeMcpChatSession.start(mcpSelection) ?: return@launch
+                } else null
+                if (generationId != activeChatGenerationId.get()) return@launch
+                val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
+                if (mcpSelection != null && mcpDefinitions.isEmpty()) return@launch
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
                 val now = System.currentTimeMillis()
                 val userMessageId = "user_$now"
@@ -2536,7 +2580,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     null
                 }
-                val toolDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty()
+                // One explicitly selected MCP server per send; keep local tool names disjoint.
+                val toolDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty() + mcpDefinitions
+                if (toolDefinitions.map { it.name }.distinct().size != toolDefinitions.size) {
+                    showSnackbar("Tool names conflict. Select tools again.")
+                    return@launch
+                }
+                val mcpRequestAllowed: (() -> Boolean)? = mcpSelection?.let { selection ->
+                    { generationId == activeChatGenerationId.get() && nativeMcpChatSession.isRequestAllowed(selection) }
+                }
 
                 executeNativeChatSend(
                     request = NativeChatSendRequest(
@@ -2549,11 +2601,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         systemInstruction = promptContext.systemPrompt,
                         profile = promptContext.activeProfile,
                         conversationHistory = currentMessages,
-                        allowSingleProviderSimulationFallback = targetProvider != AiProvider.ALL,
+                        allowSingleProviderSimulationFallback = targetProvider != AiProvider.ALL && mcpSelection == null,
                         tools = toolDefinitions,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
+                        openAiToolRequestAllowed = mcpRequestAllowed,
                         executeTool = { call ->
-                            if (skillTools?.handles(call.name) == true) {
+                            if (mcpTools?.handles(call.name) == true) {
+                                mcpTools.executeWithReceipt(targetProvider, call)
+                            } else if (skillTools?.handles(call.name) == true) {
                                 skillTools.executeWithReceipt(call)
                             } else {
                                 benchTools.executeWithReceipt(call)
@@ -2610,6 +2665,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
             } finally {
+                if (mcpSelection != null) nativeMcpChatSession.finish(mcpSelection)
                 streamingTextBatcher.withExclusiveAccess {
                     if (generationId == activeChatGenerationId.get()) {
                         flushStreamingGenerationLocked(generationId)
@@ -2920,6 +2976,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         val latestState = streamingTextBatcher.withExclusiveAccess {
             val generationId = activeChatGenerationId.get()
             flushStreamingGenerationLocked(generationId)
