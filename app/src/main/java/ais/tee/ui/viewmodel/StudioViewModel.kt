@@ -143,6 +143,7 @@ data class PendingChatContextWarning(
     val conversationId: String,
     val provider: AiProvider,
     val model: String,
+    val mcpSelectionId: Long? = null,
 ) {
     override fun toString(): String = "PendingChatContextWarning(warning=$warning, prompt=<redacted>)"
 }
@@ -2196,6 +2197,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         prompt: String,
         systemPrompt: String?,
         origin: StudioUiState = _uiState.value,
+        mcpSelectionId: Long? = null,
     ): Boolean {
         val state = origin
         val conversationId = state.nativeChat.activeConversationId
@@ -2209,6 +2211,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     conversationId = conversationId,
                     provider = state.selectedChatProvider,
                     model = state.selectedChatModel,
+                    mcpSelectionId = mcpSelectionId,
                 ),
             )
         }
@@ -2413,6 +2416,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun sendPendingChatDespiteContextWarning(): Boolean {
         val state = _uiState.value
         val pending = state.pendingChatContextWarning ?: return false
+        val currentMcpSelectionId = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection()?.id else null
+        if (pending.mcpSelectionId != currentMcpSelectionId) {
+            _uiState.update { it.copy(pendingChatContextWarning = null) }
+            showSnackbar("The MCP selection changed. Send again with the current tools.")
+            return false
+        }
         if (
             pending.conversationId != state.nativeChat.activeConversationId ||
             pending.provider != state.selectedChatProvider ||
@@ -2523,7 +2532,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
                 currentCoroutineContext().ensureActive()
                 if (generationId != activeChatGenerationId.get()) return@launch
-                if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt)) return@launch
+                if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
+                        mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val mcpTools = if (mcpSelection != null) {
                     nativeMcpChatSession.start(mcpSelection) ?: return@launch

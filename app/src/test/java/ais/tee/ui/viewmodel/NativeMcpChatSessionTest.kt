@@ -25,7 +25,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeMcpChatSessionTest {
-    private class Harness(scope: CoroutineScope) {
+    internal class Harness(scope: CoroutineScope) {
         val server = McpServerConfiguration("demo", "Demo", "https://example.com/mcp")
         val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
             server.id, "a".repeat(32),
