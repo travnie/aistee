@@ -180,7 +180,8 @@ internal fun WebPromptVaultDialog(
             ) {
                 item(key = "intro") {
                     Text(
-                        "Choose a local Project Library prompt. Preview it here, then stage a draft for manual insertion. Nothing is sent automatically.",
+                        if (service.browserOnly) "Choose and preview a local prompt. Copy it to paste into ${service.shortName}."
+                        else "Choose a local Project Library prompt. Preview it here, then stage a draft for manual insertion. Nothing is sent automatically.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -323,8 +324,8 @@ internal fun WebPromptVaultDialog(
                         val fullText = preview.orEmpty()
                         val prompt = prepared?.takeIf { it.text == fullText }
                         val safetyReady = prompt?.safetyReady == true
-                        webPromptPreviewItems(prompt)
-                        if (pendingDraft) {
+                        webPromptPreviewItems(prompt, browserOnly = service.browserOnly)
+                        if (!service.browserOnly && pendingDraft) {
                             item(key = "warning") {
                                 Text(
                                     if (draftBusy) "Finish the active Web draft first."
@@ -334,7 +335,7 @@ internal fun WebPromptVaultDialog(
                                 )
                             }
                         }
-                        item(key = "stage") {
+                        if (!service.browserOnly) item(key = "stage") {
                             Button(
                                 onClick = {
                                     if (onStage(fullText)) onDismiss()
@@ -418,10 +419,11 @@ internal fun WebPromptVaultDialog(
     )
 }
 
-private fun LazyListScope.webPromptPreviewItems(prompt: PreparedWebPrompt?) {
+private fun LazyListScope.webPromptPreviewItems(prompt: PreparedWebPrompt?, browserOnly: Boolean) {
     item(key = "readiness") {
         val label = when {
             prompt == null -> "Preparing preview…"
+            browserOnly -> "Ready to copy"
             prompt.canStage -> "Ready to stage"
             else -> "Too large for a Web draft; copy it instead."
         }
@@ -446,7 +448,8 @@ private fun LazyListScope.webPromptPreviewItems(prompt: PreparedWebPrompt?) {
     if (prompt != null && previewChunks == null) {
         item(key = "unsafe-preview") {
             Text(
-                "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
+                if (browserOnly) "Preview unavailable: a Unicode character sequence is too long to render safely. Copy uses the complete original prompt."
+                else "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("web_prompt_vault_preview_warning"),
             )

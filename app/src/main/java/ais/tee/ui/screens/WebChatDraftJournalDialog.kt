@@ -313,7 +313,8 @@ private fun WebDraftVaultContent(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "Aistee saves this composer independently of the provider's WebView. " +
+            if (service.browserOnly) "Write a prompt or system instructions here. Copy the text to paste into ${service.shortName}."
+            else "Aistee saves this composer independently of the provider's WebView. " +
                 "It does not capture anything typed directly into the website.",
             style = MaterialTheme.typography.bodySmall,
         )
@@ -339,7 +340,7 @@ private fun WebDraftVaultContent(
                 OutlinedTextField(
                     value = text,
                     onValueChange = onTextChange,
-                    label = { Text("Write here, safely outside the WebView") },
+                    label = { Text(if (service.browserOnly) "Draft text" else "Write here, safely outside the WebView") },
                     enabled = !busy,
                     minLines = 6, maxLines = 12,
                     modifier = Modifier.fillMaxWidth().testTag("web_draft_editor"),
@@ -360,13 +361,15 @@ private fun WebDraftVaultContent(
                         modifier = Modifier.testTag("web_draft_copy"),
                     ) { Text("Copy full text") }
                 }
-                Button(
-                    enabled = text.isNotBlank() && !busy,
-                    onClick = onStage,
-                    modifier = Modifier.fillMaxWidth().testTag("web_draft_stage"),
-                ) { Text("Insert into " + service.shortName + " (review first)") }
-                Text("Existing staged Web replies are never replaced automatically.",
-                    style = MaterialTheme.typography.bodySmall)
+                if (!service.browserOnly) {
+                    Button(
+                        enabled = text.isNotBlank() && !busy,
+                        onClick = onStage,
+                        modifier = Modifier.fillMaxWidth().testTag("web_draft_stage"),
+                    ) { Text("Insert into " + service.shortName + " (review first)") }
+                    Text("Existing staged Web replies are never replaced automatically.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
 
                 WebDraftVersionList(versions, busy, onRestoreRequest)
             }

@@ -197,7 +197,7 @@ remain out of scope until an official third-party contract is available.
 - [x] Keep WebView memory/LRU behavior responsive as the provider list grows without clearing provider-owned sessions; use a fresh non-consuming in-page generation probe before destructive LRU eviction so a response that started between native polls stays live when possible.
 - [x] Throttle native activity polling for inactive live WebViews while retaining in-page completion latches.
 - [x] Skip periodic native activity probes entirely for web providers without verified tracking selectors.
-- [x] Keep the six mature account-backed chat integrations first in provider navigation while retaining every web provider under More chats.
+- [x] Keep the mature account-backed Web chats and Google AI Studio first in provider navigation. More chats for remaining Web providers.
 - [x] Persist the last selected web chat and favorite chats; starred providers move to a Favorites section in provider pickers.
 - [x] Recover individual WebViews after renderer-process termination without clearing provider-owned sessions; selected low-memory loss recreates the last URL, inactive loss stays evicted until selected, and a renderer crash requires explicit recovery. Reopen a recognized conversation URL (ChatGPT, Claude, Gemini, DeepSeek) or open provider home. No auth URLs, query strings, fragments, or persisted recovery state. Live provider verification pending.
 - [x] Keep selected, untracked, or activity-uncertain WebView renderers at IMPORTANT priority; only hidden tracked MRU WebViews with freshly confirmed inactivity may waive renderer priority under memory pressure now that renderer termination recovery is in place.

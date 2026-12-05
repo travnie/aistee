@@ -12,6 +12,7 @@ import ais.tee.data.model.WebAiService
 import ais.tee.ui.viewmodel.StudioViewModel
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +22,28 @@ import org.junit.runner.RunWith
 class WebProviderSelectionStateTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun aiStudioShowsLocalToolsAndRetainsThePreviousWebView() {
+        switchProvider("chatgpt")
+        val chatGpt = composeRule.runOnIdle {
+            requireNotNull(visibleWebView(composeRule.activity.window.decorView))
+        }
+
+        switchProvider(WebAiService.AI_STUDIO.id)
+        composeRule.onNodeWithTag("btn_open_browser_chat").assertExists()
+        composeRule.onNodeWithTag("btn_web_draft_vault").assertExists()
+        composeRule.onNodeWithTag("btn_web_prompt_vault").assertExists()
+        composeRule.onNodeWithTag("btn_browser_studio_instructions").assertExists()
+        composeRule.runOnIdle {
+            assertNull(visibleWebView(composeRule.activity.window.decorView))
+        }
+
+        switchProvider("chatgpt")
+        composeRule.runOnIdle {
+            assertSame(chatGpt, visibleWebView(composeRule.activity.window.decorView))
+        }
+    }
 
     @Test
     fun retainedProviderPageFinishUsesCurrentSelection() {

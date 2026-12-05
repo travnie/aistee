@@ -73,4 +73,20 @@ class WebViewMemoryPolicyTest {
             )
         )
     }
+
+    @Test
+    fun aiStudioKeepsTheLivePoolOnSelectionAndAllocatesNothingOnCriticalTrim() {
+        val live = listOf(WebAiService.CHATGPT, WebAiService.GEMINI)
+        assertEquals(live, nextWebViewLru(live, WebAiService.AI_STUDIO))
+        assertEquals(
+            emptyList<WebAiService>(),
+            webServicesToKeepAfterMemoryPressure(
+                liveServices = live,
+                selectedService = WebAiService.AI_STUDIO,
+                generatingServices = emptySet(),
+                webChatActive = true,
+                mode = WebViewEvictionMode.SELECTED_ONLY,
+            )
+        )
+    }
 }

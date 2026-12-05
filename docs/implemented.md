@@ -6,6 +6,7 @@ Delivered feature index, reviewed **29 November 2026** against the documented ma
 
 - Local AI brand marks: 24 theme-tinted vector assets from pinned Lobe Icons, shared provider/model-family mapping, generic fallback. Native provider chips, model picker and response headers; Web toolbar and drawer. Unknown model IDs do not imply provider identity or capabilities. Character.AI retains the site favicon/generic fallback.
 - Provider-owned WebView chat sessions with favorites, last-selected provider, static provider tweaks, bounded renderer pool, selective activity tracking, safe renderer restart and LRU eviction.
+- Google AI Studio entry next to Gemini Chat. Browser-owned sign-in and editor. Local encrypted drafts with versions, Prompt Vault preview/copy and Studio instruction copy for manual paste.
 - Direct Gemini, OpenAI and Claude streaming with provider-scoped history; compatible gateway catalogs and cancellable requests.
 - Custom OpenAI-compatible endpoint as its own explicit provider: HTTPS base URL, optional key and fallback model stored with the API keys (encrypted, never logged), live `/models` catalog, no redirects, outside the default All Models compare. Local servers (Ollama, LM Studio, llama.cpp) serve cleartext by default and need HTTPS in front (tunnel or proxy); cleartext is not allowed.
 - Explicit **Sign in with ChatGPT** plan route on Android: Custom Tab authorization with callback, protected credentials, refresh/sign-out, account-specific model inventory, and chat/account binding. It never silently falls back to metered API keys.
