@@ -1870,14 +1870,14 @@ class AiChatService(
             val output = (parsed[JSON_OUTPUT_KEY] as? JsonArray)
                 ?.mapNotNull { it as? JsonObject }
                 ?: throw IOException("OpenAI response is missing output")
-            replayItems += output
+            if (requestAllowed == null) replayItems += output
 
             val calls = parseOpenAiToolCalls(parsed, json)
             if (calls.isEmpty()) {
                 return OpenAiGenerationResult(
                     text = extractOpenAiResponseText(parsed)
                         ?: "Received empty message content from OpenAI.",
-                    replayState = encodeOpenAiReplayState(replayItems),
+                    replayState = if (requestAllowed == null) encodeOpenAiReplayState(replayItems) else null,
                     usage = usage,
                 )
             }
@@ -1890,7 +1890,7 @@ class AiChatService(
             val resultItems = buildOpenAiToolResultItems(results)
                 .mapNotNull { it as? JsonObject }
             input += resultItems
-            replayItems += resultItems
+            if (requestAllowed == null) replayItems += resultItems
         }
         throw IOException("OpenAI tool-call loop ended unexpectedly")
     }

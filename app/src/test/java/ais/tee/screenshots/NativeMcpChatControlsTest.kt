@@ -1,0 +1,93 @@
+package ais.tee.screenshots
+
+import ais.tee.data.model.AiProvider
+import ais.tee.ui.screens.NativeMcpChatControls
+import ais.tee.ui.theme.AisteeTheme
+import ais.tee.ui.viewmodel.NativeMcpChatSessionTest
+import android.app.Application
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h850dp-xxhdpi")
+class NativeMcpChatControlsTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun pickerAndBothConsentDialogsAtLargeFontScale() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val h = NativeMcpChatSessionTest.Harness(scope)
+        var shared: String? = null
+        try {
+            compose.setContent {
+                val chat by h.chat.collectAsStateWithLifecycle()
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
+                    AisteeTheme(darkTheme = true) {
+                        Surface { NativeMcpChatControls(h.session, chat) }
+                    }
+                }
+            }
+            compose.onNodeWithTag("native_mcp_picker").performClick()
+            compose.waitUntil(5_000) { !h.session.ui.value.busy }
+            compose.onNodeWithTag("native_mcp_server_demo").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(0, h.discoveries) }
+            compose.onNodeWithTag("native_mcp_discover").performScrollTo().performClick()
+            compose.waitUntil(5_000) { h.session.ui.value.catalog != null }
+            compose.onNodeWithText("read").performScrollTo().performClick()
+            compose.onNodeWithTag("native_mcp_arm").assertIsEnabled().performClick()
+            compose.runOnIdle {
+                val selection = requireNotNull(h.session.armedSelection())
+                h.chat.value = h.chat.value.copy(isChatGenerating = true)
+                scope.launch {
+                    val tools = requireNotNull(h.session.start(selection))
+                    val result = tools.executeWithReceipt(AiProvider.CHATGPT, h.call()).result
+                    if (!result.isError) shared = result.output
+                    h.session.finish(selection)
+                    h.chat.value = h.chat.value.copy(isChatGenerating = false)
+                }
+            }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithTag("native_mcp_run_once").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.runOnIdle { assertEquals(0, h.calls) }
+            compose.onNodeWithTag("native_mcp_run_once").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithTag("native_mcp_share_result").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.runOnIdle {
+                assertEquals(1, h.calls)
+                assertNull(shared)
+            }
+            compose.onNodeWithTag("native_mcp_share_result").assertIsDisplayed()
+            compose.onNodeWithTag("native_mcp_share_result").captureRoboImage("build/outputs/roborazzi/native_mcp_share_compact.png")
+            compose.onNodeWithTag("native_mcp_share_result").performClick()
+            compose.waitUntil(5_000) { !h.session.ui.value.running }
+            compose.runOnIdle {
+                assertEquals("private output", shared)
+                assertNull(h.session.armedSelection())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+}
