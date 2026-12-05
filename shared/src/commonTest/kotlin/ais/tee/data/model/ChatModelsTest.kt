@@ -31,12 +31,13 @@ class ChatModelsTest {
     }
 
     @Test
-    fun webChatGroupsCoverEveryAccountBackedProviderExactlyOnce() {
+    fun webChatGroupsCoverEveryProviderExactlyOnce() {
         assertEquals(
             listOf(
                 WebAiService.CLAUDE,
                 WebAiService.CHATGPT,
                 WebAiService.GEMINI,
+                WebAiService.AI_STUDIO,
                 WebAiService.DEEPSEEK,
                 WebAiService.KIMI,
                 WebAiService.VIBE
@@ -52,6 +53,16 @@ class ChatModelsTest {
             WebAiService.entries.toSet(),
             (WebAiService.primaryChats + WebAiService.additionalChats).toSet()
         )
+    }
+
+    @Test
+    fun aiStudioIsSelectableButExcludedFromEmbeddedShareDestinations() {
+        val service = WebAiService.AI_STUDIO
+        assertTrue(service.browserOnly)
+        assertEquals("https://aistudio.google.com/", service.url)
+        assertEquals(service, WebAiService.fromId(service.id))
+        assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "AI Studio").all)
+        assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
     }
 
     @Test

@@ -78,6 +78,10 @@ internal fun nextWebViewLru(
     selected: WebAiService,
     protectedServices: Set<WebAiService> = emptySet()
 ): List<WebAiService> = buildList {
+    if (selected.browserOnly) {
+        addAll(current)
+        return@buildList
+    }
     add(selected)
     current.filterTo(this) { it != selected && it in protectedServices }
     current.filterTo(this) { it != selected && it !in protectedServices }
