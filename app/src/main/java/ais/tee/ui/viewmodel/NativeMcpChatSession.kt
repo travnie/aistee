@@ -8,10 +8,12 @@ import ais.tee.data.engine.NativeMcpChatTools
 import ais.tee.data.engine.NativeToolRequestScope
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
+import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.McpChatToolSelection
 import ais.tee.data.model.McpServerConfiguration
 import ais.tee.data.model.McpToolCatalog
 import ais.tee.data.model.McpToolHints
+import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.NativeToolResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -250,7 +252,10 @@ internal class NativeMcpChatSession(
     }
 
     /** Consume the selection only after the send's existing context-warning preflight. */
-    suspend fun start(selection: NativeMcpChatSelection): NativeMcpChatTools? {
+    suspend fun start(
+        selection: NativeMcpChatSelection,
+        onRunApproved: (NativeToolReceipt) -> Unit = {},
+    ): NativeMcpChatTools? {
         val session = live
         if (session == null || armed !== selection || session.id != selection.id || !current(session)) {
             message("MCP selection expired. Select tools again.")
@@ -271,7 +276,7 @@ internal class NativeMcpChatSession(
             selectedNames = selection.names,
             currentCatalog = { mutableUi.value.catalog },
             isAllowed = { isRequestAllowed(selection) },
-            runExplicitly = { review -> runReviewed(selection, review) },
+            runExplicitly = { review -> runReviewed(selection, review, onRunApproved) },
             approveResult = { result -> approveResult(selection, result) },
             dispatchGate = dispatchGate,
             onAuthorizationRequired = {
@@ -294,6 +299,7 @@ internal class NativeMcpChatSession(
 
     private suspend fun runReviewed(
         selection: NativeMcpChatSelection, review: McpToolCallReview,
+        onRunApproved: (NativeToolReceipt) -> Unit,
     ): McpToolCallOutcome? {
         val approved = ask(selection) { id ->
             NativeMcpChatPrompt(
@@ -304,6 +310,18 @@ internal class NativeMcpChatSession(
         }
         if (!approved || !serverStillSaved(selection.server) || !isRequestAllowed(selection)) return null
         if (!review.approveOnce()) return null
+        // Persist an approval receipt before the first possible remote side effect.
+        // Cancellation may prevent dispatch or hide its outcome; never claim it completed.
+        val recorded = withContext(promptDispatcher) {
+            if (!isRequestAllowed(selection)) return@withContext false
+            onRunApproved(NativeToolReceipt(
+                review.call.name, "Model-supplied MCP arguments",
+                CapabilityDecision.REQUIRES_USER_INTERACTION, "MCP server",
+                "Run approved; dispatch or outcome unconfirmed",
+            ))
+            true
+        }
+        if (!recorded || !isRequestAllowed(selection)) return null
         return callTool(review)
     }
 

@@ -2537,8 +2537,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     showSnackbar("MCP sends need an active connection and cannot be queued.")
                     return@launch
                 }
+                val now = System.currentTimeMillis()
+                val userMessageId = "user_$now"
                 val mcpTools = if (mcpSelection != null) {
-                    nativeMcpChatSession.start(mcpSelection) ?: return@launch
+                    nativeMcpChatSession.start(mcpSelection) { receipt ->
+                        appendStreamingToolReceipt(
+                            generationId, "stream_${userMessageId}_${targetProvider.id}",
+                            targetProvider, initialState.selectedChatModel, receipt,
+                        )
+                    } ?: return@launch
                 } else null
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
@@ -2548,8 +2555,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
                 }
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
-                val now = System.currentTimeMillis()
-                val userMessageId = "user_$now"
                 _uiState.update { current ->
                     val conversation = current.nativeChat.activeConversation
                     val draftMatchesPrompt = conversation?.draft?.trim() == trimmed

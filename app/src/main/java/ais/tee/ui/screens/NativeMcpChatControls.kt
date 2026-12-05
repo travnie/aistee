@@ -142,23 +142,50 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
     )
 }
 
+private const val MCP_CONSENT_PAGE_CHARS = 4_000
+
+/** Preserve all content, including UTF-16 surrogate pairs, without measuring 40k chars at once. */
+internal fun mcpConsentPages(content: String): List<String> = buildList {
+    var start = 0
+    while (start < content.length) {
+        var end = (start + MCP_CONSENT_PAGE_CHARS).coerceAtMost(content.length)
+        if (end < content.length && content[end - 1].isHighSurrogate() && content[end].isLowSurrogate()) end--
+        add(content.substring(start, end))
+        start = end
+    }
+    if (isEmpty()) add("")
+}
+
 @Composable
 private fun NativeMcpConsentDialog(prompt: NativeMcpChatPrompt, session: NativeMcpChatSession) {
     val run = prompt.kind == NativeMcpChatPromptKind.RUN
+    val pages = remember(prompt.id) { mcpConsentPages(prompt.content) }
+    var page by remember(prompt.id) { mutableIntStateOf(0) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(prompt.id, page) { scroll.scrollTo(0) }
     AlertDialog(
         onDismissRequest = { session.answer(prompt.id, false) },
         title = { Text(if (run) "Run this MCP tool once?" else "Share MCP result with OpenAI?") },
         modifier = Modifier.testTag("native_mcp_consent_dialog"),
         text = {
             Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                Modifier.heightIn(max = 420.dp).verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(prompt.endpoint, style = MaterialTheme.typography.bodySmall)
                 Text(prompt.toolName, style = MaterialTheme.typography.titleMedium)
                 prompt.hints?.let { McpServerHintText(it) }
                 Text(if (run) "Exact arguments" else if (prompt.isError) "Tool error" else "Tool result")
-                SelectionContainer { Text(prompt.content) }
+                if (pages.size > 1) {
+                    Text("All ${pages.size} pages are included if approved.", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { page-- }, enabled = page > 0) { Text("Prev") }
+                        Text("${page + 1}/${pages.size}")
+                        TextButton(onClick = { page++ }, enabled = page < pages.lastIndex) { Text("Next") }
+                    }
+                }
+                SelectionContainer { Text(pages[page]) }
                 if (run) {
                     if (prompt.mappedHeaders.isNotEmpty()) Text(
                         "Arguments also sent as HTTP headers: " + prompt.mappedHeaders.joinToString(),

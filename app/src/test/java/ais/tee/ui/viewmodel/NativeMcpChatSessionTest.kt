@@ -11,6 +11,7 @@ import ais.tee.data.model.McpToolCatalog
 import ais.tee.data.model.NativeChatArchive
 import ais.tee.data.model.NativeChatConversation
 import ais.tee.data.model.NativeToolCall
+import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.NativeToolResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ class NativeMcpChatSessionTest {
         var discoveries = 0
         var calls = 0
         var cancellations = 0
+        val approvalReceipts = mutableListOf<NativeToolReceipt>()
         val session = NativeMcpChatSession(
             scope, chat, privacy, revision,
             loadServers = { McpServerSnapshot(saved) },
@@ -80,7 +82,7 @@ class NativeMcpChatSessionTest {
         suspend fun start(): Pair<NativeMcpChatSelection, NativeMcpChatTools> {
             val selection = arm()
             chat.value = chat.value.copy(isChatGenerating = true)
-            return selection to requireNotNull(session.start(selection))
+            return selection to requireNotNull(session.start(selection) { approvalReceipts += it })
         }
 
         fun call() = NativeToolCall("model-call", alias, buildJsonObject { put("query", "test") })
@@ -107,6 +109,8 @@ class NativeMcpChatSessionTest {
                 h.session.ui.first { it.prompt?.kind == NativeMcpChatPromptKind.SHARE }.prompt!!
             }
             assertEquals(1, h.calls)
+            assertEquals(1, h.approvalReceipts.size)
+            assertTrue(h.approvalReceipts.single().outcome.contains("unconfirmed"))
             assertEquals("private output", share.content)
             assertFalse(execution.isCompleted)
             h.session.answer(run.id, true)
