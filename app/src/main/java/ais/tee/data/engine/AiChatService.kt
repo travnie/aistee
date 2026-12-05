@@ -1125,9 +1125,14 @@ class AiChatService(
         executeTool: (suspend (NativeToolCall) -> NativeToolResult)? = null,
         apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
         chatGptPlan: ChatGptPlanAuth? = null,
+        openAiToolRequestAllowed: (() -> Boolean)? = null,
     ): ModelChatMessage = withContext(Dispatchers.IO) {
         require(tools.isEmpty() || executeTool != null) {
             "A tool executor is required when client tools are offered"
+        }
+        require(openAiToolRequestAllowed == null || (provider == AiProvider.CHATGPT && chatGptPlan == null &&
+            apiKeys.openAiKey.isNotBlank() && tools.isNotEmpty() && !allowSimulationFallback)) {
+            "Scoped tools require direct OpenAI API-key execution"
         }
         if (chatGptPlan != null) {
             require(provider == AiProvider.CHATGPT) { "ChatGPT plan auth applies only to ChatGPT" }
@@ -1210,6 +1215,7 @@ class AiChatService(
                                 tools = tools,
                                 executeTool = checkNotNull(executeTool),
                                 apiProcessingMode = apiProcessingMode,
+                                requestAllowed = openAiToolRequestAllowed,
                             )
                             onTextDelta != null -> callOpenAiStreamApi(
                                 prompt, effectiveModel, key, systemInstruction, conversationHistory, onTextDelta,
@@ -1220,7 +1226,7 @@ class AiChatService(
                                 apiProcessingMode
                             )
                         }
-                        providerReplayState = result.replayState
+                        providerReplayState = if (openAiToolRequestAllowed == null) result.replayState else null
                         providerUsage = result.usage
                         result.text
                     }
@@ -1299,6 +1305,7 @@ class AiChatService(
                     )
                 }
             } catch (e: Exception) {
+                if (openAiToolRequestAllowed != null && e is CancellationException) throw e
                 currentCoroutineContext().ensureActive()
                 val latency = System.currentTimeMillis() - startTime
                 val errorDetails = e.localizedMessage ?: e.message ?: "Unknown error"
@@ -1819,6 +1826,7 @@ class AiChatService(
         tools: List<NativeToolDefinition>,
         executeTool: suspend (NativeToolCall) -> NativeToolResult,
         apiProcessingMode: ApiProcessingMode,
+        requestAllowed: (() -> Boolean)? = null,
     ): OpenAiGenerationResult {
         val url = "https://api.openai.com/v1/responses"
         val input = buildOpenAiResponseInput(
@@ -1832,6 +1840,8 @@ class AiChatService(
         var usage: ProviderUsage? = null
 
         repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
+            currentCoroutineContext().ensureActive()
+            if (requestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
             val basePayload = buildOpenAiRequestPayload(
                 model = model,
                 stream = false,
@@ -1851,7 +1861,9 @@ class AiChatService(
                 request,
                 "Empty response from OpenAI server",
                 client = if (apiProcessingMode == ApiProcessingMode.FLEX) openAiFlexHttpClient else httpClient,
+                requestAllowed = requestAllowed,
             )
+            if (requestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
             val parsed = json.parseToJsonElement(responseBody).jsonObject
             ensureOpenAiBufferedResponseCompleted(parsed)
             usage = mergeProviderUsage(usage, extractOpenAiUsage(parsed))
@@ -3012,10 +3024,17 @@ class AiChatService(
         emptyResponseMessage: String = "Empty response from server",
         httpErrorContext: String? = null,
         client: OkHttpClient = httpClient,
-        maxResponseBytes: Long? = null
+        maxResponseBytes: Long? = null,
+        requestAllowed: (() -> Boolean)? = null,
     ): String = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
+        if (requestAllowed?.invoke() == false) {
+            call.cancel()
+            continuation.resumeWithException(CancellationException("Tool scope revoked"))
+            return@suspendCancellableCoroutine
+        }
+        if (!continuation.isActive) return@suspendCancellableCoroutine
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isActive) continuation.resumeWithException(e)

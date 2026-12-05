@@ -1308,6 +1308,7 @@ private fun NativeChatDetailPane(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
+                    NativeMcpChatControls(viewModel.nativeMcpChatSession, uiState)
                     uiState.pendingActiveSkillPrompt
                         ?.takeIf { it.conversationId == uiState.nativeChat.activeConversationId }
                         ?.let { prompt ->
