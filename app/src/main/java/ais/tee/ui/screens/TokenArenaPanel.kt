@@ -88,32 +88,17 @@ internal fun TokenArenaPanelContent(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        OutlinedTextField(
-            value = session.prompt,
-            onValueChange = { value ->
-                if (value.length <= MAX_ARENA_INPUT_CHARS) {
-                    session.updatePrompt(value)
-                    message = null
-                } else {
-                    message = "Prompt exceeds the 16,000-character limit."
-                }
-            },
-            label = { Text("Prompt") },
+        TokenArenaInputEditor(
+            prompt = session.prompt,
+            attachmentTitle = session.attachment?.metadata?.title,
+            inputTooLong = input.length > MAX_ARENA_INPUT_CHARS,
             enabled = running == null,
-            minLines = 4,
-            maxLines = 8,
-            modifier = Modifier.fillMaxWidth(),
+            hasLibraryText = library.assets.isNotEmpty(),
+            onPromptChanged = session::updatePrompt,
+            onPromptMessage = { message = it },
+            onChooseAsset = { chooseAsset = true },
+            onRemoveAsset = { session.attach(null) },
         )
-        OutlinedButton(onClick = { chooseAsset = true }, enabled = running == null && library.assets.isNotEmpty()) {
-            Text(if (session.attachment == null) "Add Library text" else "Change Library text")
-        }
-        session.attachment?.let { asset ->
-            Text("Attached copy · ${asset.metadata.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
-            TextButton(onClick = { session.attach(null) }, enabled = running == null) { Text("Remove context") }
-        }
-        if (input.length > MAX_ARENA_INPUT_CHARS) {
-            Text("Prompt and attached text exceed the 16,000-character limit.", color = MaterialTheme.colorScheme.error)
-        }
         OutlinedButton(
             enabled = countEnabled,
             onClick = {
@@ -152,10 +137,7 @@ internal fun TokenArenaPanelContent(
             onSelect = { asset ->
                 chooseAsset = false
                 runAction({ "Could not open this Library text. It may have changed or exceeded 16,000 characters." }) {
-                    val loaded = checkNotNull(loadAsset(asset.id))
-                    check(loaded.metadata.revision == asset.revision)
-                    check(loaded.text.isNotBlank() && loaded.text.length <= MAX_ARENA_INPUT_CHARS)
-                    session.attach(loaded)
+                    session.attach(loadArenaAttachment(asset, loadAsset))
                 }
             },
         )
@@ -178,6 +160,56 @@ internal fun TokenArenaPanelContent(
             },
         )
     }
+}
+
+@Composable
+private fun TokenArenaInputEditor(
+    prompt: String,
+    attachmentTitle: String?,
+    inputTooLong: Boolean,
+    enabled: Boolean,
+    hasLibraryText: Boolean,
+    onPromptChanged: (String) -> Unit,
+    onPromptMessage: (String?) -> Unit,
+    onChooseAsset: () -> Unit,
+    onRemoveAsset: () -> Unit,
+) {
+    OutlinedTextField(
+        value = prompt,
+        onValueChange = { value ->
+            if (value.length <= MAX_ARENA_INPUT_CHARS) {
+                onPromptChanged(value)
+                onPromptMessage(null)
+            } else {
+                onPromptMessage("Prompt exceeds the 16,000-character limit.")
+            }
+        },
+        label = { Text("Prompt") },
+        enabled = enabled,
+        minLines = 4,
+        maxLines = 8,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedButton(onClick = onChooseAsset, enabled = enabled && hasLibraryText) {
+        Text(if (attachmentTitle == null) "Add Library text" else "Change Library text")
+    }
+    attachmentTitle?.let { title ->
+        Text("Attached copy · $title", maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TextButton(onClick = onRemoveAsset, enabled = enabled) { Text("Remove context") }
+    }
+    if (inputTooLong) {
+        Text("Prompt and attached text exceed the 16,000-character limit.", color = MaterialTheme.colorScheme.error)
+    }
+}
+
+private suspend fun loadArenaAttachment(
+    asset: ProjectLibraryAsset,
+    loadAsset: suspend (String) -> LoadedProjectLibraryAsset?,
+): LoadedProjectLibraryAsset {
+    val loaded = checkNotNull(loadAsset(asset.id))
+    check(loaded.metadata.revision == asset.revision)
+    check(loaded.text.isNotBlank() && loaded.text.length <= MAX_ARENA_INPUT_CHARS)
+    return loaded
 }
 
 private fun providerCountFailure(error: Exception): String = when (error) {
