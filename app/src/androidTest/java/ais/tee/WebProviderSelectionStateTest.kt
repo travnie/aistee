@@ -3,6 +3,7 @@ package ais.tee
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -25,13 +26,14 @@ class WebProviderSelectionStateTest {
 
     @Test
     fun aiStudioShowsLocalToolsAndRetainsThePreviousWebView() {
-        switchProvider("chatgpt")
+        val chatGptId = WebAiService.CHATGPT.id
+        switchProvider(chatGptId)
         val chatGpt = composeRule.runOnIdle {
             requireNotNull(visibleWebView(composeRule.activity.window.decorView))
         }
 
         switchProvider(WebAiService.AI_STUDIO.id)
-        composeRule.onNodeWithTag("btn_open_browser_chat").assertExists()
+        composeRule.onNodeWithTag("btn_open_browser_chat").assertIsDisplayed()
         composeRule.onNodeWithTag("btn_web_draft_vault").assertExists()
         composeRule.onNodeWithTag("btn_web_prompt_vault").assertExists()
         composeRule.onNodeWithTag("btn_browser_studio_instructions").assertExists()
@@ -39,7 +41,7 @@ class WebProviderSelectionStateTest {
             assertNull(visibleWebView(composeRule.activity.window.decorView))
         }
 
-        switchProvider("chatgpt")
+        switchProvider(chatGptId)
         composeRule.runOnIdle {
             assertSame(chatGpt, visibleWebView(composeRule.activity.window.decorView))
         }
