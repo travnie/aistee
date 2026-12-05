@@ -51,6 +51,7 @@ class NativeMcpChatSessionTest {
         var calls = 0
         var cancellations = 0
         val approvalReceipts = mutableListOf<NativeToolReceipt>()
+        var approvalPersisted = true
         val session = NativeMcpChatSession(
             scope, chat, privacy, revision,
             loadServers = { McpServerSnapshot(saved) },
@@ -82,7 +83,10 @@ class NativeMcpChatSessionTest {
         suspend fun start(): Pair<NativeMcpChatSelection, NativeMcpChatTools> {
             val selection = arm()
             chat.value = chat.value.copy(isChatGenerating = true)
-            return selection to requireNotNull(session.start(selection) { approvalReceipts += it })
+            return selection to requireNotNull(session.start(selection) {
+                approvalReceipts += it
+                approvalPersisted
+            })
         }
 
         fun call() = NativeToolCall("model-call", alias, buildJsonObject { put("query", "test") })
@@ -122,6 +126,22 @@ class NativeMcpChatSessionTest {
             assertFalse(h.session.isRequestAllowed(selection))
             assertTrue(tools.definitions(AiProvider.CHATGPT).isEmpty())
             assertNull(h.session.start(selection))
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
+    fun failedApprovalPersistencePreventsRemoteCall() = runBlocking {
+        val h = Harness(this)
+        try {
+            h.approvalPersisted = false
+            val (_, tools) = h.start()
+            val execution = async { tools.executeWithReceipt(AiProvider.CHATGPT, h.call()) }
+            h.session.answer(h.prompt().id, true)
+            assertTrue(execution.await().result.isError)
+            assertEquals(1, h.approvalReceipts.size)
+            assertEquals(0, h.calls)
         } finally {
             h.session.clear(cancelRunning = false)
         }

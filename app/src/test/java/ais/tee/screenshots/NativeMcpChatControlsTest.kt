@@ -67,7 +67,7 @@ class NativeMcpChatControlsTest {
                 val selection = requireNotNull(h.session.armedSelection())
                 h.chat.value = h.chat.value.copy(isChatGenerating = true)
                 scope.launch {
-                    val tools = requireNotNull(h.session.start(selection))
+                    val tools = requireNotNull(h.session.start(selection) { true })
                     val result = tools.executeWithReceipt(AiProvider.CHATGPT, h.call()).result
                     if (!result.isError) shared = result.output
                     h.session.finish(selection)

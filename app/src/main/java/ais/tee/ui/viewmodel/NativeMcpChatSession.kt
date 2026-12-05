@@ -254,7 +254,7 @@ internal class NativeMcpChatSession(
     /** Consume the selection only after the send's existing context-warning preflight. */
     suspend fun start(
         selection: NativeMcpChatSelection,
-        onRunApproved: (NativeToolReceipt) -> Unit = {},
+        onRunApproved: suspend (NativeToolReceipt) -> Boolean = { false },
     ): NativeMcpChatTools? {
         val session = live
         if (session == null || armed !== selection || session.id != selection.id || !current(session)) {
@@ -299,7 +299,7 @@ internal class NativeMcpChatSession(
 
     private suspend fun runReviewed(
         selection: NativeMcpChatSelection, review: McpToolCallReview,
-        onRunApproved: (NativeToolReceipt) -> Unit,
+        onRunApproved: suspend (NativeToolReceipt) -> Boolean,
     ): McpToolCallOutcome? {
         val approved = ask(selection) { id ->
             NativeMcpChatPrompt(
@@ -319,9 +319,12 @@ internal class NativeMcpChatSession(
                 CapabilityDecision.REQUIRES_USER_INTERACTION, "MCP server",
                 "Run approved; dispatch or outcome unconfirmed",
             ))
-            true
         }
-        if (!recorded || !isRequestAllowed(selection)) return null
+        if (!recorded) {
+            if (isRequestAllowed(selection)) message("Could not save tool approval. No MCP request sent.")
+            return null
+        }
+        if (!isRequestAllowed(selection)) return null
         return callTool(review)
     }
 
