@@ -65,6 +65,9 @@ internal fun TokenArenaPanelContent(
     var reviewProviderCount by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    val selectableLibrary = remember(library) {
+        library.copy(assets = library.assets.filter { it.sizeBytes in 1..(MAX_ARENA_INPUT_CHARS * 4) })
+    }
     val input = remember(session.prompt, session.attachment) { session.input }
     val variant = remember(input) { TokenArenaVariant("studio", "Studio input", input) }
     val countEnabled = running == null && input.isNotBlank() && input.length <= MAX_ARENA_INPUT_CHARS
@@ -93,7 +96,7 @@ internal fun TokenArenaPanelContent(
             attachmentTitle = session.attachment?.metadata?.title,
             inputTooLong = input.length > MAX_ARENA_INPUT_CHARS,
             enabled = running == null,
-            hasLibraryText = library.assets.isNotEmpty(),
+            hasLibraryText = selectableLibrary.assets.isNotEmpty(),
             onPromptChanged = session::updatePrompt,
             onPromptMessage = { message = it },
             onChooseAsset = { chooseAsset = true },
@@ -132,7 +135,7 @@ internal fun TokenArenaPanelContent(
 
     if (chooseAsset) {
         TokenArenaLibraryPicker(
-            library = library,
+            library = selectableLibrary,
             onDismissRequest = { chooseAsset = false },
             onSelect = { asset ->
                 chooseAsset = false
@@ -294,7 +297,6 @@ private fun TokenArenaLibraryPicker(
                 items(library.assets, key = ProjectLibraryAsset::id) { asset ->
                     TextButton(
                         onClick = { onSelect(asset) },
-                        enabled = asset.sizeBytes in 1..(MAX_ARENA_INPUT_CHARS * 4),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
