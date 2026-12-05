@@ -118,8 +118,11 @@ jobs:
                       continue
                   if (
                       "$ExternalSyntheticLambda" in rule
+                      or "$ExternalSyntheticTypeSwitchClass" in rule
+                      or "ComposableSingletons$" in rule
                       or "$lambda$" in rule
                       or "$inlined$" in rule
+                      or re.search(r"\$\d+;->", rule)
                   ):
                       continue
                   rules.add(rule)

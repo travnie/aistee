@@ -13,6 +13,7 @@ enum class WebAiService(
     val url: String,
     val description: String,
     val brandHexColor: Long,
+    val browserOnly: Boolean = false,
 ) {
     CLAUDE(
         id = "claude",
@@ -37,6 +38,15 @@ enum class WebAiService(
         url = "https://gemini.google.com",
         description = "Google Gemini account chat with multimodal and Workspace tools",
         brandHexColor = 0xFF0EA5E9, // Sky Blue
+    ),
+    AI_STUDIO(
+        id = "google-ai-studio",
+        displayName = "Google AI Studio",
+        shortName = "AI Studio",
+        url = "https://aistudio.google.com/",
+        description = "Gemini playground · opens in browser",
+        brandHexColor = 0xFF0EA5E9,
+        browserOnly = true,
     ),
     DEEPSEEK(
         id = "deepseek",
@@ -125,6 +135,7 @@ enum class WebAiService(
             CLAUDE,
             CHATGPT,
             GEMINI,
+            AI_STUDIO,
             DEEPSEEK,
             KIMI,
             VIBE,
@@ -146,11 +157,17 @@ data class WebChatSections(
     val all: List<WebAiService> get() = favorites + primary + additional
 }
 
-fun webChatSections(favorites: Set<WebAiService>): WebChatSections = WebChatSections(
-    favorites = WebAiService.entries.filter(favorites::contains),
-    primary = WebAiService.primaryChats.filterNot(favorites::contains),
-    additional = WebAiService.additionalChats.filterNot(favorites::contains),
-)
+fun webChatSections(
+    favorites: Set<WebAiService>,
+    includeBrowserChats: Boolean = true,
+): WebChatSections {
+    fun visible(service: WebAiService): Boolean = includeBrowserChats || !service.browserOnly
+    return WebChatSections(
+        favorites = WebAiService.entries.filter { visible(it) && it in favorites },
+        primary = WebAiService.primaryChats.filter { visible(it) && it !in favorites },
+        additional = WebAiService.additionalChats.filter { visible(it) && it !in favorites },
+    )
+}
 
 fun filterWebChatSections(sections: WebChatSections, query: String): WebChatSections {
     val term = query.trim()

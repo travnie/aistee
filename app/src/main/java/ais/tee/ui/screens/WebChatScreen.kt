@@ -145,7 +145,9 @@ internal fun webServicesToKeepAfterMemoryPressure(
     WebViewEvictionMode.PRESERVE_GENERATING -> liveServices.filter { service ->
         service == selectedService || service in generatingServices
     }
-    WebViewEvictionMode.SELECTED_ONLY -> if (webChatActive) listOf(selectedService) else emptyList()
+    WebViewEvictionMode.SELECTED_ONLY -> if (webChatActive) {
+        nextWebViewLru(emptyList(), selectedService)
+    } else emptyList()
 }
 
 internal data class PendingFileChooser(
@@ -268,8 +270,10 @@ internal fun WebChatScreen(
     var isLoading by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
-    var showPromptHelperDialog by remember { mutableStateOf(false) }
+    var showPromptHelperDialog by remember(selectedService) { mutableStateOf(false) }
     var showPromptVaultDialog by remember(selectedService, isActive) { mutableStateOf(false) }
+    var draftVaultServiceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDraftVault by rememberSaveable(selectedService, isActive) { mutableStateOf(false) }
     var bookmarksServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     val bookmarkBackup = rememberWebChatBookmarkBackupActions(viewModel::showSnackbar)
     val promptVaultTransfer = rememberWebPromptVaultTransfer(viewModel)
@@ -355,7 +359,7 @@ internal fun WebChatScreen(
         request.callback.onReceiveValue(selectedUris)
     }
 
-    var liveServices by remember { mutableStateOf(listOf(selectedService)) }
+    var liveServices by remember { mutableStateOf(nextWebViewLru(emptyList(), selectedService)) }
     val webViewMap = remember { mutableStateMapOf<WebAiService, WebView>() }
     val lastKnownUrls = remember { mutableStateMapOf<WebAiService, String>() }
     val activityStatuses = remember { mutableStateMapOf<WebAiService, WebChatActivityStatus>() }
@@ -415,7 +419,7 @@ internal fun WebChatScreen(
     }
 
     LaunchedEffect(isActive, selectedService) {
-        if (!isActive) return@LaunchedEffect
+        if (!isActive || selectedService.browserOnly) return@LaunchedEffect
         if (selectedService !in liveServices) {
             liveServices = nextWebViewLru(liveServices, selectedService)
         }
@@ -744,7 +748,7 @@ internal fun WebChatScreen(
         val currentServices = webServicesForActivation(liveServices, service, crashedServices)
         if (currentServices != liveServices) liveServices = currentServices
         val knownGenerating = currentGeneratingServices()
-        if (service in currentServices || currentServices.size < MAX_LIVE_WEBVIEWS) {
+        if (service.browserOnly || service in currentServices || currentServices.size < MAX_LIVE_WEBVIEWS) {
             activateWithoutProbe(service, knownGenerating)
             return
         }
@@ -901,8 +905,9 @@ internal fun WebChatScreen(
             // became inactive meanwhile, its normal activation effect will create
             // a fresh renderer when the user returns.
             if (currentIsActive) {
-                liveServices = listOf(serviceToReopen)
-                bumpWebViewInstance(serviceToReopen)
+                val service = currentSelectedService
+                liveServices = nextWebViewLru(emptyList(), service)
+                if (!service.browserOnly) bumpWebViewInstance(service)
                 viewModel.showSnackbar("Provider web sessions cleared. Sign in again where needed.")
             }
         }
@@ -913,13 +918,39 @@ internal fun WebChatScreen(
             viewModel.showSnackbar("No Studio instructions are active.")
             return
         }
-        copyPlainTextToClipboard(
+        val copied = copyPlainTextToClipboard(
             context = context,
             label = "AI Profile Instructions",
             text = prompt,
             sensitive = true,
         )
-        viewModel.showSnackbar(message)
+        viewModel.showSnackbar(if (copied) message else "Could not copy Studio instructions.")
+    }
+
+    fun openBrowserChat() {
+        val uri = Uri.parse(selectedService.url)
+        openProviderBrowserTab(context, uri) { result ->
+            when (result) {
+                BrowserTabResult.UNAVAILABLE, BrowserTabResult.FAILED -> {
+                    if (!openExternalUri(context, uri)) {
+                        viewModel.showSnackbar("Could not open the browser.")
+                    }
+                }
+                BrowserTabResult.LAUNCHED, BrowserTabResult.CANCELLED -> Unit
+            }
+        }
+    }
+
+    fun openPromptVault() {
+        if (!selectedService.browserOnly && uiState.pendingWebDraft?.service != selectedService) {
+            viewModel.openStagedWebDraft(selectedService)
+        }
+        showPromptVaultDialog = true
+    }
+
+    fun openDraftVault() {
+        if (draftVaultServiceId == null) draftVaultServiceId = selectedService.id
+        showDraftVault = true
     }
 
     fun refreshProviderDiagnostics() {
@@ -1265,14 +1296,8 @@ internal fun WebChatScreen(
                             },
                             onApplyStudio = ::applyStudioPrompt,
                             onShowPromptHelper = { showPromptHelperDialog = true },
-                            onShowPromptVault = {
-                                if (uiState.pendingWebDraft?.service != selectedService) {
-                                    viewModel.openStagedWebDraft(selectedService)
-                                }
-                                showPromptVaultDialog = true
-                            },
-                            onStageDraft = { service, draft -> viewModel.stageVaultWebDraftReply(service, draft) },
-                            onDraftVaultDismissed = { draftPresenceRefresh++ },
+                            onShowPromptVault = ::openPromptVault,
+                            onShowDraftVault = ::openDraftVault,
                             onShowBookmarks = { bookmarksServiceId = selectedService.id },
                             onShowDiagnostics = ::openProviderDiagnostics,
                             onShowSignInHelp = {
@@ -1326,6 +1351,16 @@ internal fun WebChatScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+            if (selectedService.browserOnly) {
+                BrowserChatContent(
+                    service = selectedService,
+                    onOpenBrowser = ::openBrowserChat,
+                    onShowDraftVault = ::openDraftVault,
+                    onShowPromptVault = ::openPromptVault,
+                    onShowStudioInstructions = { showPromptHelperDialog = true },
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
             // Keep only a tiny MRU set of provider WebViews alive. Cookies and storage remain provider-owned.
             liveServices.forEach { service ->
                 key(service, webViewInstanceRevisions[service] ?: 0) {
@@ -1640,9 +1675,8 @@ internal fun WebChatScreen(
             title = { Text("Clear provider web sessions?") },
             text = {
                 Text(
-                    "This signs out account-backed Web chats in Aistee by clearing all provider " +
-                        "cookies, site storage and WebView cache. Native/API chats, Project Library " +
-                        "files and API keys are not deleted."
+                    "This signs out embedded Web chats in Aistee by clearing their cookies, site storage and WebView cache. " +
+                        "Native/API chats, Project Library files and API keys are not deleted."
                 )
             },
             dismissButton = {
@@ -1817,7 +1851,12 @@ internal fun WebChatScreen(
                 val copied = copyPlainTextToClipboard(
                     context = context, label = "Saved prompt", text = text, sensitive = true,
                 )
-                if (copied) viewModel.showSnackbar("Saved prompt copied. Review it before sending.")
+                if (copied) {
+                    viewModel.showSnackbar(
+                        if (selectedService.browserOnly) "Saved prompt copied. Paste it in ${selectedService.shortName}."
+                        else "Saved prompt copied. Review it before sending."
+                    )
+                }
                 copied
             },
             onImport = promptVaultTransfer.importPrompt,
@@ -1828,6 +1867,21 @@ internal fun WebChatScreen(
         )
     }
 
+    val openDraftVaultServiceId = draftVaultServiceId
+    WebChatDraftVaultHost(
+        serviceId = openDraftVaultServiceId,
+        visible = isActive && showDraftVault,
+        onStageDraft = viewModel::stageVaultWebDraftReply,
+        onDismiss = {
+            if (draftVaultServiceId == openDraftVaultServiceId) {
+                draftVaultServiceId = null
+                showDraftVault = false
+                draftPresenceRefresh++
+            }
+        },
+        onMessage = viewModel::showSnackbar,
+    )
+
     if (isActive && showPromptHelperDialog) {
         AlertDialog(
             onDismissRequest = { showPromptHelperDialog = false },
@@ -1837,7 +1891,10 @@ internal fun WebChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.ContentPaste, contentDescription = null, tint = AccentCyan)
-                    Text("Quick Prompt & Profile", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (selectedService.browserOnly) "Studio instructions" else "Quick Prompt & Profile",
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             },
             text = {
@@ -1848,7 +1905,11 @@ internal fun WebChatScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Tap ${selectedService.shortName}'s composer, then apply the current Studio profile. Aistee only inserts into an empty focused editor.",
+                        text = if (selectedService.browserOnly) {
+                            "Copy the current Aistee profile and paste it into System instructions in ${selectedService.shortName}."
+                        } else {
+                            "Tap ${selectedService.shortName}'s composer, then apply the current Studio profile. Aistee only inserts into an empty focused editor."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1862,22 +1923,24 @@ internal fun WebChatScreen(
                             text = studioPrompt ?: "No Studio instructions are active. Configure a profile in Studio first.",
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 11.sp,
-                            modifier = Modifier.padding(10.dp)
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(10.dp)
                         )
                     }
 
-                    Button(
-                        onClick = {
-                            applyStudioPrompt()
-                            showPromptHelperDialog = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
-                        enabled = studioPrompt != null,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Apply Studio to focused composer")
+                    if (!selectedService.browserOnly) {
+                        Button(
+                            onClick = {
+                                applyStudioPrompt()
+                                showPromptHelperDialog = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
+                            enabled = studioPrompt != null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Apply Studio to focused composer")
+                        }
                     }
 
                     OutlinedButton(
@@ -1892,6 +1955,12 @@ internal fun WebChatScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Copy Studio Instructions")
                     }
+                    if (selectedService.browserOnly) {
+                        TextButton(onClick = {
+                            showPromptHelperDialog = false
+                            onOpenStudio()
+                        }) { Text("Open Aistee Studio") }
+                    }
                 }
             },
             confirmButton = {
@@ -1904,8 +1973,48 @@ internal fun WebChatScreen(
 }
 
 @Composable
+internal fun BrowserChatContent(
+    service: WebAiService,
+    onOpenBrowser: () -> Unit,
+    onShowDraftVault: () -> Unit,
+    onShowPromptVault: () -> Unit,
+    onShowStudioInstructions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.widthIn(max = 440.dp).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Button(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth().testTag("btn_open_browser_chat")) {
+            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Open ${service.displayName}")
+        }
+        Text(
+            "Write and save drafts here. Copy a prompt or your Studio instructions, then paste it in the browser.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = onShowDraftVault, modifier = Modifier.fillMaxWidth().testTag("btn_web_draft_vault")) {
+            Text("Draft Vault")
+        }
+        OutlinedButton(onClick = onShowPromptVault, modifier = Modifier.fillMaxWidth().testTag("btn_web_prompt_vault")) {
+            Text("Prompt Vault")
+        }
+        OutlinedButton(
+            onClick = onShowStudioInstructions,
+            modifier = Modifier.fillMaxWidth().testTag("btn_browser_studio_instructions"),
+        ) {
+            Text("Studio instructions")
+        }
+    }
+}
+
+@Composable
 private fun WebChatDraftVaultHost(
     serviceId: String?,
+    visible: Boolean,
     onStageDraft: (WebAiService, String) -> Boolean,
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit,
@@ -1916,6 +2025,7 @@ private fun WebChatDraftVaultHost(
         onStage = { text -> onStageDraft(service, text) },
         onDismiss = onDismiss,
         onMessage = onMessage,
+        visible = visible,
     )
 }
 
@@ -1939,8 +2049,7 @@ private fun WebChatToolbar(
     onShowPromptHelper: () -> Unit,
     onShowPromptVault: () -> Unit,
     onShowBookmarks: () -> Unit,
-    onStageDraft: (WebAiService, String) -> Boolean,
-    onDraftVaultDismissed: () -> Unit,
+    onShowDraftVault: () -> Unit,
     onShowDiagnostics: () -> Unit,
     onShowSignInHelp: () -> Unit,
     onClearProviderSessions: () -> Unit,
@@ -1976,7 +2085,6 @@ private fun WebChatToolbar(
         mutableStateOf(turnPreferences.loadDisabledTurnNavigationServices())
     }
     var showTimeline by remember(selectedService, activeWebView, currentUrl) { mutableStateOf(false) }
-    var draftVaultServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     val turnNavigationEnabled = webUserTurnNavigationEnabled(
         selectedService, disabledTurnNavigationServices
     )
@@ -1991,16 +2099,6 @@ private fun WebChatToolbar(
             onShowSnackbar = onShowSnackbar
         )
     }
-
-    WebChatDraftVaultHost(
-        serviceId = draftVaultServiceId,
-        onStageDraft = onStageDraft,
-        onDismiss = {
-            draftVaultServiceId = null
-            onDraftVaultDismissed()
-        },
-        onMessage = onShowSnackbar,
-    )
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -2050,7 +2148,9 @@ private fun WebChatToolbar(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.width(8.dp))
-                WebProviderActivityIndicator(selectedService, activityStatus, brandColor)
+                if (!selectedService.browserOnly) {
+                    WebProviderActivityIndicator(selectedService, activityStatus, brandColor)
+                }
                 Spacer(Modifier.weight(1f))
 
                 ProviderWebRegistry.toolbarShortcut(selectedService)?.let { shortcut ->
@@ -2068,13 +2168,15 @@ private fun WebChatToolbar(
                     }
                 }
 
-                IconButton(
-                    onClick = onApplyStudio,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("btn_web_apply_studio")
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = "Apply Studio profile")
+                if (!selectedService.browserOnly) {
+                    IconButton(
+                        onClick = onApplyStudio,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("btn_web_apply_studio")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = "Apply Studio profile")
+                    }
                 }
 
                 Box {
@@ -2090,6 +2192,13 @@ private fun WebChatToolbar(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        if (selectedService.browserOnly) {
+                            ClearWebSessionsMenuItem {
+                                menuExpanded = false
+                                onClearProviderSessions()
+                            }
+                            return@DropdownMenu
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.web_find_title)) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -2200,7 +2309,7 @@ private fun WebChatToolbar(
                             leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
-                                draftVaultServiceId = selectedService.id
+                                onShowDraftVault()
                             },
                             modifier = Modifier.testTag("btn_web_draft_vault")
                         )
@@ -2327,15 +2436,10 @@ private fun WebChatToolbar(
                             }
                         )
                         HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Clear provider web sessions") },
-                            leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onClearProviderSessions()
-                            },
-                            modifier = Modifier.testTag("btn_clear_provider_sessions"),
-                        )
+                        ClearWebSessionsMenuItem {
+                            menuExpanded = false
+                            onClearProviderSessions()
+                        }
                     }
                 }
             }
@@ -2352,6 +2456,16 @@ private fun WebChatToolbar(
             }
         }
     }
+}
+
+@Composable
+private fun ClearWebSessionsMenuItem(onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text("Clear provider web sessions") },
+        leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+        onClick = onClick,
+        modifier = Modifier.testTag("btn_clear_provider_sessions"),
+    )
 }
 
 @Composable

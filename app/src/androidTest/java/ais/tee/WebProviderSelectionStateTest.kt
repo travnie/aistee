@@ -3,8 +3,10 @@ package ais.tee
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
@@ -12,6 +14,7 @@ import ais.tee.data.model.WebAiService
 import ais.tee.ui.viewmodel.StudioViewModel
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +24,33 @@ import org.junit.runner.RunWith
 class WebProviderSelectionStateTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun aiStudioShowsLocalToolsAndRetainsThePreviousWebView() {
+        val chatGptId = WebAiService.CHATGPT.id
+        switchProvider(chatGptId)
+        val chatGpt = composeRule.runOnIdle {
+            requireNotNull(visibleWebView(composeRule.activity.window.decorView))
+        }
+
+        switchProvider(WebAiService.AI_STUDIO.id)
+        composeRule.onNodeWithTag("btn_open_browser_chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_web_draft_vault").assertExists()
+        composeRule.onNodeWithTag("btn_web_prompt_vault").assertExists()
+        composeRule.onNodeWithTag("btn_browser_studio_instructions").assertExists()
+        composeRule.runOnIdle {
+            assertNull(visibleWebView(composeRule.activity.window.decorView))
+        }
+        composeRule.onNodeWithTag("btn_web_more").performClick()
+        composeRule.onNodeWithTag("btn_clear_provider_sessions").performClick()
+        composeRule.onNodeWithTag("btn_confirm_clear_provider_sessions").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        switchProvider(chatGptId)
+        composeRule.runOnIdle {
+            assertSame(chatGpt, visibleWebView(composeRule.activity.window.decorView))
+        }
+    }
 
     @Test
     fun retainedProviderPageFinishUsesCurrentSelection() {
