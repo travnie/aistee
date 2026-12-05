@@ -87,12 +87,13 @@ class TokenArenaPanelTest {
     fun localCountWithoutAKeySurvivesNavigation() {
         val session = TokenArenaSession()
         val visible = mutableStateOf(true)
+        val oversized = ProjectLibraryAsset("large", "inbox", "Large", "text/plain", "large.txt", 64_001, 1L)
         compose.setContent {
             AisteeTheme {
                 if (visible.value) {
                     TokenArenaPanelContent(
                         session = session,
-                        library = ProjectLibraryArchive(),
+                        library = ProjectLibraryArchive(assets = listOf(oversized)),
                         hasProviderKey = { false },
                         loadAsset = { null },
                         measureProvider = { _, _, _ -> error("Provider count must remain disabled") },
@@ -101,6 +102,7 @@ class TokenArenaPanelTest {
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("One local prompt")
+        compose.onNodeWithText("Add Library text").assertIsNotEnabled()
         compose.onNodeWithText("Review provider count").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Count locally").performScrollTo().performClick()
         compose.waitUntil(10_000) {
