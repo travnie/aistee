@@ -27,6 +27,7 @@ import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -204,6 +205,7 @@ internal fun WebChatDraftJournalDialog(
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit,
     storeOverride: WebChatDraftJournal? = null,
+    visible: Boolean = true,
 ) {
     val context = LocalContext.current.applicationContext
     val store = remember(context, storeOverride) {
@@ -221,6 +223,13 @@ internal fun WebChatDraftJournalDialog(
     LaunchedEffect(editor, editor.text, editor.loaded, editor.readable, editor.dirty, editor.busy) {
         editor.autosave()
     }
+    LaunchedEffect(editor, visible) {
+        if (!visible) {
+            snapshotFlow { editor.busy }.first { !it }
+            editor.dismiss(onDismiss)
+        }
+    }
+    if (!visible) return
 
     AlertDialog(
         onDismissRequest = { editor.dismiss(onDismiss) },

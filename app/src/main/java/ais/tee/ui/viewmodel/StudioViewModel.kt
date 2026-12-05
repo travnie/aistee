@@ -717,7 +717,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Vault handoff stays in memory; encrypted journal retains the durable source. */
     fun stageVaultWebDraftReply(service: WebAiService, text: String): Boolean {
-        if (text.isBlank() || text.length > WebChatDraftStore.MAX_DRAFT_CHARS ||
+        if (service.browserOnly || text.isBlank() || text.length > WebChatDraftStore.MAX_DRAFT_CHARS ||
             text.toByteArray(Charsets.UTF_8).size > WebChatDraftStore.MAX_DRAFT_UTF8_BYTES ||
             webChatDraftStore.peek(service) != null
         ) return false
@@ -736,6 +736,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stageWebDraftReply(service: WebAiService, text: String): Boolean {
+        if (service.browserOnly) return false
         val staged = webChatDraftStore.stage(service, text) ?: return false
         _uiState.update { state ->
             state.copy(
@@ -753,6 +754,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openStagedWebDraft(service: WebAiService): Boolean {
+        if (service.browserOnly) return false
         val staged = webChatDraftStore.peek(service) ?: return false
         _uiState.update { state ->
             state.copy(

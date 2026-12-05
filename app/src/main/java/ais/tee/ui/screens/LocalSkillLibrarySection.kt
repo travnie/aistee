@@ -57,6 +57,7 @@ import ais.tee.data.skills.LocalSkillSummary
 import ais.tee.data.skills.LocalSkillDocument
 import ais.tee.data.preferences.WebChatDraftStore
 import ais.tee.data.model.appendToNativeChatDraft
+import ais.tee.share.copyPlainTextToClipboard
 import ais.tee.ui.viewmodel.NavigationTab
 import ais.tee.ui.viewmodel.StudioViewModel
 import java.io.IOException
@@ -378,6 +379,7 @@ internal fun LocalSkillLibrarySection(
         if (model != null) {
             val name = document.manifest.name
             val prompt = oneShotSkillPrompt(document.source)
+            val webProvider = model.uiState.value.selectedWebService
             AlertDialog(
                 onDismissRequest = { if (!oneShotBusy) pendingUseSkill = null },
                 title = { Text("Use '$name' once?") },
@@ -435,11 +437,15 @@ internal fun LocalSkillLibrarySection(
                             ) { Text("Native draft") }
                             TextButton(
                                 onClick = {
-                                    if (!oneShotBusy) {
+                                    if (webProvider.browserOnly && prompt != null) {
+                                        if (copyPlainTextToClipboard(context, "SKILL.md", prompt, sensitive = true)) {
+                                            pendingUseSkill = null
+                                            onMessage("Instructions copied. Paste them into ${webProvider.shortName}.")
+                                        } else onMessage("Could not copy instructions.")
+                                    } else if (!oneShotBusy) {
                                         oneShotBusy = true
-                                        val provider = model.uiState.value.selectedWebService
-                                        val existing = WebChatDraftStore(context.noBackupFilesDir).peek(provider)
-                                        if (prompt != null && existing == null && model.stageWebDraftReply(provider, prompt)) {
+                                        val existing = WebChatDraftStore(context.noBackupFilesDir).peek(webProvider)
+                                        if (prompt != null && existing == null && model.stageWebDraftReply(webProvider, prompt)) {
                                             pendingUseSkill = null
                                             onMessage("Web draft staged. Review before sending.")
                                         } else {
@@ -450,7 +456,7 @@ internal fun LocalSkillLibrarySection(
                                 },
                                 enabled = prompt != null && oneShotTrusted && !oneShotBusy,
                                 modifier = Modifier.testTag("skill_use_once_web"),
-                            ) { Text("Web draft") }
+                            ) { Text(if (webProvider.browserOnly) "Copy for ${webProvider.shortName}" else "Web draft") }
                         }
                         TextButton(
                             onClick = {

@@ -1862,17 +1862,16 @@ internal fun WebChatScreen(
         )
     }
 
-    if (isActive) {
-        WebChatDraftVaultHost(
-            serviceId = draftVaultServiceId,
-            onStageDraft = viewModel::stageVaultWebDraftReply,
-            onDismiss = {
-                draftVaultServiceId = null
-                draftPresenceRefresh++
-            },
-            onMessage = viewModel::showSnackbar,
-        )
-    }
+    WebChatDraftVaultHost(
+        serviceId = draftVaultServiceId,
+        visible = isActive && selectedService.id == draftVaultServiceId,
+        onStageDraft = viewModel::stageVaultWebDraftReply,
+        onDismiss = {
+            draftVaultServiceId = null
+            draftPresenceRefresh++
+        },
+        onMessage = viewModel::showSnackbar,
+    )
 
     if (isActive && showPromptHelperDialog) {
         AlertDialog(
@@ -1965,7 +1964,7 @@ internal fun WebChatScreen(
 }
 
 @Composable
-private fun BrowserChatContent(
+internal fun BrowserChatContent(
     service: WebAiService,
     onOpenBrowser: () -> Unit,
     onShowDraftVault: () -> Unit,
@@ -2006,6 +2005,7 @@ private fun BrowserChatContent(
 @Composable
 private fun WebChatDraftVaultHost(
     serviceId: String?,
+    visible: Boolean,
     onStageDraft: (WebAiService, String) -> Boolean,
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit,
@@ -2016,6 +2016,7 @@ private fun WebChatDraftVaultHost(
         onStage = { text -> onStageDraft(service, text) },
         onDismiss = onDismiss,
         onMessage = onMessage,
+        visible = visible,
     )
 }
 
