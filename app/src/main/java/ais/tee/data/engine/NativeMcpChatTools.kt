@@ -116,7 +116,7 @@ internal class NativeMcpChatTools private constructor(
         if (!isCurrent()) return AuthorizationHandoff.REVOKED
         return try {
             onAuthorizationRequired(outcome)
-            AuthorizationHandoff.NOTIFIED
+            if (isCurrent()) AuthorizationHandoff.NOTIFIED else AuthorizationHandoff.REVOKED
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { // skipcq: KT-W1064
