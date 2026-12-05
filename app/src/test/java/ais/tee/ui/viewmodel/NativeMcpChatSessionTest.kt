@@ -35,12 +35,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeMcpChatSessionTest {
-    internal class Harness(scope: CoroutineScope, onCancelSend: () -> Unit = {}) {
-        val server = McpServerConfiguration("demo", "Demo", "https://example.com/mcp")
+    internal class Harness(scope: CoroutineScope, endpoint: String = "https://example.com/mcp", onCancelSend: () -> Unit = {}) {
+        val server = McpServerConfiguration("demo", "Demo", endpoint)
         val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
             server.id, "a".repeat(32),
             """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read","inputSchema":{"type":"object"}}]}}""",
-            discoveryEndpoint = server.endpoint,
+            discoveryEndpoint = ais.tee.data.engine.validatedMcpEndpoint(server.endpoint)?.toString(),
         ))
         val alias = catalog.browse().single().nativeName
         private val conversation = NativeChatConversation(
@@ -104,6 +104,17 @@ class NativeMcpChatSessionTest {
 
         suspend fun prompt(): NativeMcpChatPrompt =
             withTimeout(3_000) { session.ui.first { it.prompt != null }.prompt!! }
+    }
+
+    @Test
+    fun canonicalEndpointCanBeArmed() = runBlocking {
+        val h = Harness(this, endpoint = "https://EXAMPLE.com:443")
+        try {
+            val selection = h.arm()
+            assertEquals("https://example.com/", selection.catalog.discoveryEndpoint)
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
     }
 
     @Test
