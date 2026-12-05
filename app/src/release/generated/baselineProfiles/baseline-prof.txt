@@ -1340,6 +1340,8 @@ SPLais/tee/ui/viewmodel/MarkdownWorkspaceViewModel$recoveryLifecycleObserver$1;-
 SPLais/tee/ui/viewmodel/MarkdownWorkspaceViewModel$recoveryLifecycleObserver$1;->onCreate(Landroidx/lifecycle/LifecycleOwner;)V
 SPLais/tee/ui/viewmodel/MarkdownWorkspaceViewModel$recoveryLifecycleObserver$1;->onResume(Landroidx/lifecycle/LifecycleOwner;)V
 SPLais/tee/ui/viewmodel/MarkdownWorkspaceViewModel$recoveryLifecycleObserver$1;->onStart(Landroidx/lifecycle/LifecycleOwner;)V
+Lais/tee/ui/viewmodel/NativeMcpChatSessionKt;
+SPLais/tee/ui/viewmodel/NativeMcpChatSessionKt;->nativeMcpChatEligible(Lais/tee/ui/viewmodel/StudioUiState;)Z
 Lais/tee/ui/viewmodel/NavigationTab;
 SPLais/tee/ui/viewmodel/NavigationTab;->$values()[Lais/tee/ui/viewmodel/NavigationTab;
 SPLais/tee/ui/viewmodel/NavigationTab;-><clinit>()V
