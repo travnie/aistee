@@ -6,6 +6,7 @@ import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.NativeMcpChatTools
 import ais.tee.data.engine.NativeToolRequestScope
+import ais.tee.data.engine.validatedMcpEndpoint
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.CapabilityDecision
@@ -246,9 +247,13 @@ internal class NativeMcpChatSession(
         val state = mutableUi.value
         val server = state.server ?: return
         val catalog = state.catalog ?: return
-        if (!current(session) || !state.pickerOpen || state.busy ||
-            catalog.discoveryEndpoint != server.endpoint ||
-            McpChatToolSelection.prepare(catalog, state.names) == null) return
+        if (!current(session) || !state.pickerOpen || state.busy) return
+        val endpoint = validatedMcpEndpoint(server.endpoint)?.toString()
+        if (endpoint == null || catalog.discoveryEndpoint != endpoint ||
+            McpChatToolSelection.prepare(catalog, state.names) == null) {
+            mutableUi.update { it.copy(notice = "Selection is no longer valid. Discover tools again.") }
+            return
+        }
         armed = NativeMcpChatSelection(session.id, server, catalog, state.names.toList())
         mutableUi.value = state.copy(pickerOpen = false, armed = true, notice = null)
     }

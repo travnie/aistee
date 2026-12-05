@@ -71,72 +71,90 @@ internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUi
 @Composable
 private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSession) {
     var query by remember(state.catalog) { mutableStateOf("") }
+    var searchOpen by remember(state.catalog) { mutableStateOf(false) }
     val matches = remember(state.catalog, query) { state.catalog?.browse(query).orEmpty() }
     AlertDialog(
         onDismissRequest = { session.clear() },
         title = { Text("MCP tools for next send") },
         text = {
-            LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("native_mcp_tool_list"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    Text("Choose a saved server, then discover its tools. Selected schemas go to the OpenAI API for this send only. Each remote call and result needs separate approval.")
-                }
-                items(state.servers, key = { "server_${it.id}" }) { server ->
-                    FilterChip(
-                        selected = state.server == server,
-                        enabled = !state.busy,
-                        onClick = { session.chooseServer(server) },
-                        label = { Text(server.label) },
-                        modifier = Modifier.testTag("native_mcp_server_${server.id}"),
-                    )
-                }
-                state.server?.let { server ->
-                    item {
-                        Text(server.endpoint, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(
-                            onClick = session::discover, enabled = !state.busy,
-                            modifier = Modifier.testTag("native_mcp_discover"),
-                        ) { Text("Discover tools") }
+            key(state.catalog) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("native_mcp_tool_list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (state.catalog == null) {
+                        item {
+                            Text("Choose a saved server. Selected schemas go to the OpenAI API for this send only. Each call and result needs separate approval.")
+                        }
+                        items(state.servers, key = { "server_${it.id}" }) { server ->
+                            FilterChip(
+                                selected = state.server == server,
+                                enabled = !state.busy,
+                                onClick = { session.chooseServer(server) },
+                                label = { Text(server.label) },
+                                modifier = Modifier.testTag("native_mcp_server_${server.id}"),
+                            )
+                        }
+                        state.server?.let { server ->
+                            item { Text(server.endpoint, style = MaterialTheme.typography.bodySmall) }
+                            item {
+                                OutlinedButton(
+                                    onClick = session::discover, enabled = !state.busy,
+                                    modifier = Modifier.testTag("native_mcp_discover"),
+                                ) { Text("Discover tools") }
+                            }
+                        }
+                        if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     }
-                }
-                if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                state.catalog?.let { catalog ->
-                    item {
-                        Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available")
-                        OutlinedTextField(
-                            value = query, onValueChange = { query = it.take(256) },
-                            label = { Text("Search tools") }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("native_mcp_search"),
-                        )
-                    }
-                    items(matches, key = { "tool_${it.nativeName}" }) { tool ->
-                        Row(
-                            Modifier.fillMaxWidth().testTag("native_mcp_tool_${tool.nativeName}").toggleable(
-                                value = tool.nativeName in state.names,
-                                role = Role.Checkbox,
-                                onValueChange = { session.toggleTool(tool.nativeName) },
-                            ).padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Checkbox(checked = tool.nativeName in state.names, onCheckedChange = null)
-                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                Text(tool.remoteName, style = MaterialTheme.typography.titleSmall)
-                                if (tool.description.isNotBlank()) Text(
-                                    tool.description, style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 4, overflow = TextOverflow.Ellipsis,
-                                )
-                                McpServerHintText(tool.hints)
+                    state.catalog?.let { catalog ->
+                        item {
+                            Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available")
+                        }
+                        if (searchOpen) item {
+                            OutlinedTextField(
+                                value = query, onValueChange = { query = it.take(256) },
+                                label = { Text("Search tools") }, singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("native_mcp_search"),
+                            )
+                        }
+                        items(matches, key = { "tool_${it.nativeName}" }) { tool ->
+                            Row(
+                                Modifier.fillMaxWidth().testTag("native_mcp_tool_${tool.nativeName}").toggleable(
+                                    value = tool.nativeName in state.names,
+                                    role = Role.Checkbox,
+                                    onValueChange = { session.toggleTool(tool.nativeName) },
+                                ).padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Checkbox(checked = tool.nativeName in state.names, onCheckedChange = null)
+                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                    Text(tool.remoteName, style = MaterialTheme.typography.titleSmall)
+                                    if (tool.description.isNotBlank()) Text(
+                                        tool.description, style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    McpServerHintText(tool.hints)
+                                }
+                            }
+                        }
+                        if (matches.size < catalog.count) item {
+                            Text("Up to 20 matches shown. Refine the search to find other tools.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) query = ""
+                                }) { Text(if (searchOpen) "Clear search" else "Search") }
+                                state.server?.let { server ->
+                                    TextButton(onClick = { session.chooseServer(server) }) { Text("Change server") }
+                                }
                             }
                         }
                     }
-                    if (matches.size < catalog.count) item {
-                        Text("Up to 20 matches shown. Refine the search to find other tools.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
+                    state.notice?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.error) } }
                 }
-                state.notice?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.error) } }
             }
         },
         confirmButton = {

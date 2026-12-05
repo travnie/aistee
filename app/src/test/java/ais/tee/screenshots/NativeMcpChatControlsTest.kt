@@ -65,7 +65,6 @@ class NativeMcpChatControlsTest {
             compose.onNodeWithTag("native_mcp_discover").performClick()
             compose.waitUntil(5_000) { h.session.ui.value.catalog != null }
             val toolTag = "native_mcp_tool_${h.alias}"
-            pickerList.performScrollToNode(hasTestTag(toolTag))
             compose.onNodeWithTag(toolTag).assertIsDisplayed().performClick()
             compose.onNodeWithTag("native_mcp_arm").assertIsEnabled().performClick()
             compose.runOnIdle {
