@@ -1675,7 +1675,8 @@ internal fun WebChatScreen(
             title = { Text("Clear provider web sessions?") },
             text = {
                 Text(
-                    "This signs out embedded Web chats in Aistee by clearing their cookies, site storage and WebView cache."
+                    "This signs out embedded Web chats in Aistee by clearing their cookies, site storage and WebView cache. " +
+                        "Native/API chats, Project Library files and API keys are not deleted."
                 )
             },
             dismissButton = {

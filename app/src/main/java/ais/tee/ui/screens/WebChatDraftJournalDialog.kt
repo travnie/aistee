@@ -84,7 +84,7 @@ private class WebDraftVaultEditor(
         } else error = "Draft limit: 48,000 characters."
     }
 
-    fun flushThen(action: (String) -> Unit) {
+    fun flushThen(onSaveFailure: () -> Unit = {}, action: (String) -> Unit) {
         if (busy) return
         val latest = text
         val ticket = store.nextWriteTicket()
@@ -98,6 +98,7 @@ private class WebDraftVaultEditor(
                     action(latest)
                 } else if (!saved) {
                     error = "Could not save encrypted draft. No text was discarded."
+                    onSaveFailure()
                 } else {
                     error = "Draft changed while saving. Retry before closing."
                 }
@@ -107,9 +108,9 @@ private class WebDraftVaultEditor(
         }
     }
 
-    fun dismiss(onDismiss: () -> Unit) {
+    fun dismiss(onDismiss: () -> Unit, onSaveFailure: () -> Unit = {}) {
         if (!loaded && dirty) return
-        if (loaded && readable) flushThen { onDismiss() } else onDismiss()
+        if (loaded && readable) flushThen(onSaveFailure) { onDismiss() } else onDismiss()
     }
 
     fun checkpoint(onMessage: (String) -> Unit) {
@@ -226,12 +227,9 @@ internal fun WebChatDraftJournalDialog(
     LaunchedEffect(editor, visible) {
         if (!visible) {
             snapshotFlow { editor.busy }.first { !it }
-            editor.dismiss(onDismiss)
-        }
-    }
-    LaunchedEffect(editor, visible, editor.error) {
-        if (!visible && editor.dirty && editor.error != null) {
-            onMessage("Draft save failed. Open Draft Vault to retry.")
+            editor.dismiss(onDismiss) {
+                onMessage("Could not save the ${service.shortName} draft. Open Draft Vault to retry.")
+            }
         }
     }
     if (!visible) return
