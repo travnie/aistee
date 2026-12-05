@@ -1,6 +1,7 @@
 package ais.tee.ui.viewmodel
 
 import ais.tee.data.engine.McpDiscoveryOutcome
+import ais.tee.data.engine.McpOAuthGrant
 import ais.tee.data.engine.McpServerSnapshot
 import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallReview
@@ -75,6 +76,7 @@ internal class NativeMcpChatSelection(
     val server: McpServerConfiguration,
     val catalog: McpToolCatalog,
     val names: List<String>,
+    val grant: McpOAuthGrant? = null,
 )
 
 internal enum class NativeMcpChatPromptKind { RUN, SHARE }
@@ -102,6 +104,8 @@ internal data class NativeMcpChatUi(
     val armed: Boolean = false,
     val running: Boolean = false,
     val notice: String? = null,
+    val authorizationRequired: McpDiscoveryOutcome.AuthorizationRequired? = null,
+    val authorized: Boolean = false,
     val prompt: NativeMcpChatPrompt? = null,
 ) {
     override fun toString(): String = "NativeMcpChatUi([redacted])"
@@ -117,8 +121,8 @@ internal class NativeMcpChatSession(
     private val privacyEnabled: StateFlow<Boolean>,
     private val privacyRevision: StateFlow<Long>,
     private val loadServers: suspend () -> McpServerSnapshot,
-    private val discoverServer: suspend (McpServerConfiguration) -> McpDiscoveryOutcome,
-    private val callTool: suspend (McpToolCallReview) -> McpToolCallOutcome,
+    private val discoverServer: suspend (McpServerConfiguration, McpOAuthGrant?, NativeToolRequestScope) -> McpDiscoveryOutcome,
+    private val callTool: suspend (McpToolCallReview, McpOAuthGrant?) -> McpToolCallOutcome,
     private val cancelSend: () -> Unit,
     private val message: (String) -> Unit,
     private val promptDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
@@ -133,6 +137,7 @@ internal class NativeMcpChatSession(
     private var nextId = 0L
     @Volatile private var live: Session? = null
     @Volatile private var activeRun: NativeMcpChatSelection? = null
+    @Volatile private var grant: McpOAuthGrant? = null
     private var armed: NativeMcpChatSelection? = null
     private var pendingAnswer: PendingAnswer? = null
     private var operation: Job? = null
@@ -144,13 +149,44 @@ internal class NativeMcpChatSession(
     fun isRequestAllowed(selection: NativeMcpChatSelection): Boolean {
         val session = live ?: return false
         return chatState.value.isChatGenerating && activeRun === selection && session.id == selection.id && current(session) &&
-            mutableUi.value.catalog === selection.catalog
+            mutableUi.value.catalog === selection.catalog && selection.grant === grant &&
+            grantUsable(selection.server, selection.grant)
     }
 
     fun providerScope(selection: NativeMcpChatSelection, generationAllowed: () -> Boolean) =
         NativeToolRequestScope(dispatchGate) { generationAllowed() && isRequestAllowed(selection) }
 
+    private fun grantUsable(server: McpServerConfiguration, candidate: McpOAuthGrant?): Boolean =
+        candidate == null || validatedMcpEndpoint(server.endpoint)?.let { candidate.isUsableFor(it) } == true
+
     fun armedSelection(): NativeMcpChatSelection? = armed
+
+    /** Only the explicitly opened browser attempt may survive a pause; never an armed send. */
+    fun canPauseForAuthorization(request: McpDiscoveryOutcome.AuthorizationRequired): Boolean {
+        val session = live ?: return false
+        val state = mutableUi.value
+        return current(session) && state.pickerOpen && !state.busy &&
+            !chatState.value.isChatGenerating && armed == null && activeRun == null &&
+            state.authorizationRequired === request
+    }
+
+    /** Transfer the exact-resource grant from the authorization form. No network request here. */
+    fun acceptAuthorization(request: McpDiscoveryOutcome.AuthorizationRequired, candidate: McpOAuthGrant): Boolean {
+        val state = mutableUi.value
+        val server = state.server ?: return false
+        val target = validatedMcpEndpoint(server.endpoint) ?: return false
+        if (!canPauseForAuthorization(request) || validatedMcpEndpoint(request.challenge.endpoint) != target ||
+            !candidate.isUsableFor(target)) return false
+        synchronized(dispatchGate) {
+            grant?.discard()
+            grant = candidate
+        }
+        mutableUi.value = state.copy(
+            authorizationRequired = null, authorized = true, catalog = null, names = emptyList(),
+            notice = "Connected for this send. Discover tools when ready.",
+        )
+        return true
+    }
 
     fun openPicker() {
         if (chatState.value.isChatGenerating) return
@@ -198,14 +234,22 @@ internal class NativeMcpChatSession(
         val session = live ?: return
         val state = mutableUi.value
         if (!current(session) || !state.pickerOpen || state.busy || server !in state.servers) return
-        mutableUi.value = state.copy(server = server, catalog = null, names = emptyList(), notice = null)
+        synchronized(dispatchGate) {
+            grant?.discard()
+            grant = null
+        }
+        mutableUi.value = state.copy(
+            server = server, catalog = null, names = emptyList(), notice = null,
+            authorizationRequired = null, authorized = false,
+        )
     }
 
     fun discover() {
         val session = live ?: return
         val state = mutableUi.value
         val server = state.server ?: return
-        if (!current(session) || !state.pickerOpen || state.busy) return
+        if (!current(session) || !state.pickerOpen || state.busy || state.authorizationRequired != null) return
+        val authorization = grant
         mutableUi.value = state.copy(busy = true, catalog = null, names = emptyList(), notice = null)
         operation = scope.launch {
             if (!serverStillSaved(server)) {
@@ -215,14 +259,27 @@ internal class NativeMcpChatSession(
                 return@launch
             }
             if (!current(session)) return@launch
-            val outcome = discoverServer(server)
-            if (!current(session)) return@launch
+            val requestScope = NativeToolRequestScope(dispatchGate) {
+                current(session) && mutableUi.value.server == server &&
+                    mutableUi.value.busy && grant === authorization
+            }
+            val outcome = discoverServer(server, authorization, requestScope)
+            if (!current(session) || grant !== authorization) return@launch
+            if (outcome is McpDiscoveryOutcome.AuthorizationRequired) {
+                synchronized(dispatchGate) {
+                    grant?.discard()
+                    grant = null
+                }
+            }
             mutableUi.update {
                 when (outcome) {
                     is McpDiscoveryOutcome.Success -> it.copy(busy = false, catalog = outcome.catalog,
                         notice = if (outcome.catalog.count == 0) "Server returned no tools." else null)
-                    is McpDiscoveryOutcome.AuthorizationRequired -> it.copy(busy = false,
-                        notice = "This server needs sign-in. Native chat currently supports anonymous servers only.")
+                    is McpDiscoveryOutcome.AuthorizationRequired -> it.copy(
+                        busy = false, catalog = null, names = emptyList(), authorized = false,
+                        authorizationRequired = outcome,
+                        notice = "Sign-in required. No automatic retry.",
+                    )
                     is McpDiscoveryOutcome.Failure -> it.copy(busy = false, notice = "Discovery failed. Try again.")
                 }
             }
@@ -250,11 +307,11 @@ internal class NativeMcpChatSession(
         if (!current(session) || !state.pickerOpen || state.busy) return
         val endpoint = validatedMcpEndpoint(server.endpoint)?.toString()
         if (endpoint == null || catalog.discoveryEndpoint != endpoint ||
-            McpChatToolSelection.prepare(catalog, state.names) == null) {
+            McpChatToolSelection.prepare(catalog, state.names) == null || !grantUsable(server, grant)) {
             mutableUi.update { it.copy(notice = "Selection is no longer valid. Discover tools again.") }
             return
         }
-        armed = NativeMcpChatSelection(session.id, server, catalog, state.names.toList())
+        armed = NativeMcpChatSelection(session.id, server, catalog, state.names.toList(), grant)
         mutableUi.value = state.copy(pickerOpen = false, armed = true, notice = null)
     }
 
@@ -268,7 +325,8 @@ internal class NativeMcpChatSession(
             message("MCP selection expired. Select tools again.")
             return null
         }
-        if (!serverStillSaved(selection.server) || !current(session) || armed !== selection) {
+        if (!serverStillSaved(selection.server) || !current(session) || armed !== selection ||
+            selection.grant !== grant || !grantUsable(selection.server, selection.grant)) {
             if (live === session) clear(cancelRunning = false)
             message("MCP server or chat changed. Select tools again.")
             return null
@@ -287,8 +345,18 @@ internal class NativeMcpChatSession(
             approveResult = { result -> approveResult(selection, result) },
             dispatchGate = dispatchGate,
             onAuthorizationRequired = {
-                if (isRequestAllowed(selection)) {
-                    message("MCP authorization required. Manage server sign-in in Studio.")
+                // An authorization challenge invalidates the run. Never replay as anonymous.
+                val rejected = synchronized(dispatchGate) {
+                    if (activeRun !== selection) false else {
+                        live = null
+                        grant?.discard()
+                        grant = null
+                        true
+                    }
+                }
+                if (rejected) scope.launch {
+                    if (activeRun === selection) clear()
+                    message("MCP sign-in required. Select the server again; no automatic retry.")
                 }
             },
         )
@@ -332,7 +400,7 @@ internal class NativeMcpChatSession(
             return null
         }
         if (!serverStillSaved(selection.server) || !isRequestAllowed(selection)) return null
-        return callTool(review)
+        return callTool(review, selection.grant)
     }
 
     private suspend fun approveResult(selection: NativeMcpChatSelection, result: NativeToolResult): Boolean {
@@ -381,6 +449,8 @@ internal class NativeMcpChatSession(
             val running = activeRun != null
             live = null
             activeRun = null
+            grant?.discard()
+            grant = null
             running
         }
         armed = null

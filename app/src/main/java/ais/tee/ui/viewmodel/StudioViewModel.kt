@@ -357,8 +357,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             // QuickPrivacyModeStore.setEnabled synchronizes on this same gate.
             dispatchGate = privacy,
             loadServers = { withContext(Dispatchers.IO) { servers.load() } },
-            discoverServer = { server -> transport.discoverChecked(server.endpoint, server.id) },
-            callTool = { review -> transport.callToolChecked(review) },
+            discoverServer = { server, grant, requestScope ->
+                transport.withAuthorization(grant).discoverChecked(server.endpoint, server.id, requestScope)
+            },
+            callTool = { review, grant -> transport.withAuthorization(grant).callToolChecked(review) },
             cancelSend = ::cancelChatGeneration,
             message = ::showSnackbar,
         )
