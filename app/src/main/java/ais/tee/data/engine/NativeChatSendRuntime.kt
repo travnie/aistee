@@ -17,6 +17,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
+internal class NativeToolScopeRevokedException : CancellationException("Tool scope revoked")
+
 internal data class NativeToolExecution(
     val result: NativeToolResult,
     val receipt: NativeToolReceipt,
@@ -133,9 +135,9 @@ internal suspend fun executeNativeChatSend(
         val providerReceipts = mutableListOf<NativeToolReceipt>()
         val providerToolExecutor = request.executeTool?.let { execute ->
             suspend { call: NativeToolCall ->
-                if (request.openAiToolRequestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
+                if (request.openAiToolRequestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
                 val execution = execute(call)
-                if (request.openAiToolRequestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
+                if (request.openAiToolRequestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
                 providerReceipts += execution.receipt
                 onToolReceipt(provider, model, execution.receipt)
                 execution.result

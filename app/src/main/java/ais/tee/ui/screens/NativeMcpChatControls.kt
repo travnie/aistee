@@ -148,6 +148,7 @@ private fun NativeMcpConsentDialog(prompt: NativeMcpChatPrompt, session: NativeM
     AlertDialog(
         onDismissRequest = { session.answer(prompt.id, false) },
         title = { Text(if (run) "Run this MCP tool once?" else "Share MCP result with OpenAI?") },
+        modifier = Modifier.testTag("native_mcp_consent_dialog"),
         text = {
             Column(
                 Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
