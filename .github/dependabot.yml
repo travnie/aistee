@@ -27,9 +27,9 @@ updates:
     commit-message:
       prefix: "deps"
     ignore:
-      # Re-enable this release after CodeQL adds compiler support.
+      # Re-enable after CodeQL adds compiler support (2.5.0: CodeQL supports Kotlin <2.4.30).
       - dependency-name: "org.jetbrains.kotlin*"
-        versions: ["2.4.20"]
+        versions: ["2.4.20", "2.5.0"]
       # 0.112.0 and 0.113.0 break YAML/Docbench JVM tests with NoSuchMethodError (#432, #467).
       - dependency-name: "io.heapy.kotaml:kotaml"
         versions: ["0.112.0", "0.113.0"]
