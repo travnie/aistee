@@ -79,7 +79,7 @@ class NativeMcpChatControlsTest {
                 assertNull(shared)
             }
             compose.onNodeWithTag("native_mcp_share_result").assertIsDisplayed()
-            compose.onNodeWithTag("native_mcp_share_result").captureRoboImage("build/outputs/roborazzi/native_mcp_share_compact.png")
+            compose.onNodeWithTag("native_mcp_consent_dialog").captureRoboImage("build/outputs/roborazzi/native_mcp_share_compact.png")
             compose.onNodeWithTag("native_mcp_share_result").performClick()
             compose.waitUntil(5_000) { !h.session.ui.value.running }
             compose.runOnIdle {

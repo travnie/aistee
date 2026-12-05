@@ -1304,8 +1304,9 @@ class AiChatService(
                         endpointTag = customEndpointTag
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                if (openAiToolRequestAllowed != null && e is CancellationException) throw e
                 currentCoroutineContext().ensureActive()
                 val latency = System.currentTimeMillis() - startTime
                 val errorDetails = e.localizedMessage ?: e.message ?: "Unknown error"
@@ -1841,7 +1842,7 @@ class AiChatService(
 
         repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
             currentCoroutineContext().ensureActive()
-            if (requestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
+            if (requestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
             val basePayload = buildOpenAiRequestPayload(
                 model = model,
                 stream = false,
@@ -1863,7 +1864,7 @@ class AiChatService(
                 client = if (apiProcessingMode == ApiProcessingMode.FLEX) openAiFlexHttpClient else httpClient,
                 requestAllowed = requestAllowed,
             )
-            if (requestAllowed?.invoke() == false) throw CancellationException("Tool scope revoked")
+            if (requestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
             val parsed = json.parseToJsonElement(responseBody).jsonObject
             ensureOpenAiBufferedResponseCompleted(parsed)
             usage = mergeProviderUsage(usage, extractOpenAiUsage(parsed))
@@ -3031,7 +3032,7 @@ class AiChatService(
         continuation.invokeOnCancellation { call.cancel() }
         if (requestAllowed?.invoke() == false) {
             call.cancel()
-            continuation.resumeWithException(CancellationException("Tool scope revoked"))
+            continuation.resumeWithException(NativeToolScopeRevokedException())
             return@suspendCancellableCoroutine
         }
         if (!continuation.isActive) return@suspendCancellableCoroutine

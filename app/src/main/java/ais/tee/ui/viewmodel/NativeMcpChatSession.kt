@@ -333,8 +333,8 @@ internal class NativeMcpChatSession(
         pending.answer.complete(approve && activeRun?.let(::isRequestAllowed) == true)
     }
 
-    fun finish(selection: NativeMcpChatSelection?) {
-        if (selection != null && activeRun === selection) clear(cancelRunning = false)
+    fun finish(selection: NativeMcpChatSelection) {
+        if (activeRun === selection) clear(cancelRunning = false)
     }
 
     fun cancelForStop() = clear(cancelRunning = false)
