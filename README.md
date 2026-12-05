@@ -58,6 +58,8 @@ Android also accepts shared text, images and application files. Web content is s
 
 **Web sessions, API keys, gateways and external apps are separate authorization and funding routes.** A consumer login does not become an API key.
 
+<a name="provider-support-matrix"></a>
+
 <details>
 <summary><strong>Expand provider support matrix</strong> (login, uploads, activity)</summary>
 

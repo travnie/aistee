@@ -2,7 +2,9 @@
 
 This note turns current provider and platform documentation into *candidate* Aistee work. The maintained product backlog is [product-ideas.md](product-ideas.md); existing transport and state rules are in [provider-runtime.md](provider-runtime.md). It does not claim that an account-backed WebView exposes an API feature or that ordinary subscription access automatically includes API usage. The OpenAI subscription-backed runtime update was checked against `main` at `3754a55` on 30 September 2026; older provider/APK findings below retain their original research context.
 
-## Recommended order
+## September candidate ranking
+
+Current implementation order: [Provider workflows](product-ideas.md#provider-workflows).
 
 | Priority | Candidate and smallest useful slice | Boundary / acceptance check | Evidence |
 | --- | --- | --- | --- |
