@@ -42,7 +42,7 @@ class ScopedOpenAiToolsTest {
             prompt = "test", provider = AiProvider.CHATGPT, modelName = "gpt-test-model",
             apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
             allowSimulationFallback = false, tools = listOf(tool), executeTool = executor,
-            openAiToolRequestAllowed = h.allowed::get,
+            openAiToolRequestScope = NativeToolRequestScope(h.allowed, h.allowed::get),
         )
 
     @Test
@@ -56,6 +56,15 @@ class ScopedOpenAiToolsTest {
         }
         assertTrue(result.exceptionOrNull() is CancellationException)
         assertEquals(1, h.requests.get())
+    }
+
+    @Test
+    fun revokedScopeBeforeFirstRequestSendsNothing() = runBlocking {
+        val h = Harness()
+        h.allowed.set(false)
+        val result = runCatching { send(h) { throw AssertionError("Unexpected call") } }
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertEquals(0, h.requests.get())
     }
 
     @Test

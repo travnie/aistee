@@ -19,6 +19,20 @@ import kotlinx.coroutines.coroutineScope
 
 internal class NativeToolScopeRevokedException : CancellationException("Tool scope revoked")
 
+/** Final HTTP enqueue and user revocation share a short, non-suspending gate. */
+class NativeToolRequestScope internal constructor(
+    private val gate: Any,
+    private val allowed: () -> Boolean,
+) {
+    internal fun isAllowed(): Boolean = allowed()
+
+    internal fun tryEnqueue(enqueue: () -> Unit): Boolean = synchronized(gate) {
+        if (!allowed()) return@synchronized false
+        enqueue()
+        true
+    }
+}
+
 internal data class NativeToolExecution(
     val result: NativeToolResult,
     val receipt: NativeToolReceipt,
@@ -40,10 +54,10 @@ internal data class NativeChatSendRequest(
     /** Chat's ChatGPT plan binding; ChatGPT then runs only on that plan, never on the API key. */
     val chatGptPlanClientId: String? = null,
     /** Non-null only for an explicitly scoped foreground OpenAI MCP send. */
-    val openAiToolRequestAllowed: (() -> Boolean)? = null,
+    val openAiToolRequestScope: NativeToolRequestScope? = null,
 ) {
     init {
-        require(openAiToolRequestAllowed == null || (
+        require(openAiToolRequestScope == null || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
                 chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
                 !allowSingleProviderSimulationFallback && tools.isNotEmpty()
@@ -135,9 +149,9 @@ internal suspend fun executeNativeChatSend(
         val providerReceipts = mutableListOf<NativeToolReceipt>()
         val providerToolExecutor = request.executeTool?.let { execute ->
             suspend { call: NativeToolCall ->
-                if (request.openAiToolRequestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
+                if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 val execution = execute(call)
-                if (request.openAiToolRequestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
+                if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 providerReceipts += execution.receipt
                 onToolReceipt(provider, model, execution.receipt)
                 execution.result
@@ -158,7 +172,7 @@ internal suspend fun executeNativeChatSend(
             tools = providerTools,
             executeTool = providerToolExecutor,
             chatGptPlan = planAuth,
-            openAiToolRequestAllowed = request.openAiToolRequestAllowed,
+            openAiToolRequestScope = request.openAiToolRequestScope,
         )
         return NativeChatGeneratedResponse(
             provider = provider,

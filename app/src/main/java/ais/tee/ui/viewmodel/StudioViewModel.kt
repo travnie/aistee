@@ -342,6 +342,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             chatState = uiState,
             privacyEnabled = privacy.enabled,
             privacyRevision = privacy.revision,
+            // QuickPrivacyModeStore.setEnabled synchronizes on this same gate.
+            dispatchGate = privacy,
             loadServers = { withContext(Dispatchers.IO) { servers.load() } },
             discoverServer = { server -> transport.discoverChecked(server.endpoint, server.id) },
             callTool = { review -> transport.callToolChecked(review) },
@@ -2445,7 +2447,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             .orEmpty()
         // Incognito turns are never queued: the background job would persist the text.
         if (
-            activeConversation != null &&
+            mcpSelection == null && activeConversation != null &&
             !initialState.isActiveConversationIncognito &&
             shouldQueueNativeChatSend(
                 isOnline = networkAvailability.isOnline.value,
@@ -2510,12 +2512,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
                         mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
+                val activeProjectId = _uiState.value.nativeChat.activeConversation?.projectId
+                    ?: DEFAULT_PROJECT_ID
+                val benchTools = NativeBenchChatTools(
+                    context = getApplication(),
+                    projectId = activeProjectId,
+                )
+                val conversationId = _uiState.value.nativeChat.activeConversationId
+                // Skills run only for the foreground, single-provider reply and never in incognito.
+                val skillTools = if (targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                    NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
+                        askActiveSkillPrompt(conversationId, skill, stage)
+                    })
+                } else {
+                    null
+                }
+                val localDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val selectedNames = localDefinitions.map { it.name } + mcpSelection?.names.orEmpty()
+                if (selectedNames.distinct().size != selectedNames.size) {
+                    showSnackbar("Tool names conflict. Select tools again.")
+                    return@launch
+                }
+                if (mcpSelection != null && !networkAvailability.isOnline.value) {
+                    showSnackbar("MCP sends need an active connection and cannot be queued.")
+                    return@launch
+                }
                 val mcpTools = if (mcpSelection != null) {
                     nativeMcpChatSession.start(mcpSelection) ?: return@launch
                 } else null
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
                 if (mcpSelection != null && mcpDefinitions.isEmpty()) return@launch
+                val toolDefinitions = localDefinitions + mcpDefinitions
+                val mcpRequestScope = mcpSelection?.let { selection ->
+                    nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
+                }
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
                 val now = System.currentTimeMillis()
                 val userMessageId = "user_$now"
@@ -2550,31 +2581,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 persistNativeChat()
                 _uiState.value.nativeChat.activeConversationId.let(::publishNativeConversationShortcut)
                 val currentMessages = _uiState.value.chatMessages
-                val activeProjectId = _uiState.value.nativeChat.activeConversation?.projectId
-                    ?: DEFAULT_PROJECT_ID
-                val benchTools = NativeBenchChatTools(
-                    context = getApplication(),
-                    projectId = activeProjectId,
-                )
-                val conversationId = _uiState.value.nativeChat.activeConversationId
-                // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
-                    NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
-                        askActiveSkillPrompt(conversationId, skill, stage)
-                    })
-                } else {
-                    null
-                }
-                // One explicitly selected MCP server per send; keep local tool names disjoint.
-                val toolDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty() + mcpDefinitions
-                if (toolDefinitions.map { it.name }.distinct().size != toolDefinitions.size) {
-                    showSnackbar("Tool names conflict. Select tools again.")
-                    return@launch
-                }
-                val mcpRequestAllowed: (() -> Boolean)? = mcpSelection?.let { selection ->
-                    { generationId == activeChatGenerationId.get() && nativeMcpChatSession.isRequestAllowed(selection) }
-                }
-
                 executeNativeChatSend(
                     request = NativeChatSendRequest(
                         prompt = trimmed,
@@ -2589,7 +2595,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         allowSingleProviderSimulationFallback = targetProvider != AiProvider.ALL && mcpSelection == null,
                         tools = toolDefinitions,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
-                        openAiToolRequestAllowed = mcpRequestAllowed,
+                        openAiToolRequestScope = mcpRequestScope,
                         executeTool = { call ->
                             if (mcpTools?.handles(call.name) == true) {
                                 mcpTools.executeWithReceipt(targetProvider, call)

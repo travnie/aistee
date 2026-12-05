@@ -1125,12 +1125,12 @@ class AiChatService(
         executeTool: (suspend (NativeToolCall) -> NativeToolResult)? = null,
         apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
         chatGptPlan: ChatGptPlanAuth? = null,
-        openAiToolRequestAllowed: (() -> Boolean)? = null,
+        openAiToolRequestScope: NativeToolRequestScope? = null,
     ): ModelChatMessage = withContext(Dispatchers.IO) {
         require(tools.isEmpty() || executeTool != null) {
             "A tool executor is required when client tools are offered"
         }
-        require(openAiToolRequestAllowed == null || (provider == AiProvider.CHATGPT && chatGptPlan == null &&
+        require(openAiToolRequestScope == null || (provider == AiProvider.CHATGPT && chatGptPlan == null &&
             apiKeys.openAiKey.isNotBlank() && tools.isNotEmpty() && !allowSimulationFallback)) {
             "Scoped tools require direct OpenAI API-key execution"
         }
@@ -1215,7 +1215,7 @@ class AiChatService(
                                 tools = tools,
                                 executeTool = checkNotNull(executeTool),
                                 apiProcessingMode = apiProcessingMode,
-                                requestAllowed = openAiToolRequestAllowed,
+                                requestScope = openAiToolRequestScope,
                             )
                             onTextDelta != null -> callOpenAiStreamApi(
                                 prompt, effectiveModel, key, systemInstruction, conversationHistory, onTextDelta,
@@ -1226,7 +1226,7 @@ class AiChatService(
                                 apiProcessingMode
                             )
                         }
-                        providerReplayState = if (openAiToolRequestAllowed == null) result.replayState else null
+                        providerReplayState = if (openAiToolRequestScope == null) result.replayState else null
                         providerUsage = result.usage
                         result.text
                     }
@@ -1827,7 +1827,7 @@ class AiChatService(
         tools: List<NativeToolDefinition>,
         executeTool: suspend (NativeToolCall) -> NativeToolResult,
         apiProcessingMode: ApiProcessingMode,
-        requestAllowed: (() -> Boolean)? = null,
+        requestScope: NativeToolRequestScope? = null,
     ): OpenAiGenerationResult {
         val url = "https://api.openai.com/v1/responses"
         val input = buildOpenAiResponseInput(
@@ -1842,7 +1842,7 @@ class AiChatService(
 
         repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
             currentCoroutineContext().ensureActive()
-            if (requestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
+            if (requestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
             val basePayload = buildOpenAiRequestPayload(
                 model = model,
                 stream = false,
@@ -1862,23 +1862,23 @@ class AiChatService(
                 request,
                 "Empty response from OpenAI server",
                 client = if (apiProcessingMode == ApiProcessingMode.FLEX) openAiFlexHttpClient else httpClient,
-                requestAllowed = requestAllowed,
+                requestScope = requestScope,
             )
-            if (requestAllowed?.invoke() == false) throw NativeToolScopeRevokedException()
+            if (requestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
             val parsed = json.parseToJsonElement(responseBody).jsonObject
             ensureOpenAiBufferedResponseCompleted(parsed)
             usage = mergeProviderUsage(usage, extractOpenAiUsage(parsed))
             val output = (parsed[JSON_OUTPUT_KEY] as? JsonArray)
                 ?.mapNotNull { it as? JsonObject }
                 ?: throw IOException("OpenAI response is missing output")
-            if (requestAllowed == null) replayItems += output
+            if (requestScope == null) replayItems += output
 
             val calls = parseOpenAiToolCalls(parsed, json)
             if (calls.isEmpty()) {
                 return OpenAiGenerationResult(
                     text = extractOpenAiResponseText(parsed)
                         ?: "Received empty message content from OpenAI.",
-                    replayState = if (requestAllowed == null) encodeOpenAiReplayState(replayItems) else null,
+                    replayState = if (requestScope == null) encodeOpenAiReplayState(replayItems) else null,
                     usage = usage,
                 )
             }
@@ -1891,7 +1891,7 @@ class AiChatService(
             val resultItems = buildOpenAiToolResultItems(results)
                 .mapNotNull { it as? JsonObject }
             input += resultItems
-            if (requestAllowed == null) replayItems += resultItems
+            if (requestScope == null) replayItems += resultItems
         }
         throw IOException("OpenAI tool-call loop ended unexpectedly")
     }
@@ -3026,17 +3026,11 @@ class AiChatService(
         httpErrorContext: String? = null,
         client: OkHttpClient = httpClient,
         maxResponseBytes: Long? = null,
-        requestAllowed: (() -> Boolean)? = null,
+        requestScope: NativeToolRequestScope? = null,
     ): String = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
-        if (requestAllowed?.invoke() == false) {
-            call.cancel()
-            continuation.resumeWithException(NativeToolScopeRevokedException())
-            return@suspendCancellableCoroutine
-        }
-        if (!continuation.isActive) return@suspendCancellableCoroutine
-        call.enqueue(object : Callback {
+        val callback = object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isActive) continuation.resumeWithException(e)
             }
@@ -3072,8 +3066,14 @@ class AiChatService(
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
             }
-        })
         }
+        val enqueue: () -> Unit = { if (continuation.isActive) call.enqueue(callback) }
+        if (requestScope == null) enqueue()
+        else if (!requestScope.tryEnqueue(enqueue)) {
+            call.cancel()
+            if (continuation.isActive) continuation.resumeWithException(NativeToolScopeRevokedException())
+        }
+    }
 
     // --- OpenAI-compatible provider/gateway boundary ---
     private suspend fun callOpenAiCompatibleStreamApi(
