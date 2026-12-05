@@ -43,9 +43,13 @@ import ais.tee.data.skills.checkedSkillAssistText
 import ais.tee.data.skills.composeLocalSkillSystemInstruction
 import ais.tee.data.tokenizer.ChatContextWarning
 import ais.tee.data.tokenizer.LocalTokenCounter
+import ais.tee.data.tokenizer.TokenArenaTokenMeasurement
+import ais.tee.data.tokenizer.TokenArenaVariant
 import ais.tee.data.tokenizer.chatContextWarning
 import ais.tee.data.tokenizer.knownChatContextWindowTokens
+import ais.tee.data.tokenizer.measureForArena
 import ais.tee.data.tokenizer.planChatContextBudget
+import ais.tee.data.tokenizer.providerPreflightRequest
 import ais.tee.navigation.QuickActionDestination
 import ais.tee.notifications.NATIVE_CHAT_QUEUED_SEND_TAG
 import ais.tee.notifications.NativeChatConversationShortcuts
@@ -2199,6 +2203,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             systemPrompt = composeLocalSkillSystemInstruction(profileSystemPrompt, enabledLocalSkills),
             activeProfile = state.mergedProfile.takeIf { state.includeSystemProfileInChat },
         )
+    }
+
+    internal suspend fun measureTokenArenaInput(
+        provider: AiProvider,
+        model: String,
+        variant: TokenArenaVariant,
+    ): TokenArenaTokenMeasurement {
+        val keys = _uiState.value.apiKeyConfig
+        val key = when (provider) {
+            AiProvider.GEMINI -> keys.geminiKey
+            AiProvider.CLAUDE -> keys.claudeKey
+            else -> error("Unsupported Token Arena provider")
+        }
+        check(key.isNotBlank()) { "Token Arena requires a provider API key" }
+        require(model in provider.availableModels) { "Unsupported Token Arena model" }
+        val request = variant.providerPreflightRequest(UUID.randomUUID().toString())
+        return aiChatService.countTokenArenaInputBudget(request, provider, model, key)
+            .measureForArena(variant)
     }
 
     /**

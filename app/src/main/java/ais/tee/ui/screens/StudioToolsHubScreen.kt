@@ -22,7 +22,8 @@ internal enum class StudioToolsSection {
     AGENTS,
     MCP,
     JOBS,
-    PRIVACY
+    PRIVACY,
+    TOKEN_ARENA,
 }
 
 /**
@@ -57,6 +58,7 @@ fun SkillsBrowserScreen(viewModel: StudioViewModel) {
                                 StudioToolsSection.MCP -> "MCP"
                                 StudioToolsSection.JOBS -> "Jobs"
                                 StudioToolsSection.PRIVACY -> "Privacy"
+                                StudioToolsSection.TOKEN_ARENA -> "Token Arena"
                             }
                         )
                     }
@@ -85,6 +87,10 @@ fun SkillsBrowserScreen(viewModel: StudioViewModel) {
             )
             StudioToolsSection.PRIVACY -> PrivacySettingsPanel(
                 modifier = Modifier.weight(1f)
+            )
+            StudioToolsSection.TOKEN_ARENA -> TokenArenaPanel(
+                viewModel = viewModel,
+                modifier = Modifier.weight(1f),
             )
         }
     }
