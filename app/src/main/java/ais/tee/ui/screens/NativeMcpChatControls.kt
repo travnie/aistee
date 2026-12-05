@@ -7,7 +7,7 @@ import ais.tee.ui.viewmodel.NativeMcpChatSession
 import ais.tee.ui.viewmodel.NativeMcpChatUi
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.nativeMcpChatEligible
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -104,8 +105,11 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                     )
                     matches.forEach { tool ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { session.toggleTool(tool.nativeName) }
-                                .padding(vertical = 4.dp),
+                            Modifier.fillMaxWidth().toggleable(
+                                value = tool.nativeName in state.names,
+                                role = Role.Checkbox,
+                                onValueChange = { session.toggleTool(tool.nativeName) },
+                            ).padding(vertical = 4.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             Checkbox(checked = tool.nativeName in state.names, onCheckedChange = null)

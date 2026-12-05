@@ -339,8 +339,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val nativeMcpSessionDelegate = lazy {
         val privacy = QuickPrivacyModeStore.get(getApplication<Application>())
-        val servers = McpServerStore(getApplication<Application>())
-        val transport = McpHttpDiscovery()
+        val servers by lazy { McpServerStore(getApplication<Application>()) }
+        val transport by lazy { McpHttpDiscovery() }
         NativeMcpChatSession(
             scope = viewModelScope,
             chatState = uiState,
@@ -348,7 +348,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             privacyRevision = privacy.revision,
             loadServers = { withContext(Dispatchers.IO) { servers.load() } },
             discoverServer = { server -> transport.discoverChecked(server.endpoint, server.id) },
-            callTool = transport::callToolChecked,
+            callTool = { review -> transport.callToolChecked(review) },
             cancelSend = ::cancelChatGeneration,
             message = ::showSnackbar,
         )
