@@ -1,5 +1,6 @@
 package ais.tee.ui.viewmodel
 
+import ais.tee.data.engine.AiChatService
 import ais.tee.data.engine.McpDiscoveryOutcome
 import ais.tee.data.engine.McpServerSnapshot
 import ais.tee.data.engine.McpToolCallOutcome
@@ -13,20 +14,28 @@ import ais.tee.data.model.NativeChatConversation
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.NativeToolResult
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
 
 class NativeMcpChatSessionTest {
-    internal class Harness(scope: CoroutineScope) {
+    internal class Harness(scope: CoroutineScope, onCancelSend: () -> Unit = {}) {
         val server = McpServerConfiguration("demo", "Demo", "https://example.com/mcp")
         val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
             server.id, "a".repeat(32),
@@ -61,7 +70,7 @@ class NativeMcpChatSessionTest {
                 calls++
                 McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, "private output"))
             },
-            cancelSend = { cancellations++ },
+            cancelSend = { cancellations++; onCancelSend() },
             message = {},
             promptDispatcher = Dispatchers.Unconfined,
         )
@@ -162,6 +171,44 @@ class NativeMcpChatSessionTest {
             assertEquals(0, h.calls)
             assertEquals(1, h.cancellations)
         } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
+    fun revokedSessionCancelsAnInFlightProviderCall() = runBlocking {
+        var cancelSend: () -> Unit = {}
+        val h = Harness(this) { cancelSend() }
+        val started = CompletableDeferred<Call>()
+        val release = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val service = AiChatService(OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            started.complete(chain.call())
+            release.await(5, TimeUnit.SECONDS)
+            throw IOException("Test request released")
+        }.build())
+        try {
+            val (selection, tools) = h.start()
+            val execution = async {
+                service.generateResponse(
+                    prompt = "test", provider = AiProvider.CHATGPT, modelName = "gpt-test-model",
+                    apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
+                    allowSimulationFallback = false, tools = tools.definitions(AiProvider.CHATGPT),
+                    executeTool = { throw AssertionError("Unexpected tool call") },
+                    openAiToolRequestScope = h.session.providerScope(selection) { true },
+                )
+            }
+            cancelSend = { execution.cancel() }
+            val call = withTimeout(5_000) { started.await() }
+            h.session.clear()
+            withTimeout(5_000) { execution.cancelAndJoin() }
+            assertTrue(call.isCanceled())
+            assertEquals(1, h.cancellations)
+            assertEquals(1, requests.get())
+            assertEquals(0, h.calls)
+        } finally {
+            release.countDown()
             h.session.clear(cancelRunning = false)
         }
     }
