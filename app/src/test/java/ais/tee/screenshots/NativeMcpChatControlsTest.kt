@@ -33,7 +33,15 @@ import org.robolectric.annotation.GraphicsMode
 class NativeMcpChatControlsTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun pickerAndBothConsentDialogsAtLargeFontScale() {
+    @Test fun compactLargeText() = exercise("compact", 1.5f)
+
+    @Test @Config(qualifiers = "w610dp-h500dp-xxhdpi")
+    fun medium() = exercise("medium", 1f)
+
+    @Test @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
+    fun expanded() = exercise("expanded", 1f)
+
+    private fun exercise(size: String, fontScale: Float) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val h = NativeMcpChatSessionTest.Harness(scope)
         var shared: String? = null
@@ -41,7 +49,7 @@ class NativeMcpChatControlsTest {
             compose.setContent {
                 val chat by h.chat.collectAsStateWithLifecycle()
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
                     AisteeTheme(darkTheme = true) {
                         Surface { NativeMcpChatControls(h.session, chat) }
                     }
@@ -79,7 +87,7 @@ class NativeMcpChatControlsTest {
                 assertNull(shared)
             }
             compose.onNodeWithTag("native_mcp_share_result").assertIsDisplayed()
-            compose.onNodeWithTag("native_mcp_consent_dialog").captureRoboImage("build/outputs/roborazzi/native_mcp_share_compact.png")
+            compose.onNodeWithTag("native_mcp_consent_dialog").captureRoboImage("build/outputs/roborazzi/native_mcp_share_$size.png")
             compose.onNodeWithTag("native_mcp_share_result").performClick()
             compose.waitUntil(5_000) { !h.session.ui.value.running }
             compose.runOnIdle {

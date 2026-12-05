@@ -143,6 +143,25 @@ class NativeMcpChatSessionTest {
     }
 
     @Test
+    fun removedServerCannotShareItsResult() = runBlocking {
+        val h = Harness(this)
+        try {
+            val (_, tools) = h.start()
+            val execution = async { tools.executeWithReceipt(AiProvider.CHATGPT, h.call()) }
+            h.session.answer(h.prompt().id, true)
+            val share = withTimeout(3_000) {
+                h.session.ui.first { it.prompt?.kind == NativeMcpChatPromptKind.SHARE }.prompt!!
+            }
+            h.saved = emptyList()
+            h.session.answer(share.id, true)
+            assertTrue(execution.await().result.isError)
+            assertEquals(1, h.calls)
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
     fun changedSavedConfigurationBlocksSendBeforeAnyToolCall() = runBlocking {
         val h = Harness(this)
         try {

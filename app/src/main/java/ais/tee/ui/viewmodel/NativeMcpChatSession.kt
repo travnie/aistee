@@ -5,6 +5,7 @@ import ais.tee.data.engine.McpServerSnapshot
 import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.NativeMcpChatTools
+import ais.tee.data.engine.NativeToolRequestScope
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.McpChatToolSelection
@@ -116,6 +117,7 @@ internal class NativeMcpChatSession(
     private val cancelSend: () -> Unit,
     private val message: (String) -> Unit,
     private val promptDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val dispatchGate: Any = Any(),
 ) {
     private class Session(val id: Long, val target: NativeMcpChatTarget)
     private class PendingAnswer(val id: Long, val answer: CompletableDeferred<Boolean>)
@@ -139,6 +141,9 @@ internal class NativeMcpChatSession(
         return chatState.value.isChatGenerating && activeRun === selection && session.id == selection.id && current(session) &&
             mutableUi.value.catalog === selection.catalog
     }
+
+    fun providerScope(selection: NativeMcpChatSelection, generationAllowed: () -> Boolean) =
+        NativeToolRequestScope(dispatchGate) { generationAllowed() && isRequestAllowed(selection) }
 
     fun armedSelection(): NativeMcpChatSelection? = armed
 
@@ -256,7 +261,7 @@ internal class NativeMcpChatSession(
             message("MCP server or chat changed. Select tools again.")
             return null
         }
-        activeRun = selection
+        synchronized(dispatchGate) { activeRun = selection }
         armed = null
         mutableUi.update { it.copy(armed = false, running = true) }
         val tools = NativeMcpChatTools.prepare(
@@ -268,6 +273,7 @@ internal class NativeMcpChatSession(
             isAllowed = { isRequestAllowed(selection) },
             runExplicitly = { review -> runReviewed(selection, review) },
             approveResult = { result -> approveResult(selection, result) },
+            dispatchGate = dispatchGate,
             onAuthorizationRequired = {
                 if (isRequestAllowed(selection)) {
                     message("MCP authorization required. Manage server sign-in in Studio.")
@@ -301,14 +307,17 @@ internal class NativeMcpChatSession(
         return callTool(review)
     }
 
-    private suspend fun approveResult(selection: NativeMcpChatSelection, result: NativeToolResult): Boolean =
-        ask(selection) { id ->
+    private suspend fun approveResult(selection: NativeMcpChatSelection, result: NativeToolResult): Boolean {
+        if (!serverStillSaved(selection.server)) return false
+        val approved = ask(selection) { id ->
             NativeMcpChatPrompt(
                 id, NativeMcpChatPromptKind.SHARE, selection.server.endpoint,
                 selection.catalog.summary(result.name)?.remoteName.orEmpty(), result.output,
                 isError = result.isError,
             )
         }
+        return approved && serverStillSaved(selection.server) && isRequestAllowed(selection)
+    }
 
     private suspend fun ask(
         selection: NativeMcpChatSelection, prompt: (Long) -> NativeMcpChatPrompt,
@@ -340,9 +349,12 @@ internal class NativeMcpChatSession(
     fun cancelForStop() = clear(cancelRunning = false)
 
     fun clear(cancelRunning: Boolean = true) {
-        val wasRunning = activeRun != null
-        live = null
-        activeRun = null
+        val wasRunning = synchronized(dispatchGate) {
+            val running = activeRun != null
+            live = null
+            activeRun = null
+            running
+        }
         armed = null
         pendingAnswer?.answer?.complete(false)
         pendingAnswer = null
