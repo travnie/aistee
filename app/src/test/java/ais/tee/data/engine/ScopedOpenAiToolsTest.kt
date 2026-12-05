@@ -42,6 +42,7 @@ class ScopedOpenAiToolsTest {
             prompt = "test", provider = AiProvider.CHATGPT, modelName = "gpt-test-model",
             apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
             allowSimulationFallback = false, tools = listOf(tool), executeTool = executor,
+            onTextDelta = { throw AssertionError("Scoped tools must use the buffered route") },
             openAiToolRequestScope = NativeToolRequestScope(h.allowed, h.allowed::get),
         )
 
