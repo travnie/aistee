@@ -9,6 +9,8 @@ import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.nativeMcpChatEligible
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -63,7 +65,7 @@ internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUi
         }
     }
     if (state.pickerOpen) NativeMcpPicker(state, session)
-    state.prompt?.let { NativeMcpConsentDialog(it, session) }
+    state.prompt?.let { prompt -> key(prompt.id) { NativeMcpConsentDialog(prompt, session) } }
 }
 
 @Composable
@@ -74,12 +76,14 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
         onDismissRequest = { session.clear() },
         title = { Text("MCP tools for next send") },
         text = {
-            Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("native_mcp_tool_list"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Choose a saved server, then discover its tools. Selected schemas go to the OpenAI API for this send only. Each remote call and result needs separate approval.")
-                state.servers.forEach { server ->
+                item {
+                    Text("Choose a saved server, then discover its tools. Selected schemas go to the OpenAI API for this send only. Each remote call and result needs separate approval.")
+                }
+                items(state.servers, key = { "server_${it.id}" }) { server ->
                     FilterChip(
                         selected = state.server == server,
                         enabled = !state.busy,
@@ -89,23 +93,27 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                     )
                 }
                 state.server?.let { server ->
-                    Text(server.endpoint, style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(
-                        onClick = session::discover, enabled = !state.busy,
-                        modifier = Modifier.testTag("native_mcp_discover"),
-                    ) { Text("Discover tools") }
+                    item {
+                        Text(server.endpoint, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(
+                            onClick = session::discover, enabled = !state.busy,
+                            modifier = Modifier.testTag("native_mcp_discover"),
+                        ) { Text("Discover tools") }
+                    }
                 }
-                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 state.catalog?.let { catalog ->
-                    Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available")
-                    OutlinedTextField(
-                        value = query, onValueChange = { query = it.take(256) },
-                        label = { Text("Search tools") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("native_mcp_search"),
-                    )
-                    matches.forEach { tool ->
+                    item {
+                        Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available")
+                        OutlinedTextField(
+                            value = query, onValueChange = { query = it.take(256) },
+                            label = { Text("Search tools") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("native_mcp_search"),
+                        )
+                    }
+                    items(matches, key = { "tool_${it.nativeName}" }) { tool ->
                         Row(
-                            Modifier.fillMaxWidth().toggleable(
+                            Modifier.fillMaxWidth().testTag("native_mcp_tool_${tool.nativeName}").toggleable(
                                 value = tool.nativeName in state.names,
                                 role = Role.Checkbox,
                                 onValueChange = { session.toggleTool(tool.nativeName) },
@@ -123,12 +131,12 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                             }
                         }
                     }
-                    if (matches.size < catalog.count) Text(
-                        "Up to 20 matches shown. Refine the search to find other tools.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    if (matches.size < catalog.count) item {
+                        Text("Up to 20 matches shown. Refine the search to find other tools.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.notice?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.error) } }
             }
         },
         confirmButton = {
@@ -180,9 +188,9 @@ private fun NativeMcpConsentDialog(prompt: NativeMcpChatPrompt, session: NativeM
                     Text("All ${pages.size} pages are included if approved.", style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { page-- }, enabled = page > 0) { Text("Prev") }
+                        TextButton(onClick = { page = (page - 1).coerceIn(0, pages.lastIndex) }, enabled = page > 0) { Text("Prev") }
                         Text("${page + 1}/${pages.size}")
-                        TextButton(onClick = { page++ }, enabled = page < pages.lastIndex) { Text("Next") }
+                        TextButton(onClick = { page = (page + 1).coerceIn(0, pages.lastIndex) }, enabled = page < pages.lastIndex) { Text("Next") }
                     }
                 }
                 SelectionContainer { Text(pages[page]) }

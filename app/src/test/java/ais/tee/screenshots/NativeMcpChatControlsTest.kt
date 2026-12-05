@@ -57,11 +57,16 @@ class NativeMcpChatControlsTest {
             }
             compose.onNodeWithTag("native_mcp_picker").performClick()
             compose.waitUntil(5_000) { !h.session.ui.value.busy }
-            compose.onNodeWithTag("native_mcp_server_demo").performScrollTo().performClick()
+            val pickerList = compose.onNodeWithTag("native_mcp_tool_list")
+            pickerList.performScrollToNode(hasTestTag("native_mcp_server_demo"))
+            compose.onNodeWithTag("native_mcp_server_demo").performClick()
             compose.runOnIdle { assertEquals(0, h.discoveries) }
-            compose.onNodeWithTag("native_mcp_discover").performScrollTo().performClick()
+            pickerList.performScrollToNode(hasTestTag("native_mcp_discover"))
+            compose.onNodeWithTag("native_mcp_discover").performClick()
             compose.waitUntil(5_000) { h.session.ui.value.catalog != null }
-            compose.onNodeWithText("read").performScrollTo().performClick()
+            val toolTag = "native_mcp_tool_${h.alias}"
+            pickerList.performScrollToNode(hasTestTag(toolTag))
+            compose.onNodeWithTag(toolTag).assertIsDisplayed().performClick()
             compose.onNodeWithTag("native_mcp_arm").assertIsEnabled().performClick()
             compose.runOnIdle {
                 val selection = requireNotNull(h.session.armedSelection())

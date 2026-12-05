@@ -187,6 +187,18 @@ internal fun upsertStreamingToolReceipt(
     }
 }
 
+/** Preserve recorded receipts, including equal repeated calls, without re-appending replayed copies. */
+internal fun mergeStreamingToolReceipts(
+    recorded: List<NativeToolReceipt>, completed: List<NativeToolReceipt>,
+): List<NativeToolReceipt> {
+    val remaining = recorded.groupingBy { it }.eachCount().toMutableMap()
+    return recorded + completed.filter { receipt ->
+        val count = remaining[receipt] ?: 0
+        if (count > 0) remaining[receipt] = count - 1
+        count == 0
+    }
+}
+
 data class StudioUiState(
     val baseProfile: Profile = PresetProfiles.DefaultBaseProfile,
     val selectedOverlay: ProfileOverlay? = null,
@@ -1125,6 +1137,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (!state.isNativeConversationStoreReady) return false
         if (state.projectLibrary.projects.none { it.id == projectId }) return false
+        if (state.nativeChat.activeConversation?.projectId != projectId) revokeNativeMcpSession()
         updateActiveNativeConversation { conversation ->
             conversation.copy(projectId = projectId, updatedAtEpochMs = System.currentTimeMillis())
         }
@@ -2098,8 +2111,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             streamingTextBatcher.discard(generationId, messageId)
             val now = System.currentTimeMillis()
             _uiState.update { state ->
-                val finalMessage = response.copy(id = messageId)
                 val index = state.chatMessages.indexOfFirst { it.id == messageId }
+                val finalMessage = response.copy(
+                    id = messageId,
+                    toolReceipts = mergeStreamingToolReceipts(
+                        state.chatMessages.getOrNull(index)?.toolReceipts.orEmpty(), response.toolReceipts,
+                    ),
+                )
                 val messages = if (index >= 0) {
                     state.chatMessages.toMutableList().apply { this[index] = finalMessage }
                 } else {
@@ -2512,7 +2530,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
                         mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
-                val activeProjectId = _uiState.value.nativeChat.activeConversation?.projectId
+                val toolOrigin = _uiState.value
+                val activeProjectId = toolOrigin.nativeChat.activeConversation?.projectId
                     ?: DEFAULT_PROJECT_ID
                 val benchTools = NativeBenchChatTools(
                     context = getApplication(),
@@ -2528,6 +2547,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     null
                 }
                 val localDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty()
+                currentCoroutineContext().ensureActive()
+                val preparedTarget = _uiState.value
+                if (generationId != activeChatGenerationId.get() ||
+                    !isSameChatTarget(initialState, preparedTarget) ||
+                    !isSameChatTarget(toolOrigin, preparedTarget) ||
+                    toolOrigin.nativeChat.activeConversation?.projectId != preparedTarget.nativeChat.activeConversation?.projectId ||
+                    initialState.chatGptPlanClientId != preparedTarget.chatGptPlanClientId ||
+                    initialState.apiProcessingMode != preparedTarget.apiProcessingMode ||
+                    initialState.apiKeyConfig != preparedTarget.apiKeyConfig ||
+                    initialState.isActiveConversationIncognito != preparedTarget.isActiveConversationIncognito
+                ) {
+                    showSnackbar("Chat or route changed. Send again.")
+                    return@launch
+                }
                 val selectedNames = localDefinitions.map { it.name } + mcpSelection?.names.orEmpty()
                 if (selectedNames.distinct().size != selectedNames.size) {
                     showSnackbar("Tool names conflict. Select tools again.")
@@ -2564,7 +2597,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     } ?: return@launch
                 } else null
-                if (generationId != activeChatGenerationId.get()) return@launch
+                currentCoroutineContext().ensureActive()
+                val sendTarget = _uiState.value
+                if (generationId != activeChatGenerationId.get() ||
+                    !isSameChatTarget(toolOrigin, sendTarget) ||
+                    toolOrigin.nativeChat.activeConversation?.projectId != sendTarget.nativeChat.activeConversation?.projectId ||
+                    preparedTarget.chatGptPlanClientId != sendTarget.chatGptPlanClientId ||
+                    preparedTarget.apiProcessingMode != sendTarget.apiProcessingMode ||
+                    preparedTarget.apiKeyConfig != sendTarget.apiKeyConfig
+                ) return@launch
                 val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
                 if (mcpSelection != null && mcpDefinitions.isEmpty()) return@launch
                 val toolDefinitions = localDefinitions + mcpDefinitions

@@ -44,6 +44,7 @@ internal fun nativeMcpChatEligible(state: StudioUiState): Boolean =
 
 internal class NativeMcpChatTarget private constructor(
     private val conversationId: String,
+    private val projectId: String?,
     private val model: String,
     private val processingMode: ApiProcessingMode,
     private val apiKey: String,
@@ -53,6 +54,7 @@ internal class NativeMcpChatTarget private constructor(
         !privacyEnabled && revision == privacyRevision &&
             nativeMcpChatEligible(state) &&
             state.nativeChat.activeConversationId == conversationId &&
+            state.nativeChat.activeConversation?.projectId == projectId &&
             state.selectedChatModel == model &&
             state.apiProcessingMode == processingMode &&
             state.apiKeyConfig.openAiKey == apiKey
@@ -61,7 +63,7 @@ internal class NativeMcpChatTarget private constructor(
         fun capture(state: StudioUiState, privacyEnabled: Boolean, revision: Long): NativeMcpChatTarget? =
             if (privacyEnabled || !nativeMcpChatEligible(state)) null
             else NativeMcpChatTarget(
-                state.nativeChat.activeConversationId, state.selectedChatModel,
+                state.nativeChat.activeConversationId, state.nativeChat.activeConversation?.projectId, state.selectedChatModel,
                 state.apiProcessingMode, state.apiKeyConfig.openAiKey, revision,
             )
     }
@@ -324,7 +326,7 @@ internal class NativeMcpChatSession(
             if (isRequestAllowed(selection)) message("Could not save tool approval. No MCP request sent.")
             return null
         }
-        if (!isRequestAllowed(selection)) return null
+        if (!serverStillSaved(selection.server) || !isRequestAllowed(selection)) return null
         return callTool(review)
     }
 

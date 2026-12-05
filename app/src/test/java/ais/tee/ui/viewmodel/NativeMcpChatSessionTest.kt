@@ -61,6 +61,7 @@ class NativeMcpChatSessionTest {
         var cancellations = 0
         val approvalReceipts = mutableListOf<NativeToolReceipt>()
         var approvalPersisted = true
+        var beforeApprovalSaved: suspend () -> Unit = {}
         val session = NativeMcpChatSession(
             scope, chat, privacy, revision,
             loadServers = { McpServerSnapshot(saved) },
@@ -94,6 +95,7 @@ class NativeMcpChatSessionTest {
             chat.value = chat.value.copy(isChatGenerating = true)
             return selection to requireNotNull(session.start(selection) {
                 approvalReceipts += it
+                beforeApprovalSaved()
                 approvalPersisted
             })
         }
@@ -209,6 +211,22 @@ class NativeMcpChatSessionTest {
             assertEquals(0, h.calls)
         } finally {
             release.countDown()
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
+    fun serverRemovedDuringApprovalSavePreventsDispatch() = runBlocking {
+        val h = Harness(this)
+        try {
+            h.beforeApprovalSaved = { h.saved = emptyList() }
+            val (_, tools) = h.start()
+            val execution = async { tools.executeWithReceipt(AiProvider.CHATGPT, h.call()) }
+            h.session.answer(h.prompt().id, true)
+            assertTrue(execution.await().result.isError)
+            assertEquals(1, h.approvalReceipts.size)
+            assertEquals(0, h.calls)
+        } finally {
             h.session.clear(cancelRunning = false)
         }
     }
