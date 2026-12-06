@@ -1546,6 +1546,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             nowEpochMs = System.currentTimeMillis(),
             newMessageId = { UUID.randomUUID().toString() },
         ) ?: return false
+        revokeNativeMcpSession()
         _uiState.update { current ->
             current.copy(
                 nativeChat = current.nativeChat.copy(
