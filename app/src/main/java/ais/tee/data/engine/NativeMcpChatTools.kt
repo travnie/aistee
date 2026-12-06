@@ -34,6 +34,7 @@ internal class NativeMcpChatTools private constructor(
     private val runExplicitly: suspend (McpToolCallReview) -> McpToolCallOutcome?,
     private val approveResult: suspend (NativeToolResult) -> Boolean,
     private val onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
+    private val dispatchGate: Any,
 ) {
     private val usedCallIds = mutableSetOf<String>()
     private val serverDestination = "MCP server"
@@ -70,7 +71,7 @@ internal class NativeMcpChatTools private constructor(
                 usedCallIds.size < MAX_NATIVE_TOOL_ROUNDS * MAX_NATIVE_TOOL_CALLS_PER_ROUND &&
                     usedCallIds.add(call.callId)
             }) return null
-        return McpToolCallReview.prepareForChat(endpoint, catalog, call.name, raw, ::isCurrent)
+        return McpToolCallReview.prepareForChat(endpoint, catalog, call.name, raw, ::isCurrent, dispatchGate)
     }
 
     private suspend fun complete(
@@ -171,13 +172,14 @@ internal class NativeMcpChatTools private constructor(
             runExplicitly: suspend (McpToolCallReview) -> McpToolCallOutcome?,
             approveResult: suspend (NativeToolResult) -> Boolean,
             onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
+            dispatchGate: Any = Any(),
         ): NativeMcpChatTools? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
             if (provider == AiProvider.ALL || catalog.discoveryEndpoint != url) return null
             if (!isAllowed() || currentCatalog() !== catalog) return null
             val selection = McpChatToolSelection.prepare(catalog, selectedNames) ?: return null
             return NativeMcpChatTools(provider, url, catalog, selection, currentCatalog, isAllowed,
-                runExplicitly, approveResult, onAuthorizationRequired)
+                runExplicitly, approveResult, onAuthorizationRequired, dispatchGate)
         }
     }
 }

@@ -213,7 +213,7 @@ internal class McpHttpDiscovery(
                             }
                         }
                         .build()
-                    val raw = requestPage(request, 1, review::isDispatchAllowed)
+                    val raw = requestPage(request, 1, review::enqueueIfAllowed)
                     val result = raw?.let { Json.parseToJsonElement(it).jsonObject[JSON_RPC_RESULT_FIELD] as? JsonObject }
                     val parsed = result?.let { parseMcpToolResult(review.call, it) }
                     if (parsed == null) McpToolCallOutcome.Failure(McpToolCallFailure.INVALID_RESPONSE)
@@ -257,7 +257,7 @@ internal class McpHttpDiscovery(
     private suspend fun requestPage(
         request: Request,
         expectedId: Int,
-        dispatchAllowed: () -> Boolean = { true },
+        dispatch: ((() -> Unit) -> Boolean)? = null,
     ): String? =
         suspendCancellableCoroutine { continuation ->
             val header = authorization?.let { grant ->
@@ -268,14 +268,7 @@ internal class McpHttpDiscovery(
                 .header("Authorization", header).build()
             val call = calls.newCall(outgoing)
             continuation.invokeOnCancellation { call.cancel() }
-            // Last local check before enqueue. Cancellation cannot undo a request already sent.
-            if (!dispatchAllowed()) {
-                call.cancel()
-                continuation.resumeWithException(McpDispatchBlockedException())
-                return@suspendCancellableCoroutine
-            }
-            if (!continuation.isActive) return@suspendCancellableCoroutine
-            call.enqueue(object : Callback {
+            val callback = object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
@@ -305,7 +298,14 @@ internal class McpHttpDiscovery(
                         onFailure = { continuation.resumeWithException(it) },
                     )
                 }
-            })
+            }
+            // Serialize the final enqueue with native-chat revocation. Already-sent calls cannot be recalled.
+            val enqueue: () -> Unit = { if (continuation.isActive) call.enqueue(callback) }
+            if (dispatch == null) enqueue()
+            else if (!dispatch(enqueue)) {
+                call.cancel()
+                if (continuation.isActive) continuation.resumeWithException(McpDispatchBlockedException())
+            }
         }
 
     /** Reads SSE incrementally; an open stream may be closed after the final correlated event. */

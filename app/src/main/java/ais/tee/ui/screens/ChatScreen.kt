@@ -43,6 +43,7 @@ import ais.tee.ui.viewmodel.MarkdownWorkspaceViewModel
 import ais.tee.ui.viewmodel.NavigationTab
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
+import ais.tee.ui.viewmodel.nativeMcpChatEligible
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -1308,6 +1309,9 @@ private fun NativeChatDetailPane(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
+                    if (nativeMcpChatEligible(uiState)) {
+                        NativeMcpChatControls(viewModel.nativeMcpChatSession, uiState)
+                    }
                     uiState.pendingActiveSkillPrompt
                         ?.takeIf { it.conversationId == uiState.nativeChat.activeConversationId }
                         ?.let { prompt ->

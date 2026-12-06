@@ -14,13 +14,17 @@ internal class McpToolCallReview private constructor(
     val parameterHeaders: Map<String, String>,
     val epoch: Int,
     private val dispatchAllowed: () -> Boolean,
+    dispatchGate: Any,
 ) {
     private val approved = AtomicBoolean(false)
     private val dispatched = AtomicBoolean(false)
+    private val requestScope = NativeToolRequestScope(dispatchGate, ::isDispatchAllowed)
 
     val wasDispatched: Boolean get() = dispatched.get()
 
     fun isDispatchAllowed(): Boolean = dispatchAllowed() && catalog.isCurrent(target)
+
+    fun enqueueIfAllowed(enqueue: () -> Unit): Boolean = requestScope.tryEnqueue(enqueue)
 
     fun approveOnce(): Boolean = isDispatchAllowed() && approved.compareAndSet(false, true)
 
@@ -34,17 +38,17 @@ internal class McpToolCallReview private constructor(
     companion object {
         fun prepare(endpoint: String, catalog: McpToolCatalog, nativeName: String,
                     arguments: String, epoch: Int): McpToolCallReview? =
-            prepareGuarded(endpoint, catalog, nativeName, arguments, epoch) { true }
+            prepareGuarded(endpoint, catalog, nativeName, arguments, epoch, Any()) { true }
 
         /** Native calls require a live scope check and transport-bound discovery. */
         fun prepareForChat(endpoint: String, catalog: McpToolCatalog, nativeName: String,
-                           arguments: String, dispatchAllowed: () -> Boolean): McpToolCallReview? {
+                           arguments: String, dispatchAllowed: () -> Boolean, dispatchGate: Any = Any()): McpToolCallReview? {
             if (catalog.discoveryEndpoint == null) return null
-            return prepareGuarded(endpoint, catalog, nativeName, arguments, 0, dispatchAllowed)
+            return prepareGuarded(endpoint, catalog, nativeName, arguments, 0, dispatchGate, dispatchAllowed)
         }
 
         private fun prepareGuarded(endpoint: String, catalog: McpToolCatalog, nativeName: String,
-                                   arguments: String, epoch: Int,
+                                   arguments: String, epoch: Int, dispatchGate: Any,
                                    dispatchAllowed: () -> Boolean): McpToolCallReview? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
             if (catalog.discoveryEndpoint != null && catalog.discoveryEndpoint != url) return null
@@ -54,7 +58,7 @@ internal class McpToolCallReview private constructor(
             val args = parseMcpArguments(arguments) ?: return null
             val headers = catalog.parameterHeaders(nativeName, args) ?: return null
             return McpToolCallReview(url, catalog, target,
-                NativeToolCall(UUID.randomUUID().toString(), nativeName, args), arguments, headers, epoch, dispatchAllowed)
+                NativeToolCall(UUID.randomUUID().toString(), nativeName, args), arguments, headers, epoch, dispatchAllowed, dispatchGate)
         }
     }
 }
