@@ -1,5 +1,6 @@
 package ais.tee.ui.screens
 
+import ais.tee.R
 import ais.tee.data.model.WebAiService
 import ais.tee.data.preferences.WebChatBookmark
 import ais.tee.data.preferences.WebChatBookmarkImportResult
@@ -21,17 +22,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,10 +52,12 @@ private data class WebBookmarkEditorTarget(
     val bookmark: WebChatBookmark? = null,
 )
 
+private const val UNFILED_BOOKMARK_FOLDER = "Unfiled"
+
 internal data class WebBookmarkFolderHeading(val path: String, val name: String, val depth: Int)
 
 internal fun webBookmarkFolderHeadings(folder: String): List<WebBookmarkFolderHeading> {
-    val segments = if (folder.isEmpty()) listOf("Unfiled") else folder.split('/')
+    val segments = if (folder.isEmpty()) listOf(UNFILED_BOOKMARK_FOLDER) else folder.split('/')
     return segments.indices.map { depth ->
         WebBookmarkFolderHeading(
             path = if (folder.isEmpty()) "" else segments.take(depth + 1).joinToString("/"),
@@ -173,12 +181,32 @@ internal fun WebChatBookmarksDialog(
     var pendingDelete by remember { mutableStateOf<WebChatBookmark?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     val actionsEnabled = !busy && !backup.busy
-    val listScrollState = rememberScrollState()
     val bookmarkListState = rememberLazyListState()
+    var searchExpanded by remember(service) { mutableStateOf(false) }
+    var focusSearch by remember(service) { mutableStateOf(false) }
+    var searchQuery by remember(service) { mutableStateOf("") }
+    val query = searchQuery.trim()
+    val grouped = remember(bookmarks, query) {
+        bookmarks.filter { bookmark ->
+            bookmark.title.contains(query, ignoreCase = true) ||
+                bookmark.folder.ifEmpty { UNFILED_BOOKMARK_FOLDER }.contains(query, ignoreCase = true)
+        }.sortedWith(compareBy<WebChatBookmark>({ it.folder.lowercase() }, { it.title.lowercase() }))
+            .groupBy { it.folder }
+    }
+
+    fun updateSearch(value: String) {
+        if (value.trim() != query) bookmarkListState.requestScrollToItem(1) // Search follows the intro.
+        searchQuery = value
+    }
 
     suspend fun refresh() {
         val snapshot = withContext(Dispatchers.IO) { store.load() }
         bookmarks = snapshot.bookmarks.filter { it.providerId == service.id }
+        if (bookmarks.isEmpty()) {
+            searchExpanded = false
+            focusSearch = false
+            searchQuery = ""
+        }
         readable = snapshot.readable
         loading = false
     }
@@ -214,130 +242,176 @@ internal fun WebChatBookmarksDialog(
         },
         text = {
             if (target == null) {
-                Column(
-                    modifier = Modifier.heightIn(max = 460.dp).verticalScroll(listScrollState),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                LazyColumn(
+                    state = bookmarkListState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).testTag("web_bookmarks_list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        "Only Aistee saves these links. Provider chat history is unchanged.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (error != null) {
-                        Text(error.orEmpty(), color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("web_bookmarks_error"))
-                    }
-                    Text("Export includes bookmarks from ALL providers, not just ${service.shortName}. The JSON file is not encrypted and contains conversation links.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                error = null
-                                backup.export()
-                            },
-                            enabled = readable && !loading && actionsEnabled,
-                            modifier = Modifier.testTag("web_bookmarks_export")
-                        ) { Text("Export all JSON") }
-                        TextButton(
-                            onClick = {
-                                error = null
-                                backup.importBackup()
-                            },
-                            enabled = readable && !loading && actionsEnabled,
-                            modifier = Modifier.testTag("web_bookmarks_import")
-                        ) { Text("Import JSON") }
-                    }
-                    if (!readable) {
-                        Text("Encrypted bookmarks cannot be read on this device. They will not be overwritten.",
-                            color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { confirmReset = true }, enabled = actionsEnabled) { Text("Reset unreadable bookmarks") }
-                    } else {
-                        if (safeCurrentUrl == null) {
-                            Text("This address cannot be bookmarked safely. Pages with query strings, fragments or unrecognized hosts are excluded.",
-                                style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    editorTarget = WebBookmarkEditorTarget(safeCurrentUrl, existing)
-                                    error = null
-                                },
-                                enabled = !loading && actionsEnabled,
-                                modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_add")
-                            ) {
-                                Text(if (existing != null) "Edit this bookmark" else "Bookmark this page")
+                    item(key = "intro") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Only Aistee saves these links. Provider chat history is unchanged.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (error != null) {
+                                Text(error.orEmpty(), color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("web_bookmarks_error"))
+                            }
+                            if (!readable) {
+                                Text("Encrypted bookmarks cannot be read on this device. They will not be overwritten.",
+                                    color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = { confirmReset = true }, enabled = actionsEnabled) { Text("Reset unreadable bookmarks") }
+                            } else {
+                                if (safeCurrentUrl == null) {
+                                    Text("This address cannot be bookmarked safely. Pages with query strings, fragments or unrecognized hosts are excluded.",
+                                        style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    OutlinedButton(
+                                        onClick = {
+                                            editorTarget = WebBookmarkEditorTarget(safeCurrentUrl, existing)
+                                            error = null
+                                        },
+                                        enabled = !loading && actionsEnabled,
+                                        modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_add")
+                                    ) {
+                                        Text(if (existing != null) "Edit this bookmark" else "Bookmark this page")
+                                    }
+                                }
+                                if (loading) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                } else if (bookmarks.isEmpty()) {
+                                    Text("No bookmarks yet. Give a conversation a name, and it gets a home here.",
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
-                        if (loading) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        } else if (bookmarks.isEmpty()) {
-                            Text("No bookmarks yet. Give a conversation a name, and it gets a home here.",
-                                style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            val grouped = bookmarks.sortedWith(
-                                compareBy<WebChatBookmark>({ it.folder.lowercase() }, { it.title.lowercase() })
-                            ).groupBy { it.folder }
-                            LazyColumn(
-                                state = bookmarkListState,
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
-                                    .testTag("web_bookmarks_list"),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                val renderedFolders = mutableSetOf<String>()
-                                grouped.forEach { (group, entries) ->
-                                    val headings = webBookmarkFolderHeadings(group)
-                                    headings.forEach { heading ->
-                                        if (renderedFolders.add(heading.path)) {
-                                            item(key = "folder:${heading.path}") {
-                                                Row(
-                                                    modifier = Modifier.padding(start = (heading.depth * 16).dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Icon(Icons.Default.Folder, contentDescription = null,
-                                                        modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(heading.name,
-                                                        style = MaterialTheme.typography.labelMedium)
-                                                }
+                    }
+                    if (readable && !loading && bookmarks.isNotEmpty()) {
+                        item(key = "search") {
+                            if (searchExpanded) {
+                                val searchFocusRequester = remember { FocusRequester() }
+                                LaunchedEffect(focusSearch) {
+                                    if (focusSearch) {
+                                        searchFocusRequester.requestFocus()
+                                        focusSearch = false
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = ::updateSearch,
+                                    singleLine = true,
+                                    label = { Text(stringResource(R.string.web_bookmarks_search)) },
+                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { updateSearch("") }) {
+                                                Icon(Icons.Default.Close,
+                                                    contentDescription = stringResource(R.string.web_bookmarks_clear_search))
                                             }
                                         }
-                                    }
-                                    items(entries, key = { it.id }) { bookmark ->
+                                    },
+                                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester)
+                                        .testTag("web_bookmarks_search"),
+                                )
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        searchExpanded = true
+                                        focusSearch = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("web_bookmarks_search_open"),
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.web_bookmarks_search))
+                                }
+                            }
+                        }
+                        if (grouped.isEmpty()) {
+                            item(key = "no-match") {
+                                Text(stringResource(R.string.web_bookmarks_no_matches),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        val renderedFolders = mutableSetOf<String>()
+                        grouped.forEach { (group, entries) ->
+                            val headings = webBookmarkFolderHeadings(group)
+                            headings.forEach { heading ->
+                                if (renderedFolders.add(heading.path)) {
+                                    item(key = "folder:${heading.path}") {
                                         Row(
-                                            modifier = Modifier.padding(start = (headings.size * 16).dp),
+                                            modifier = Modifier.padding(start = (heading.depth * 16).dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            TextButton(
-                                                onClick = {
-                                                    if (safeWebChatBookmarkUrl(service, bookmark.url) == bookmark.url) {
-                                                        onOpen(bookmark.url)
-                                                        onDismiss()
-                                                    } else error = "Bookmark address no longer belongs to this provider"
-                                                },
-                                                enabled = !busy,
-                                                modifier = Modifier.weight(1f).testTag("web_bookmark_open"),
-                                            ) {
-                                                Text(bookmark.title, maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.fillMaxWidth())
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    editorTarget = WebBookmarkEditorTarget(bookmark.url, bookmark)
-                                                    error = null
-                                                },
-                                                enabled = actionsEnabled,
-                                                modifier = Modifier.testTag("web_bookmark_edit"),
-                                            ) {
-                                                Icon(Icons.Default.Edit, contentDescription = "Edit ${bookmark.title}")
-                                            }
-                                            IconButton(
-                                                onClick = { pendingDelete = bookmark }, enabled = actionsEnabled,
-                                                modifier = Modifier.testTag("web_bookmark_remove"),
-                                            ) { Icon(Icons.Default.DeleteOutline,
-                                                contentDescription = "Remove ${bookmark.title}") }
+                                            Icon(Icons.Default.Folder, contentDescription = null,
+                                                modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(heading.name,
+                                                style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
+                            }
+                            items(entries, key = { "bookmark:${it.id}" }) { bookmark ->
+                                Row(
+                                    modifier = Modifier.padding(start = (headings.size * 16).dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            if (safeWebChatBookmarkUrl(service, bookmark.url) == bookmark.url) {
+                                                onOpen(bookmark.url)
+                                                onDismiss()
+                                            } else error = "Bookmark address no longer belongs to this provider"
+                                        },
+                                        enabled = !busy,
+                                        modifier = Modifier.weight(1f).testTag("web_bookmark_open"),
+                                    ) {
+                                        Text(bookmark.title, maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth())
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editorTarget = WebBookmarkEditorTarget(bookmark.url, bookmark)
+                                            error = null
+                                        },
+                                        enabled = actionsEnabled,
+                                        modifier = Modifier.testTag("web_bookmark_edit"),
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit ${bookmark.title}")
+                                    }
+                                    IconButton(
+                                        onClick = { pendingDelete = bookmark }, enabled = actionsEnabled,
+                                        modifier = Modifier.testTag("web_bookmark_remove"),
+                                    ) { Icon(Icons.Default.DeleteOutline,
+                                        contentDescription = "Remove ${bookmark.title}") }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "backup") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Export includes bookmarks from ALL providers, not just ${service.shortName}. The JSON file is not encrypted and contains conversation links.",
+                                style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        error = null
+                                        backup.export()
+                                    },
+                                    enabled = readable && !loading && actionsEnabled,
+                                    modifier = Modifier.testTag("web_bookmarks_export")
+                                ) { Text("Export all JSON") }
+                                TextButton(
+                                    onClick = {
+                                        error = null
+                                        backup.importBackup()
+                                    },
+                                    enabled = readable && !loading && actionsEnabled,
+                                    modifier = Modifier.testTag("web_bookmarks_import")
+                                ) { Text("Import JSON") }
                             }
                         }
                     }

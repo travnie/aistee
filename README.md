@@ -58,6 +58,8 @@ Android also accepts shared text, images and application files. Web content is s
 
 **Web sessions, API keys, gateways and external apps are separate authorization and funding routes.** A consumer login does not become an API key.
 
+<a name="provider-support-matrix"></a>
+
 <details>
 <summary><strong>Expand provider support matrix</strong> (login, uploads, activity)</summary>
 
@@ -70,6 +72,7 @@ Android also accepts shared text, images and application files. Web content is s
 | Claude Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Claude Code (official app) | External handoff | Claude-owned app/site | Via Claude | Not tracked by Aistee | Studio Tools → Agents; optional plan/code task, GitHub repo + branch, explicit confirmation, no token proxy |
 | Gemini Chat Web | Partial | Fresh Google OAuth may reject embedded user-agents | Yes | Generating + unread | Existing sessions work; embedded OAuth is provider-limited |
+| Google AI Studio | Browser tab preview | Google account in browser, first sign-in unverified | Via AI Studio | Browser-owned | Web chat picker → AI Studio. Encrypted Draft Vault, saved prompts and Studio instruction copy |
 | DeepSeek Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Kimi Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Mistral Vibe Web | Full | Provider WebView | Yes | Generating + unread | Provider-scoped activity tracking |
@@ -153,6 +156,6 @@ Android keeps minSdk 26; current compile/target SDK levels live in `app/build.gr
 
 <!-- markdownlint-disable MD033 -->
 <!--STARTS_HERE_QUOTE_README-->
-<i>❝Tandy TRS-80 Model I computer radiated so much interference that many games were designed so that an AM radio next to the computer could be used to provide sounds.❞</i>
+<i>❝Amazon was a hard cover book seller, but actually now sells more e-books than hard covers❞</i>
 <!--ENDS_HERE_QUOTE_README-->
 <!-- markdownlint-enable MD033 -->

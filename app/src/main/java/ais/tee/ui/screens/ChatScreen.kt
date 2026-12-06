@@ -43,6 +43,7 @@ import ais.tee.ui.viewmodel.MarkdownWorkspaceViewModel
 import ais.tee.ui.viewmodel.NavigationTab
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
+import ais.tee.ui.viewmodel.nativeMcpChatEligible
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -1308,6 +1309,9 @@ private fun NativeChatDetailPane(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
+                    if (nativeMcpChatEligible(uiState)) {
+                        NativeMcpChatControls(viewModel.nativeMcpChatSession, uiState)
+                    }
                     uiState.pendingActiveSkillPrompt
                         ?.takeIf { it.conversationId == uiState.nativeChat.activeConversationId }
                         ?.let { prompt ->
@@ -1682,7 +1686,7 @@ private fun NativeChatDetailPane(
 }
 
 @Composable
-private fun NativeConversationsPane(
+internal fun NativeConversationsPane(
     conversations: List<NativeChatConversation>,
     activeConversationId: String,
     incognitoConversationId: String?,
@@ -1693,110 +1697,137 @@ private fun NativeConversationsPane(
 ) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val pendingDelete = conversations.firstOrNull { it.id == pendingDeleteId }
+    var searchQuery by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val query = searchQuery.trim()
+    val matchingConversations = remember(conversations, query) {
+        if (query.isEmpty()) conversations else conversations.filter { conversation ->
+            conversation.title.contains(query, ignoreCase = true) ||
+                conversation.selectedProvider.shortName.contains(query, ignoreCase = true)
+        }
+    }
+
+    fun updateSearch(value: String) {
+        if (value.trim() != query) listState.requestScrollToItem(1) // Search follows the creation controls.
+        searchQuery = value
+    }
 
     Surface(
         tonalElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("native_conversations_pane"),
+        modifier = Modifier.fillMaxSize().testTag("native_conversations_pane"),
     ) {
-        Column(
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()
+                .testTag("native_conversations_list"),
         ) {
-            Text(
-                text = "Native conversations",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-
-            FilledTonalButton(
-                onClick = onNew,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("btn_new_native_conversation"),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("New conversation")
-            }
-            OutlinedButton(
-                onClick = onNewIncognito,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("btn_new_incognito_conversation"),
-            ) {
-                Icon(Icons.Outlined.VisibilityOff, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("New incognito chat")
-            }
-
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                items(conversations, key = { it.id }) { conversation ->
-                    val isActive = conversation.id == activeConversationId
-                    val userTurns = conversation.messages.count { it.sender == CHAT_ROLE_USER }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxWidth(),
+            item(key = "create") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Native conversations",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FilledTonalButton(
+                        onClick = onNew,
+                        modifier = Modifier.fillMaxWidth().testTag("btn_new_native_conversation"),
                     ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onSelect(conversation.id) }
-                                .testTag("native_conversation_${conversation.id}"),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            ) {
-                                if (isActive) {
-                                    Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    if (conversation.id == incognitoConversationId) {
-                                        IncognitoBadge()
-                                    }
-                                    Text(
-                                        conversation.title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                    Text(
-                                        "${conversation.selectedProvider.shortName} • $userTurns ${if (userTurns == 1) "turn" else "turns"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("New conversation")
+                    }
+                    OutlinedButton(
+                        onClick = onNewIncognito,
+                        modifier = Modifier.fillMaxWidth().testTag("btn_new_incognito_conversation"),
+                    ) {
+                        Icon(Icons.Outlined.VisibilityOff, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("New incognito chat")
+                    }
+                }
+            }
+            item(key = "search") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = ::updateSearch,
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.native_conversations_search)) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { updateSearch("") }) {
+                                Icon(Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.native_conversations_clear_search))
                             }
                         }
-                        IconButton(
-                            onClick = { pendingDeleteId = conversation.id },
-                            modifier = Modifier.size(40.dp),
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("native_conversations_search"),
+                )
+            }
+            if (query.isNotEmpty() && matchingConversations.isEmpty()) {
+                item(key = "no-match") {
+                    Text(stringResource(R.string.native_conversations_no_matches),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            items(matchingConversations, key = { "chat:${it.id}" }) { conversation ->
+                val isActive = conversation.id == activeConversationId
+                val userTurns = conversation.messages.count { it.sender == CHAT_ROLE_USER }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onSelect(conversation.id) }
+                            .testTag("native_conversation_${conversation.id}"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Delete conversation")
+                            if (isActive) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (conversation.id == incognitoConversationId) {
+                                    IncognitoBadge()
+                                }
+                                Text(
+                                    conversation.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                Text(
+                                    "${conversation.selectedProvider.shortName} • $userTurns ${if (userTurns == 1) "turn" else "turns"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
+                    }
+                    IconButton(
+                        onClick = { pendingDeleteId = conversation.id },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "Delete conversation")
                     }
                 }
             }

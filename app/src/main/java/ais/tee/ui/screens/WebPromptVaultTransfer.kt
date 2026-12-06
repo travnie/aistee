@@ -5,6 +5,7 @@ import ais.tee.data.document.PortablePrompt
 import ais.tee.data.document.PortablePromptBackup
 import ais.tee.data.document.TextDocument
 import ais.tee.data.document.TextDocumentFileAccess
+import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.ProjectLibraryAssetKind
 import ais.tee.data.preferences.PromptImportResult
@@ -28,25 +29,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val NO_DOCUMENT_PICKER = "No document picker is available."
+
 internal data class WebPromptVaultTransfer(
     val busy: Boolean,
-    val importPrompt: () -> Unit,
+    val importPrompt: (projectId: String) -> Unit,
     val exportPrompt: (ProjectLibraryAsset) -> Unit,
     val exportAllPrompts: (String?) -> Unit,
 )
 
-internal fun promptBackupImportMessage(result: PromptImportResult, source: String? = null, dropped: Int = 0): String {
+internal fun promptBackupImportMessage(
+    result: PromptImportResult,
+    source: String? = null,
+    dropped: Int = 0,
+    projectId: String = DEFAULT_PROJECT_ID,
+): String {
     val rejected = if (dropped > 0) ", $dropped rejected" else ""
     val skipped = if (result.skipped > 0) ", ${result.skipped} already saved$rejected" else rejected
     val from = if (source != null) " from $source" else ""
     return when {
+        result.destinationMissing -> "Import destination is unavailable. Choose a project and try again."
         !result.complete -> "Import stopped: ${result.imported} imported$skipped. Storage write failed."
         result.imported == 0 && result.skipped == 0 && dropped > 0 -> "Nothing imported: all $dropped entries were rejected."
         result.imported == 0 && result.skipped == 0 -> "Nothing imported."
         result.imported == 0 -> "Nothing new: all ${result.skipped} prompts are already saved$rejected."
-        else -> "Imported ${result.imported} prompts$from into Project Library Inbox$skipped."
+        else -> "Imported ${result.imported} prompts$from into ${promptImportDestination(projectId)}$skipped."
     }
 }
+
+private fun promptImportDestination(projectId: String): String =
+    if (projectId == DEFAULT_PROJECT_ID) "Project Library Inbox" else "the selected project"
 
 internal fun promptBackupExportMessage(exported: Int, omitted: Int): String =
     if (omitted == 0) "Exported $exported prompts as JSON."
@@ -80,9 +92,13 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var importProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportAssetId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportRevision by rememberSaveable { mutableStateOf<Long?>(null) }
     val bulkExport = rememberPromptBulkExportState()
+
+    fun transferPending(): Boolean =
+        busy || importProjectId != null || exportAssetId != null || bulkExport.format != null
 
     fun transfer(fallback: String, operation: suspend () -> String?) {
         busy = true
@@ -101,7 +117,11 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+        val projectId = importProjectId
+        importProjectId = null
+        if (uri != null && projectId == null) {
+            viewModel.showSnackbar("Import destination expired. Choose a project and try again.")
+        } else if (uri != null && projectId != null) {
             transfer("Could not import prompt JSON.") {
                 val raw = TextDocumentFileAccess.import(context, uri).document.text
                 val (prompt, backup, external) = withContext(Dispatchers.Default) {
@@ -112,13 +132,17 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                     Triple(null, null, ExternalPromptVaultAdapters.decode(raw))
                 }
                 when {
-                    backup != null -> promptBackupImportMessage(viewModel.importPortablePrompts(backup))
+                    backup != null -> promptBackupImportMessage(
+                        viewModel.importPortablePrompts(backup, projectId), projectId = projectId,
+                    )
                     external != null -> promptBackupImportMessage(
-                        viewModel.importExternalPromptVault(external), external.adapterLabel, external.skipped
+                        viewModel.importExternalPromptVault(external, projectId),
+                        external.adapterLabel, external.skipped, projectId,
                     )
                     prompt == null -> "Invalid or unsupported prompt JSON."
-                    viewModel.importPortablePrompt(prompt) -> "Prompt imported into Project Library Inbox."
-                    else -> "Could not save the imported prompt."
+                    viewModel.importPortablePrompt(prompt, projectId) ->
+                        "Prompt imported into ${promptImportDestination(projectId)}."
+                    else -> "Could not save the prompt into ${promptImportDestination(projectId)}."
                 }
             }
         }
@@ -175,16 +199,23 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
     }
 
     return WebPromptVaultTransfer(
-        busy = busy || exportAssetId != null || bulkExport.format != null,
-        importPrompt = {
-            try {
-                importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-            } catch (_: ActivityNotFoundException) {
-                viewModel.showSnackbar("No document picker is available.")
+        busy = transferPending(),
+        importPrompt = { projectId ->
+            if (!transferPending()) {
+                importProjectId = projectId
+                var pickerLaunched = false
+                try {
+                    importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    pickerLaunched = true
+                } catch (_: ActivityNotFoundException) {
+                    viewModel.showSnackbar(NO_DOCUMENT_PICKER)
+                } finally {
+                    if (!pickerLaunched) importProjectId = null
+                }
             }
         },
         exportPrompt = { asset ->
-            if (!busy && exportAssetId == null && bulkExport.format == null) {
+            if (!transferPending()) {
                 transfer("Could not prepare prompt JSON.") {
                     if (prepareExport(asset.id, asset.revision) == null) {
                         "Prompt changed, is unreadable, or exceeds the JSON size limit."
@@ -197,7 +228,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                             pickerLaunched = true
                             null
                         } catch (_: ActivityNotFoundException) {
-                            "No document picker is available."
+                            NO_DOCUMENT_PICKER
                         } finally {
                             if (!pickerLaunched) {
                                 exportAssetId = null
@@ -209,7 +240,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
             }
         },
         exportAllPrompts = { externalAdapterId ->
-            if (!busy && exportAssetId == null && bulkExport.format == null) {
+            if (!transferPending()) {
                 transfer("Could not prepare prompt backup.") {
                     // Pre-check so a failed backup never leaves an empty file behind.
                     val draft = viewModel.preparePortablePromptBackup(TextDocumentFileAccess.MAX_DOCUMENT_BYTES, externalAdapterId)
@@ -224,7 +255,7 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                             pickerLaunched = true
                             null
                         } catch (_: ActivityNotFoundException) {
-                            "No document picker is available."
+                            NO_DOCUMENT_PICKER
                         } finally {
                             if (!pickerLaunched) {
                                 bulkExport.format = null

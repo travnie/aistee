@@ -217,6 +217,30 @@ class ProjectLibraryStoreTest {
     }
 
     @Test
+    fun promptRestoreDeduplicatesWithinTheChosenProject() {
+        val root = testRoot()
+        try {
+            val store = ProjectLibraryStore(root)
+            val project = requireNotNull(store.createProject("Work"))
+            val prompts = listOf("Review" to "Check the diff.")
+            val imported = PromptImportResult(1, 0, complete = true)
+            assertEquals(imported, store.importPrompts(prompts))
+            assertEquals(imported, store.importPrompts(prompts, projectId = project.id))
+            assertEquals(
+                PromptImportResult(0, 1, complete = true),
+                store.importPrompts(prompts, projectId = project.id),
+            )
+            assertEquals(
+                PromptImportResult(0, 0, complete = false, destinationMissing = true),
+                store.importPrompts(prompts, projectId = "missing"),
+            )
+            assertEquals(listOf(DEFAULT_PROJECT_ID, project.id), store.load().assets.map { it.projectId })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun tamperedFileWithUnchangedSizeAndTimeFailsItsReadThenRecovers() {
         val root = testRoot()
         try {

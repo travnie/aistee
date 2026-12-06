@@ -609,7 +609,7 @@ private fun IncomingShareProviderDialog(
             add("${payload.attachmentCount} attachment$suffix")
         }
     }.joinToString(" + ")
-    val sections = webChatSections(favoriteServices)
+    val sections = webChatSections(favoriteServices, includeBrowserChats = false)
 
     AlertDialog(
         onDismissRequest = onDismiss,

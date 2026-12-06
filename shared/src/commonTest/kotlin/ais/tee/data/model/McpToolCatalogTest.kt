@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
 class McpToolCatalogTest {
     private val firstDiscovery = "0123456789abcdef0123456789abcdef"
     private val nextDiscovery = "fedcba9876543210fedcba9876543210"
+    private val searchTitleField = "\"title\": \"Search documents\","
 
     private val toolsList = """
         {
@@ -100,6 +101,40 @@ class McpToolCatalogTest {
         val expandedCase = "İ".repeat(256)
         val unicode = assertNotNull(parse(raw.replace("Search private documents", expandedCase)))
         assertEquals(2, unicode.browse(expandedCase).size)
+    }
+
+    @Test
+    fun serverHintsAreOptionalMetadataNotPermissionOrExecutionPolicy() {
+        val raw = toolsList.replace(
+            searchTitleField,
+            """"title": "Search documents", "annotations": {"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},""",
+        )
+        val catalog = assertNotNull(parse(raw))
+        val tool = catalog.browse("documents").single()
+        assertEquals(McpToolHints(true, false, true, false), tool.hints)
+        assertEquals(tool, catalog.summary(tool.nativeName))
+        assertEquals(McpToolHints(), catalog.browse("save").single().hints)
+        assertNull(catalog.summary("unknown"))
+        assertEquals(CapabilityDecision.ASK,
+            catalog.callDecision(tool.nativeName, "{}", BenchToolInvocationMode.EXPLICIT_USER_ACTION, false))
+        assertEquals(CapabilityDecision.REQUIRES_USER_INTERACTION,
+            catalog.callDecision(tool.nativeName, "{}", BenchToolInvocationMode.MODEL_TOOL_CALL, true))
+        assertFalse(assertNotNull(catalog.exportToolSpec(tool.nativeName)).contains("annotations"))
+    }
+
+    @Test
+    fun malformedHintValuesNeverBecomePositiveClaims() {
+        val raw = toolsList.replace(
+            searchTitleField,
+            """"title": "Search documents", "annotations": {"readOnlyHint":"true","destructiveHint":1,"idempotentHint":null,"openWorldHint":true},""",
+        )
+        val tool = assertNotNull(parse(raw)).browse("documents").single()
+        assertEquals(McpToolHints(openWorld = true), tool.hints)
+        val invalid = toolsList.replace(
+            searchTitleField,
+            """"title": "Search documents", "annotations": [],""",
+        )
+        assertEquals(McpToolHints(), assertNotNull(parse(invalid)).browse("documents").single().hints)
     }
 
     @Test

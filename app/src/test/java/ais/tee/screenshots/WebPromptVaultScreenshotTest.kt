@@ -1,5 +1,6 @@
 package ais.tee.screenshots
 
+import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.data.model.LocalProject
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
@@ -41,6 +42,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = Application::class)
 class WebPromptVaultScreenshotTest {
     @get:Rule val compose = createComposeRule()
+    private val workProject = LocalProject("work", "Work", 2)
+    private val inboxProject = LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1)
     private val prompt = "Be concise, cite your sources, and preserve the full context."
 
     @Test
@@ -79,17 +82,85 @@ class WebPromptVaultScreenshotTest {
     @Config(qualifiers = "w610dp-h500dp-xxhdpi")
     fun mediumLandscape() = capture("web_prompt_vault_medium")
 
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun promptImportPassesTheSelectedProject() {
+        val inbox = inboxProject
+        val work = workProject
+        val destinations = mutableListOf<String>()
+        compose.setContent {
+            AisteeTheme {
+                WebPromptVaultDialog(
+                    service = WebAiService.CHATGPT,
+                    archive = ProjectLibraryArchive(projects = listOf(inbox, work)),
+                    libraryReady = true,
+                    pendingDraft = false,
+                    draftBusy = false,
+                    loadText = { null },
+                    onStage = { false },
+                    onCopy = { false },
+                    onImport = { destinations.add(it) },
+                    onExport = {},
+                    onExportAll = {},
+                    transferBusy = false,
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("web_prompt_vault_import").performClick()
+        compose.runOnIdle { assertEquals(emptyList<String>(), destinations) }
+        compose.onNodeWithText(work.name).performClick()
+        compose.runOnIdle { assertEquals(listOf(work.id), destinations) }
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun projectFilterScopesVisiblePromptsAndCanBeCleared() {
+        val inbox = inboxProject
+        val work = workProject
+        fun asset(id: String, projectId: String, title: String) = ProjectLibraryAsset(
+            id = id, projectId = projectId, title = title, mediaType = "text/plain",
+            fileName = "$id.md", sizeBytes = 32, createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.PROMPT,
+        )
+        val inboxTitle = "Inbox prompt"
+        val workTitle = "Work prompt"
+        val filterTag = "web_prompt_vault_project_filter"
+        val archive = ProjectLibraryArchive(
+            projects = listOf(inbox, work),
+            assets = listOf(asset("a", inbox.id, inboxTitle), asset("b", work.id, workTitle)),
+        )
+        compose.setContent {
+            AisteeTheme {
+                WebPromptVaultDialog(
+                    service = WebAiService.CHATGPT, archive = archive, libraryReady = true,
+                    pendingDraft = false, draftBusy = false, loadText = { prompt },
+                    onStage = { false }, onCopy = { false }, onImport = {}, onExport = {},
+                    onExportAll = {}, transferBusy = false, onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithTag(filterTag).performClick()
+        compose.onNodeWithText(work.name).performClick()
+        compose.onNodeWithText("Project: Work").assertIsDisplayed()
+        compose.onNodeWithText(workTitle).assertIsDisplayed()
+        compose.onNodeWithText(inboxTitle).assertDoesNotExist()
+        compose.onNodeWithTag(filterTag).performClick()
+        compose.onNodeWithText("All projects").performClick()
+        compose.onNodeWithText("Project: All projects").assertIsDisplayed()
+        compose.onNodeWithText(inboxTitle).assertIsDisplayed()
+    }
+
     private fun capture(name: String, scale: Float = 1f) {
         val archive = ProjectLibraryArchive(
-            projects = listOf(LocalProject("inbox", "Inbox", 1L)),
+            projects = listOf(LocalProject(DEFAULT_PROJECT_ID, "Inbox", 1L)),
             assets = listOf(
                 ProjectLibraryAsset(
-                    id = "p1", projectId = "inbox", title = "Source-aware writing",
+                    id = "p1", projectId = DEFAULT_PROJECT_ID, title = "Source-aware writing",
                     mediaType = "text/plain", fileName = "source-aware.md", sizeBytes = 64,
                     createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.PROMPT,
                 ),
                 ProjectLibraryAsset(
-                    id = "d1", projectId = "inbox", title = "Not a prompt",
+                    id = "d1", projectId = DEFAULT_PROJECT_ID, title = "Not a prompt",
                     mediaType = "text/plain", fileName = "notes.txt", sizeBytes = 64,
                     createdAtEpochMs = 1L, kind = ProjectLibraryAssetKind.DOCUMENT,
                 ),

@@ -30,7 +30,9 @@ on: # yamllint disable-line rule:truthy
       - "app/src/main/AndroidManifest.xml"
       - "app/src/main/java/ais/tee/AisteeApplication.kt"
       - "app/src/main/java/ais/tee/MainActivity.kt"
+      - "app/src/main/java/ais/tee/ui/screens/ChatScreen.kt"
       - "app/src/main/java/ais/tee/ui/screens/WebChatScreen.kt"
+      - "app/src/main/java/ais/tee/ui/screens/WebPromptVaultTransfer.kt"
       - "app/src/**/baselineProfiles/**"
       - "gradle/libs.versions.toml"
       - "gradle.properties"
@@ -116,8 +118,11 @@ jobs:
                       continue
                   if (
                       "$ExternalSyntheticLambda" in rule
+                      or "$ExternalSyntheticTypeSwitchClass" in rule
+                      or "ComposableSingletons$" in rule
                       or "$lambda$" in rule
                       or "$inlined$" in rule
+                      or re.search(r"\$\d+;->", rule)
                   ):
                       continue
                   rules.add(rule)

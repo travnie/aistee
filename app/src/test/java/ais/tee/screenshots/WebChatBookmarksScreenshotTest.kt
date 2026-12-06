@@ -12,11 +12,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -74,13 +75,13 @@ class WebChatBookmarksScreenshotTest {
             }
         }
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Stable chat").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("web_bookmarks_search_open").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Other provider").assertDoesNotExist()
         compose.onNodeWithText("Edit this bookmark").assertExists()
         compose.onNodeWithTag("web_bookmarks_dialog")
             .captureRoboImage("build/outputs/roborazzi/$name.png")
-        compose.onNodeWithTag("web_bookmarks_list").performScrollToIndex(3)
+        compose.onNodeWithTag("web_bookmarks_list").performScrollToNode(hasText("Stable chat"))
         compose.onNodeWithText("Stable chat").assertIsDisplayed().performClick()
         assertEquals(storedUrl, opened)
     }

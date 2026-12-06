@@ -10,14 +10,40 @@ The ideas are inspired by observed workflows in other AI/document apps and by to
 Prioritize the next feature wave in this order. Items 1 and 2 come first because they directly extend Aistee's multi-provider chat and tool experience; remaining tracks follow without blocking the first two.
 
 1. **Web chat ergonomics** — verify provider-scoped current-page navigation and extend local bookmark interoperability, Prompt Vault portability and opt-in reading controls. Extend the [Web enhancements](#power-user-conversation-navigation-and-web-enhancements) already planned; preserve provider-owned history and sessions.
-2. **Smart MCP and lazy tools** — verify hosted CIMD against real issuers, extend shipped manual calls/OAuth with explicit grant refresh, native-chat tool consent and deferred loading for model-driven calls. See [Agent Lab / runtime interoperability](#agent-lab--runtime-interoperability); keep account-backed WebViews on explicit user actions rather than simulated native tool calls.
+2. **Smart MCP and lazy tools** — verify hosted CIMD against real issuers, extend the scoped anonymous OpenAI native-chat MCP route with authenticated sessions, explicit grant refresh and provider-native deferred loading. See [Agent Lab / runtime interoperability](#agent-lab--runtime-interoperability); keep account-backed WebViews on explicit user actions rather than simulated native tool calls.
 3. **Provider Health Center** — diagnose sign-in, uploads, activity probes, WebView compatibility and safe fallbacks in the existing [Web diagnostics](#power-user-conversation-navigation-and-web-enhancements).
 4. **Context Lab and source-linked answers** — expose sent context, truncation and local-source references through the existing [Project Library](#projects-and-libraries) and [Context Lab](#agent-lab--runtime-interoperability).
 5. **On-device Agent Lab runtime** — make Android a first-class execution host for consent-gated agent tasks and optional in-app Linux tooling. Remote sessions remain supported, but neither a computer nor Termux should be required for local tasks. See [Agent Lab](#agent-lab--runtime-interoperability).
 6. **Adaptive workspace** — evolve the current [Material 3 Adaptive UI](#uiux-architecture-and-smoothness) into optional multi-pane chat, conversation and Project Library layouts.
 7. **Sign-in recovery UX** — refine provider-specific browser/embedded sign-in troubleshooting under [identity-assisted onboarding](#identity-assisted-provider-onboarding); never imply that external browser login transfers a WebView session.
 8. **Skill and plugin studio** — create/import/edit/validate portable `SKILL.md` bundles and multi-target plugin packages with Docbench and Project Library; deterministic scaffolding first, opt-in AI repair when needed. See [Skill and plugin studio](#skill-and-plugin-studio).
-9. **Gemini account-backed enhancements** — preserve the official Google-account Web experience while adding Aistee-owned skill/tool affordances only through supported host capabilities and explicit user actions. See [Gemini account-backed enhancements](#gemini-account-backed-enhancements).
+9. **Gemini account-backed enhancements** — preserve the official Google-account Web experience while adding Aistee-owned skill/tool affordances only through supported host capabilities and explicit user actions. See [Gemini account-backed enhancements](#gemini-account-backed-enhancements) and [native Android integrations](#native-android-gemini-integrations).
+
+## Provider workflows
+
+Current provider work within the Web chat, MCP and Context Lab tracks above. See the [provider matrix](../README.md#provider-support-matrix) for shipped surfaces and [provider research](provider-capability-research.md) for feasibility and trade-offs.
+
+1. **Web parity.** Verify the [AI Studio chat-picker entry](https://github.com/travnie/aistee/pull/538) on Android: fresh Google sign-in in the browser tab, reopen the saved session, return to Aistee with the selected chat and local draft intact. Run the existing sign-in, upload and activity checks for Copilot and Grok Web first among the newer Web chats. Keep provider-owned workflows available through their existing Web or browser routes.
+2. **Input budget.** Surface the existing Gemini and Claude Token Arena preflight from an explicit UI action. Include selected context in the preview and retain exact/estimate provenance.
+3. **Source-linked answers.** Extend the existing provider capability map and Project Library source chips. First end-to-end slices: Gemini Google Search citations and Claude citations for one selected document. Display provider-returned links or document ranges alongside the reply. Show the selected model, execution source, files and tools before sending. Gate each feature on route and model, and surface empty results or unsupported combinations before they can trigger a paid retry.
+4. **Provider-specific follow-ups.** One PR per workflow. Reuse typed results, usage receipts and job state when a workflow needs them.
+
+| Route | First follow-up | Later, with a verified use case |
+| --- | --- | --- |
+| Gemini Developer API | Selected PDF or video analysis in native chat. Preserve source metadata and show the applicable Google Search attribution UI for grounded answers. | Voice via the [Gemini Live API](#native-android-gemini-integrations), then repeat-project context caching if measured. [Google Search grounding](https://firebase.google.com/docs/ai-logic/grounding-google-search), [document processing](https://aistudio.google.com/docs/document-processing) |
+| Claude Messages API | Cite page or text ranges from selected Library assets. Separate strict extraction from cited document Q&A. | Compare cache reads/writes on repeated project context. Keep Claude Code on the existing external Agents handoff. [Citations](https://platform.claude.com/docs/en/build-with-claude/citations), [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
+| OpenAI Responses API key | Explicit Web Search with clickable citations. | Add binary Library asset storage and a raster preview/export path for generated images. File Search for an explicit hosted collection with storage and deletion controls. Use the existing Jobs path for supported background requests. [Responses tools](https://developers.openai.com/api/docs/guides/tools) |
+| ChatGPT account plan | Preserve account-scoped catalog and funding. Show Web Search only for supported models and workspaces, with a clear unavailable state. | Gate hosted tool options by the official preview limits. Client tool consent and receipts already exist. [Plan limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) |
+| xAI Responses, new direct route | xAI key, live catalog, cancellable streaming, X Search with date/account filters and links to original posts. Add Web Search as an explicit tool selection. | File lifecycle and media after the cited text path works. [X Search](https://docs.x.ai/developers/tools/x-search), [streaming](https://docs.x.ai/developers/tools/streaming-and-sync) |
+| DeepSeek API | Refresh the canonical Flash model ID, preserve existing aliases and expose documented thinking effort where supported. Show reported cache hits and compare latency and token use. | Function calls after model-scoped replay and consent tests. [Models](https://api-docs.deepseek.com/quick_start/pricing/), [thinking](https://api-docs.deepseek.com/guides/thinking_mode/), [cache](https://api-docs.deepseek.com/guides/kv_cache/) |
+| Moonshot Kimi API | Model-gated screenshot and image analysis in the existing direct chat. | Typed results and client tools after per-model compatibility and replay tests. [Kimi vision API](https://platform.kimi.ai/docs/guide/use-kimi-vision-model) |
+| Mistral API | Opt-in OCR for scanned PDFs and images. Preview editable Markdown before saving to Project Library or Docbench. | Structured extraction with local validation. [Document AI](https://docs.mistral.ai/studio/document-processing) |
+| OpenRouter, AIHubMix, Vercel AI Gateway, custom endpoints | Keep an explicit gateway choice. Show actual model, usage and cost when reported. Refresh catalogs where supported and surface quota/routing errors. | Enable tools or richer inputs only for verified routes. Keep free offers and BYOK explicit. |
+| Other account Web chats | Apply the same on-device sign-in, upload and activity checklist to Copilot, Grok, Qwen, Z.ai, Character.AI, Venice and Meta AI. Retain the existing DeepSeek, Kimi and Vibe Web flows. | User-initiated prompt or file handoff for verified providers. |
+
+5. **Shared MCP after the first native-chat slice.** Extend the existing [MCP backlog](#agent-lab--runtime-interoperability) across eligible native routes. Discover first, expose selected tools only, confirm execution and separately confirm sharing results with the chosen provider. Reuse receipts; keep Web pages on provider-owned or explicit handoff surfaces. [MCP tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+
+Acceptance per workflow: verify a useful answer or artifact with source provenance, cancellation, model/route mismatch and quota failure. Record first-token latency, reported tokens/cost and any remote file lifecycle on a small representative fixture. Show unavailable values as unknown. Require a deliberate selection before changing provider, funding or context destination.
 
 ## Android development worklist
 
@@ -104,6 +130,17 @@ References: [Android device-AI agent skills](https://github.com/android/skills/t
 
 References: [OpenAI portable plugin packaging](https://developers.openai.com/plugins/build/plugins), [Gemini custom connected apps](https://support.google.com/gemini/answer/17209137), [Gems migration](https://support.google.com/gemini/answer/15146780), [Gemini consumer CLI deprecation](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals).
 
+### Native Android Gemini integrations
+
+Keep three distinct execution routes; never bridge consumer account sessions into API credentials.
+
+- **Gemini Live API:** opt-in native voice conversation first; microphone permission, interrupt/stop, explicit API funding, visible session state and bounded reconnect. Add camera and selected screen sharing later with explicit capture consent and lifecycle cleanup. No background capture or silent Web/account-plan fallback. Verify supported models and current [Live API](https://ai.google.dev/gemini-api/docs/live) contracts before implementation.
+- **Gemini Nano:** reuse the [on-device drafting assistant](#optional-on-device-drafting-assistant) and Android worklist. Extend to bounded local summarization, proofreading and prompt refinement only after device availability, download, latency and resource checks.
+- **Gemini Android Connected Apps (Android MCP):** extend the existing AppFunctions preview, not a second tool registry. First verify local invocation, consent, cancellation and App lock; then evaluate an eligible Google Connected Console developer-preview account, linked Play app and matching test-track AAB. Test `@Aistee` with authorized testers in Gemini on Android. Start with narrow read-only Bench actions; explicit confirmation for writes. Release only after external invocation and release-promotion gates pass. No assumption of consumer-plan access, regional eligibility or support on older devices.
+- **Installed Gemini app handoff:** investigate documented Android intents/share targets for explicitly selected text or files. No private activity invocation, UI scraping, cookie/token extraction or claim that Gems, memory, Live or other consumer-only features are accessible from Aistee without a supported interface.
+
+Reference: [Android MCP connected app setup](https://developer.android.com/ai/appfunctions/create-manage-connected-apps).
+
 ## Projects and libraries
 
 - Allow adding either a local file or pasted text as reusable project context.
@@ -155,8 +192,9 @@ These are Docbench-style capabilities to bring into Aistee, not changes to Docbe
 
 Treat Token Arena as the overlap between Bench tooling and a small experimental Lab: a place to compare how the same intent is represented, tokenized, priced and answered across model/provider families.
 
+- Current counting workflow in [Implemented](implemented.md). Future inputs include provider-specific attachments and structured request context.
 - Keep the bundled local `o200k_base` counter as the always-available Android reference baseline today. Keep the shared `TokenCounter` contract portable so other clients can add equivalent local backends later. Label every result by encoding and never present `o200k_base` as a universal token count for unrelated model families.
-- Add model/provider-specific counters only when they provide useful signal through an official count API or a lightweight, trustworthy tokenizer. Do not bundle a tokenizer zoo merely to make the comparison table look complete.
+- Add counters for more providers only when they provide useful signal through an official count API or a lightweight, trustworthy tokenizer. Do not bundle a tokenizer zoo merely to make the comparison table look complete.
 - Distinguish measurement modes clearly: provider-exact count, provider-reported estimate, local exact-for-encoding count, and reference/fallback estimate. Never blend them into one unlabeled number; two counts from the same provider/model still belong to different series when one is exact and the other is only an estimate.
 - Compare token count and percentage delta alongside provider-reported input/output/cached/reasoning usage where available, plus cost, latency, response length and Aistee quality scores.
 - Record response provenance for every Arena run, including live provider responses, cached/replayed data and local `isSimulated` fallbacks.

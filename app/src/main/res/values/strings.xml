@@ -58,6 +58,9 @@
     <string name="web_provider_panel_expand">Expand provider panel</string>
     <string name="web_provider_search_clear">Clear provider search</string>
     <string name="web_provider_search_empty">No matching providers</string>
+    <string name="web_bookmarks_search">Find bookmarks</string>
+    <string name="web_bookmarks_clear_search">Clear bookmark search</string>
+    <string name="web_bookmarks_no_matches">No matching bookmarks.</string>
     <string name="web_text_zoom_menu">Text size: %1$s</string>
     <string name="web_text_zoom_title">%1$s text size</string>
     <string name="web_text_zoom_default">Default</string>
@@ -91,4 +94,7 @@
     <string name="web_load_failed_other">This page could not be opened. Try again or return to the provider home page.</string>
     <string name="web_load_retry">Try again</string>
     <string name="web_load_home">Open %1$s home</string>
+    <string name="native_conversations_search">Find conversations</string>
+    <string name="native_conversations_clear_search">Clear conversation search</string>
+    <string name="native_conversations_no_matches">No matching conversations.</string>
 </resources>

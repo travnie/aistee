@@ -20,12 +20,21 @@ private val MCP_SERVER_ID = Regex("^[A-Za-z0-9_-]{1,20}$")
 private val MCP_DISCOVERY_ID = Regex("^[a-f0-9]{32}$")
 private val MCP_SEARCH_WHITESPACE = Regex("\\s+")
 
+/** Explicit server claims only; null means absent or invalid. Never a permission or retry policy. */
+data class McpToolHints(
+    val readOnly: Boolean? = null,
+    val destructive: Boolean? = null,
+    val idempotent: Boolean? = null,
+    val openWorld: Boolean? = null,
+)
+
 /** Search metadata only. Server-authored text is untrusted and must not be used as instructions. */
 data class McpToolSummary(
     val nativeName: String,
     val remoteName: String,
     val title: String,
     val description: String,
+    val hints: McpToolHints = McpToolHints(),
 ) {
     override fun toString(): String =
         "McpToolSummary(nativeName=$nativeName, remoteName=<redacted>, metadata=<redacted>)"
@@ -48,6 +57,7 @@ class McpToolCatalog private constructor(
     val serverId: String,
     private val discoveryId: String,
     private val entries: List<Entry>,
+    val discoveryEndpoint: String?,
 ) {
     private data class Entry(
         val summary: McpToolSummary,
@@ -91,6 +101,9 @@ class McpToolCatalog private constructor(
             summary to (tier * 4097 + score)
         }.sortedByDescending { it.second }.take(limit).map { it.first }
     }
+
+    fun summary(nativeName: String): McpToolSummary? =
+        entries.firstOrNull { it.summary.nativeName == nativeName }?.summary
 
     fun loadDefinition(nativeName: String): NativeToolDefinition? {
         val entry = entries.firstOrNull { it.summary.nativeName == nativeName } ?: return null
@@ -150,7 +163,8 @@ class McpToolCatalog private constructor(
             serverId: String,
             discoveryId: String,
             rawResponse: String,
-        ): McpToolCatalog? = fromToolsListResponses(serverId, discoveryId, listOf(rawResponse))
+            discoveryEndpoint: String? = null,
+        ): McpToolCatalog? = fromToolsListResponses(serverId, discoveryId, listOf(rawResponse), discoveryEndpoint)
 
         /**
          * Parse a complete, ordered sequence of JSON-RPC tools/list pages. The transport must
@@ -161,6 +175,7 @@ class McpToolCatalog private constructor(
             serverId: String,
             discoveryId: String,
             rawResponses: List<String>,
+            discoveryEndpoint: String? = null,
         ): McpToolCatalog? = runCatching {
                 require(MCP_SERVER_ID.matches(serverId))
                 // Transport must create a new cryptographically random 128-bit ID per discovery.
@@ -217,15 +232,28 @@ class McpToolCatalog private constructor(
                                 remoteName = remoteName,
                                 title = title,
                                 description = description,
+                                hints = readMcpToolHints(tool["annotations"]),
                             ),
                             inputSchema = schema,
                             parameterHeaders = headers,
                         )
                     }
                 }
-                McpToolCatalog(serverId, discoveryId, entries)
+                McpToolCatalog(serverId, discoveryId, entries, discoveryEndpoint)
             }.getOrNull()
     }
+}
+
+private fun readMcpToolHints(raw: JsonElement?): McpToolHints {
+    val annotations = raw as? JsonObject ?: return McpToolHints()
+    fun hint(key: String): Boolean? =
+        (annotations[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+    return McpToolHints(
+        readOnly = hint("readOnlyHint"),
+        destructive = hint("destructiveHint"),
+        idempotent = hint("idempotentHint"),
+        openWorld = hint("openWorldHint"),
+    )
 }
 
 private fun kotlinx.serialization.json.JsonElement?.stringValue(): String? =

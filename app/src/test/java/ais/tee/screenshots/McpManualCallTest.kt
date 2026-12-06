@@ -87,6 +87,36 @@ class McpManualCallTest {
         compose.onNodeWithTag(REVIEW_TAG).performScrollTo().performClick()
     }
 
+    @Test fun serverHintsAreUnverifiedAndNeverBypassManualReview() {
+        val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse("demo", "4".repeat(32),
+            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"claimed_read","annotations":{"readOnlyHint":true,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false},"inputSchema":{"type":"object"}}]}}"""))
+        val state = preview().apply {
+            outcome = McpDiscoveryOutcome.Success(catalog)
+            selectedTool = catalog.browse().single().nativeName
+            draftArguments = "{}"
+        }
+        var calls = 0
+        val store = McpServerStore(FakeMcpServerPersistence())
+        compose.setContent {
+            AisteeTheme {
+                Surface {
+                    McpDiscoveryPanel(state, serverStore = store, toolCaller = { review ->
+                        calls++
+                        McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, "ok"))
+                    })
+                }
+            }
+        }
+        val claim = "Server claims (unverified): read-only · potentially destructive · repeat effects possible · closed domain"
+        compose.onNodeWithTag("mcp_discovery_panel").performScrollToNode(hasText(claim))
+        compose.onNodeWithText(claim).assertIsDisplayed()
+        openReview()
+        compose.onNode(hasText(claim) and hasAnyAncestor(hasTestTag("mcp_call_review"))).assertExists()
+        compose.runOnIdle { assertEquals(0, calls) }
+        compose.onNodeWithTag("mcp_deny_call").performClick()
+        compose.runOnIdle { assertEquals(0, calls) }
+    }
+
     @Test fun mappedArgumentErrorsRecoverAndReviewDisclosesHeaders() {
         val mapped = requireNotNull(McpToolCatalog.fromToolsListResponse("demo", "3".repeat(32),
             """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"mapped","inputSchema":{"type":"object","properties":{"count":{"type":"integer","x-mcp-header":"Count"}}}}]}}"""))

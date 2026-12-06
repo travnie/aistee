@@ -1,6 +1,7 @@
 package ais.tee.ui.screens
 
 import ais.tee.data.document.ExternalPromptVaultAdapters
+import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.ProjectLibraryAssetKind
@@ -10,6 +11,7 @@ import ais.tee.data.security.TextInspectionResult
 import ais.tee.data.security.TextInspector
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,8 @@ import java.io.IOException
 import java.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -34,46 +38,51 @@ internal fun webPromptVaultItems(archive: ProjectLibraryArchive): List<ProjectLi
     archive.assets.filter { it.kind == ProjectLibraryAssetKind.PROMPT && it.sizeBytes > 0 }
         .sortedWith(compareBy({ it.title.lowercase() }, { it.id }))
 
-/** Lazy text slices with grapheme-aligned offsets. Avoid broken emoji/combining marks. */
-internal fun webPromptPreviewChunks(text: String): List<String> = object : AbstractList<String>() {
-    private val offsets: IntArray by lazy(LazyThreadSafetyMode.NONE) {
-        val breaker = BreakIterator.getCharacterInstance(Locale.ROOT)
-        breaker.setText(text)
-        val cuts = mutableListOf(0)
-        var start = 0
-        while (start < text.length) {
-            val target = minOf(start + 2_048, text.length)
-            val aligned = if (target == text.length) target else breaker.preceding(target + 1)
-            // Pathological grapheme clusters can be megabytes long. Bound each Text item.
-            val end = if (aligned > start) aligned else if (
-                target < text.length && Character.isHighSurrogate(text[target - 1]) &&
-                Character.isLowSurrogate(text[target])
-            ) target - 1 else target
-            check(end > start && end <= text.length)
-            cuts.add(end)
-            start = end
-        }
-        cuts.toIntArray()
-    }
-
-    override val size: Int get() = offsets.size - 1
-
-    override fun get(index: Int): String {
-        if (index !in 0 until size) throw IndexOutOfBoundsException()
-        return text.substring(offsets[index], offsets[index + 1])
+/** Combine project scope with metadata-only search; preserve the existing sorted order. */
+internal fun filterWebPromptVaultItems(
+    files: List<ProjectLibraryAsset>,
+    projectNames: Map<String, String>,
+    search: String,
+    projectId: String?,
+): List<ProjectLibraryAsset> {
+    val query = search.trim()
+    if (query.isEmpty() && projectId == null) return files
+    return files.filter { asset ->
+        (projectId == null || asset.projectId == projectId) &&
+            (query.isEmpty() || asset.title.contains(query, ignoreCase = true) ||
+                projectNames[asset.projectId]?.contains(query, ignoreCase = true) == true)
     }
 }
 
-/** A single oversized grapheme cannot be split into separately rendered Text nodes. */
-internal fun webPromptHasOversizedGrapheme(text: String): Boolean {
+/** Lazy slices from one forward scan. Null if any grapheme exceeds the Text item limit. */
+internal suspend fun webPromptPreviewChunks(text: String): List<String>? {
+    val context = currentCoroutineContext()
+    context.ensureActive()
     val breaker = BreakIterator.getCharacterInstance(Locale.ROOT)
     breaker.setText(text)
-    var start = breaker.first()
+    val cuts = mutableListOf(0)
+    var chunkStart = 0
+    var previous = breaker.first()
     while (true) {
         val end = breaker.next()
-        if (end == BreakIterator.DONE) return false
-        if (end - start > 2_048) return true
-        start = end
+        if (end == BreakIterator.DONE) break
+        if (end - previous > 2_048) return null
+        if (end - chunkStart > 2_048) {
+            context.ensureActive()
+            cuts.add(previous)
+            chunkStart = previous
+        }
+        previous = end
+    }
+    if (previous > chunkStart) cuts.add(previous)
+    val offsets = cuts.toIntArray()
+    return object : AbstractList<String>() {
+        override val size: Int get() = offsets.size - 1
+
+        override fun get(index: Int): String {
+            if (index !in 0 until size) throw IndexOutOfBoundsException()
+            return text.substring(offsets[index], offsets[index + 1])
+        }
     }
 }
 
@@ -81,7 +90,7 @@ internal suspend fun loadWebPromptText(id: String, loader: suspend (String) -> S
     try { loader(id) } catch (_: IOException) { null }
 
 internal fun webPromptCanStage(text: String): Boolean =
-    text.isNotBlank() && text.length <= WebChatDraftStore.MAX_DRAFT_CHARS &&
+    text.length <= WebChatDraftStore.MAX_DRAFT_CHARS && text.isNotBlank() &&
         text.toByteArray(Charsets.UTF_8).size <= WebChatDraftStore.MAX_DRAFT_UTF8_BYTES
 
 /** Labels and positions only; decoded payloads stay in the Bench Text Inspector. Null: nothing found. */
@@ -98,6 +107,14 @@ internal fun webPromptSafetySummary(inspection: TextInspectionResult): String? {
         "Review the text before sending; Aistee did not change it."
 }
 
+private data class PreparedWebPrompt(
+    val text: String,
+    val chunks: List<String>?,
+    val canStage: Boolean,
+    val safetyReady: Boolean = false,
+    val warning: String? = null,
+)
+
 @Composable
 internal fun WebPromptVaultDialog(
     service: WebAiService,
@@ -108,7 +125,7 @@ internal fun WebPromptVaultDialog(
     loadText: suspend (String) -> String?,
     onStage: (String) -> Boolean,
     onCopy: (String) -> Boolean,
-    onImport: () -> Unit,
+    onImport: (projectId: String) -> Unit,
     onExport: (ProjectLibraryAsset) -> Unit,
     onExportAll: (String?) -> Unit,
     transferBusy: Boolean,
@@ -118,30 +135,35 @@ internal fun WebPromptVaultDialog(
     var search by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ProjectLibraryAsset?>(null) }
-    val listState = remember(selected?.id, search) { LazyListState() }
+    val projectNames = remember(archive.projects) { archive.projects.associate { it.id to it.name } }
+    var selectedProjectId by remember { mutableStateOf<String?>(null) }
+    val activeProjectId = selectedProjectId?.takeIf { it in projectNames && projectNames.size > 1 }
+    LaunchedEffect(projectNames) {
+        if (selectedProjectId != activeProjectId) selectedProjectId = activeProjectId
+    }
+    val listState = remember(selected?.id, search, activeProjectId) { LazyListState() }
     var preview by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val files = remember(archive) { webPromptVaultItems(archive) }
     // Local pre-flight before a saved or imported prompt can reach a provider draft. Warns, never blocks.
     // Key = inspected text, so Stage/Copy stay off until the warning for this exact preview is known.
-    val safety by produceState<Pair<String, String?>?>(null, preview) {
+    val prepared by produceState<PreparedWebPrompt?>(null, preview) {
         value = null
-        val text = preview
-        if (!text.isNullOrEmpty()) {
-            value = text to withContext(Dispatchers.Default) { webPromptSafetySummary(TextInspector.inspect(text)) }
+        val text = preview ?: return@produceState
+        val display = withContext(Dispatchers.Default) {
+            PreparedWebPrompt(
+                text = text,
+                chunks = webPromptPreviewChunks(text),
+                canStage = webPromptCanStage(text),
+            )
         }
+        value = display
+        val warning = withContext(Dispatchers.Default) { webPromptSafetySummary(TextInspector.inspect(text)) }
+        value = display.copy(safetyReady = true, warning = warning)
     }
-    val previewChunks = remember(preview) { webPromptPreviewChunks(preview.orEmpty()) }
-    val previewHasOversizedGrapheme = remember(preview) {
-        webPromptHasOversizedGrapheme(preview.orEmpty())
-    }
-    val filtered = remember(files, search, archive.projects) {
-        files.filter { asset ->
-            asset.title.contains(search, ignoreCase = true) ||
-                archive.projects.firstOrNull { it.id == asset.projectId }
-                    ?.name?.contains(search, ignoreCase = true) == true
-        }
+    val filtered = remember(files, search, projectNames, activeProjectId) {
+        filterWebPromptVaultItems(files, projectNames, search, activeProjectId)
     }
 
     AlertDialog(
@@ -158,7 +180,8 @@ internal fun WebPromptVaultDialog(
             ) {
                 item(key = "intro") {
                     Text(
-                        "Choose a local Project Library prompt. Preview it here, then stage a draft for manual insertion. Nothing is sent automatically.",
+                        if (service.browserOnly) "Choose and preview a local prompt. Copy it to paste into ${service.shortName}."
+                        else "Choose a local Project Library prompt. Preview it here, then stage a draft for manual insertion. Nothing is sent automatically.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -188,6 +211,34 @@ internal fun WebPromptVaultDialog(
                             }
                         }
                     }
+                    if (libraryReady && projectNames.size > 1 && files.isNotEmpty()) {
+                        item(key = "project-filter") {
+                            var expanded by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(
+                                    onClick = { expanded = true },
+                                    modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_project_filter"),
+                                ) {
+                                    Text(
+                                        "Project: ${activeProjectId?.let(projectNames::get) ?: "All projects"}",
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("All projects") },
+                                        onClick = { selectedProjectId = null; expanded = false },
+                                    )
+                                    archive.projects.forEach { project ->
+                                        DropdownMenuItem(
+                                            text = { Text(project.name) },
+                                            onClick = { selectedProjectId = project.id; expanded = false },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!libraryReady) {
                         item(key = "loading") {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -211,7 +262,8 @@ internal fun WebPromptVaultDialog(
                                     scope.launch {
                                         try {
                                             val text = loadWebPromptText(asset.id, loadText)
-                                            if (text.isNullOrBlank()) {
+                                            val hasText = withContext(Dispatchers.Default) { !text.isNullOrBlank() }
+                                            if (!hasText) {
                                                 error = "Could not read this local prompt"
                                                 selected = null
                                             } else {
@@ -226,8 +278,7 @@ internal fun WebPromptVaultDialog(
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(asset.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    val projectName = archive.projects.firstOrNull { it.id == asset.projectId }?.name
-                                        ?: "Project"
+                                    val projectName = projectNames[asset.projectId] ?: "Project"
                                     Text("$projectName · ${asset.sizeBytes} bytes",
                                         style = MaterialTheme.typography.labelSmall)
                                 }
@@ -271,44 +322,10 @@ internal fun WebPromptVaultDialog(
                         }
                     } else {
                         val fullText = preview.orEmpty()
-                        item(key = "readiness") {
-                            Text(
-                                if (webPromptCanStage(fullText)) "Ready to stage"
-                                else "Too large for a Web draft; copy it instead.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        val safetyReady = safety?.first == fullText
-                        if (!safetyReady) {
-                            item(key = "safety-pending") {
-                                Text("Checking prompt…", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        safety?.takeIf { safetyReady }?.second?.let { warning ->
-                            item(key = "safety") {
-                                Text(
-                                    warning,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("web_prompt_vault_safety"),
-                                )
-                            }
-                        }
-                        if (previewHasOversizedGrapheme) {
-                            item(key = "unsafe-preview") {
-                                Text(
-                                    "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.testTag("web_prompt_vault_preview_warning"),
-                                )
-                            }
-                        } else {
-                            items(previewChunks.size, key = { it }) { index ->
-                                Text(previewChunks[index], style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.testTag("web_prompt_vault_preview"))
-                            }
-                        }
-                        if (pendingDraft) {
+                        val prompt = prepared?.takeIf { it.text == fullText }
+                        val safetyReady = prompt?.safetyReady == true
+                        webPromptPreviewItems(prompt, browserOnly = service.browserOnly)
+                        if (!service.browserOnly && pendingDraft) {
                             item(key = "warning") {
                                 Text(
                                     if (draftBusy) "Finish the active Web draft first."
@@ -318,13 +335,13 @@ internal fun WebPromptVaultDialog(
                                 )
                             }
                         }
-                        item(key = "stage") {
+                        if (!service.browserOnly) item(key = "stage") {
                             Button(
                                 onClick = {
                                     if (onStage(fullText)) onDismiss()
                                     else error = "Could not stage this prompt"
                                 },
-                                enabled = safetyReady && webPromptCanStage(fullText) && !draftBusy,
+                                enabled = safetyReady && prompt.canStage && !draftBusy,
                                 modifier = Modifier.fillMaxWidth().testTag("web_prompt_vault_stage"),
                             ) {
                                 Text(if (pendingDraft) "Replace Web draft" else "Stage for ${service.shortName}")
@@ -363,8 +380,35 @@ internal fun WebPromptVaultDialog(
                     error = null
                 }) { Text("Back") }
             } else if (selected == null) {
-                TextButton(onClick = onImport, enabled = libraryReady && !transferBusy) {
-                    Text("Import prompt JSON")
+                var chooseProject by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(
+                        onClick = {
+                            if (archive.projects.size > 1) chooseProject = true
+                            else onImport(archive.projects.singleOrNull()?.id ?: DEFAULT_PROJECT_ID)
+                        },
+                        enabled = libraryReady && !transferBusy,
+                        modifier = Modifier.testTag("web_prompt_vault_import"),
+                    ) { Text("Import prompt JSON") }
+                    DropdownMenu(
+                        expanded = chooseProject && libraryReady && !transferBusy,
+                        onDismissRequest = { chooseProject = false },
+                    ) {
+                        Text(
+                            "Import into project",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                        archive.projects.forEach { project ->
+                            DropdownMenuItem(
+                                text = { Text(project.name) },
+                                onClick = {
+                                    chooseProject = false
+                                    onImport(project.id)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -373,4 +417,47 @@ internal fun WebPromptVaultDialog(
         },
         modifier = Modifier.testTag("web_prompt_vault_dialog"),
     )
+}
+
+private fun LazyListScope.webPromptPreviewItems(prompt: PreparedWebPrompt?, browserOnly: Boolean) {
+    item(key = "readiness") {
+        val label = when {
+            prompt == null -> "Preparing preview…"
+            browserOnly -> "Ready to copy"
+            prompt.canStage -> "Ready to stage"
+            else -> "Too large for a Web draft; copy it instead."
+        }
+        Text(label, style = MaterialTheme.typography.bodySmall)
+    }
+    if (prompt?.safetyReady == false) {
+        item(key = "safety-pending") {
+            Text("Checking prompt…", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    prompt?.warning?.let { warning ->
+        item(key = "safety") {
+            Text(
+                warning,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("web_prompt_vault_safety"),
+            )
+        }
+    }
+    val previewChunks = prompt?.chunks
+    if (prompt != null && previewChunks == null) {
+        item(key = "unsafe-preview") {
+            Text(
+                if (browserOnly) "Preview unavailable: a Unicode character sequence is too long to render safely. Copy uses the complete original prompt."
+                else "Preview unavailable: a Unicode character sequence is too long to render safely. Copy or stage still uses the complete original prompt.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("web_prompt_vault_preview_warning"),
+            )
+        }
+    } else if (previewChunks != null) {
+        items(previewChunks.size, key = { it }) { index ->
+            Text(previewChunks[index], style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("web_prompt_vault_preview"))
+        }
+    }
 }

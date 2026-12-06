@@ -21,6 +21,7 @@ import ais.tee.data.engine.McpDiscoveryOutcome
 import ais.tee.data.model.McpServerConfiguration
 import ais.tee.data.model.McpToolCatalog
 import ais.tee.data.model.McpToolSummary
+import ais.tee.data.model.McpToolHints
 import ais.tee.data.model.MAX_MCP_ARGUMENT_CHARS
 import ais.tee.data.model.parseMcpArguments
 import ais.tee.data.engine.McpServerStore
@@ -176,7 +177,7 @@ internal fun McpDiscoveryPanel(
         onDispose { state.cancelPending() }
     }
     val catalog = (state.outcome as? McpDiscoveryOutcome.Success)?.catalog
-    val tools = catalog?.browse(state.query, limit = 128).orEmpty()
+    val tools = remember(catalog, state.query) { catalog?.browse(state.query, limit = 128).orEmpty() }
 
     Column(modifier.fillMaxSize()) {
         if (state.callUncertain) McpUncertainCallNotice { state.callUncertain = false }
@@ -317,6 +318,7 @@ private fun McpToolCard(state: McpPreviewState, catalog: McpToolCatalog, summary
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
+            McpServerHintText(summary.hints)
             OutlinedButton(
                 onClick = {
                     state.invalidateCall()
@@ -334,6 +336,25 @@ private fun McpToolCard(state: McpPreviewState, catalog: McpToolCatalog, summary
                 McpToolDetails(state, catalog, summary.nativeName, onRun)
             }
         }
+    }
+}
+
+/** Remote claims are informational; do not imply trust, safe retries or reduced consent. */
+@Composable
+internal fun McpServerHintText(hints: McpToolHints) {
+    val labels = buildList {
+        hints.readOnly?.let { add(if (it) "read-only" else "may modify data") }
+        hints.destructive?.let { add(if (it) "potentially destructive" else "non-destructive") }
+        hints.idempotent?.let { add(if (it) "idempotent" else "repeat effects possible") }
+        hints.openWorld?.let { add(if (it) "external interaction" else "closed domain") }
+    }
+    if (labels.isNotEmpty()) {
+        Text(
+            "Server claims (unverified): " + labels.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("mcp_server_hints"),
+        )
     }
 }
 

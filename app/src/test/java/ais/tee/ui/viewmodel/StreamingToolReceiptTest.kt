@@ -57,4 +57,17 @@ class StreamingToolReceiptTest {
 
         assertEquals(listOf(receipt, second), messages.single().toolReceipts)
     }
+    @Test
+    fun finalReplyPreservesApprovalAndRepeatedReceiptsWithoutDuplicatingStreamedResults() {
+        val approval = receipt.copy(outcome = "Run approved; dispatch or outcome unconfirmed")
+        val later = receipt.copy(outcome = "Result withheld")
+        assertEquals(
+            listOf(approval, receipt, approval, receipt, later),
+            mergeStreamingToolReceipts(
+                listOf(approval, receipt, approval, receipt),
+                listOf(receipt, receipt, later),
+            ),
+        )
+    }
+
 }

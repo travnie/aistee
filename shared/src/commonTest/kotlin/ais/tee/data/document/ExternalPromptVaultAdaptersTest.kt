@@ -140,6 +140,25 @@ class ExternalPromptVaultAdaptersTest {
     }
 
     @Test
+    fun deeplyNestedIgnoredMetadataIsRejectedBeforeParsing() {
+        fun vault(nesting: Int): String =
+            """{"prompts":[{"title":"T","content":"ok"}],"metadata":""" +
+                "[".repeat(nesting) + "null" + "]".repeat(nesting) + "}"
+        assertNotNull(ExternalPromptVaultAdapters.decode(vault(63)))
+        assertNull(ExternalPromptVaultAdapters.decode(vault(64)))
+        assertNull(ExternalPromptVaultAdapters.decode(vault(50_000)))
+    }
+
+    @Test
+    fun bracketsAndEscapedQuotesInsidePromptDoNotCountAsNesting() {
+        val body = "[".repeat(100) + "\"\\\"{}" + "]".repeat(100)
+        val prompt = PortablePrompt.fromLibrary("T", body)
+        val raw = assertNotNull(ExternalPromptVaultAdapters.encode(listOf(prompt), "bare-prompt-array", 4096)).text
+        assertEquals(body, assertNotNull(ExternalPromptVaultAdapters.decode(raw)).prompts.single().text)
+        assertNull(ExternalPromptVaultAdapters.decode("""{"prompts":[{"title":"T","content":"ok"}]}]"""))
+    }
+
+    @Test
     fun unicodeAndEscapesSurviveTheMapping() {
         val raw = """{"prompts": [{"title": "Żółć", "content": "line1\nline2 \"quoted\""}]}"""
         val import = assertNotNull(ExternalPromptVaultAdapters.decode(raw))

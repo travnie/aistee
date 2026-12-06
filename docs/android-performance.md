@@ -31,7 +31,7 @@ Without an emulator, mark profile regeneration as unverified in the PR. Use the 
 
 Generate the shipping profile with `:app:generateBaselineProfile`. The generated profile under `app/src/**/generated/baselineProfiles/` is the release source of truth and should be regenerated when startup or covered critical journeys materially change.
 
-CI regenerates the profiles and compares canonical Aistee-owned (Lais/tee/) rule coverage. It ignores H/S/P hotness prefixes and framework-owned rules because emulator collection can vary those between otherwise equivalent runs.
+CI regenerates the profiles and compares stable Aistee-owned (Lais/tee/) method rules. Ignores H/S/P hotness prefixes, framework rules, compiler-numbered lambdas, Compose singleton lambdas and R8 synthetic type switches.
 
 ## Adaptive UI verification
 

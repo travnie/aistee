@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Detect instruction changes
+      - name: Detect instruction and license changes
         id: scope
         shell: bash
         env:
@@ -44,13 +44,35 @@ jobs:
           else
             echo "instructions=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10
+          # REUSE metadata, bundled assets and third-party sources only.
+          # -G detects added/removed SPDX lines even in ordinary source files.
+          # Diff failures and manual dispatch fall back to a full check.
+          if [[ -n "$BASE_SHA" ]] && git diff --quiet --no-renames "$range" -- \
+            ':(glob,icase)**/reuse.toml' ':(glob,icase)**/.reuse/**' \
+            ':(glob,icase)**/license*' ':(glob,icase)**/licenses/**' \
+            ':(glob,icase)**/copying*' ':(glob,icase)**/notice*' \
+            ':(glob,icase)**/third_party*' ':(glob,icase)**/third-party*' \
+            ':(glob,icase)**/third_party/**' ':(glob,icase)**/third-party/**' \
+            ':(glob,icase)**/vendor/**' ':(glob,icase)**/vendored/**' \
+            ':(glob,icase)**/external/**' ':(glob,icase)**/*.license' \
+            ':(glob)**/assets/**' ':(glob)**/resources/**' \
+            ':(glob)**/res/**' \
+            ':(glob)**/gradle/wrapper/**' ':(glob)**/gradlew*' \
+            '.github/workflows/instruction-rot.yml' && \
+            git diff --quiet --no-renames -G 'SPDX-' "$range" --; then
+            echo "licenses=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "licenses=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10
+        if: steps.scope.outputs.licenses == 'true'
         with:
           enable-cache: false
       - name: Check SPDX metadata
+        if: steps.scope.outputs.licenses == 'true'
         run: uvx --python 3.13 --from reuse==6.3.0 reuse lint
 
-  # Skip unrelated changes; REUSE still checks every PR and main push.
+  # Independent scopes; preserve the lint check name on unrelated changes.
   # Shared implementation lives in trvny/.github.
   instruction-rot:
     needs: lint

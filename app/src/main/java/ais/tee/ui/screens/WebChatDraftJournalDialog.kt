@@ -27,6 +27,7 @@ import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,7 +84,7 @@ private class WebDraftVaultEditor(
         } else error = "Draft limit: 48,000 characters."
     }
 
-    fun flushThen(action: (String) -> Unit) {
+    fun flushThen(onSaveFailure: () -> Unit = {}, action: (String) -> Unit) {
         if (busy) return
         val latest = text
         val ticket = store.nextWriteTicket()
@@ -97,6 +98,7 @@ private class WebDraftVaultEditor(
                     action(latest)
                 } else if (!saved) {
                     error = "Could not save encrypted draft. No text was discarded."
+                    onSaveFailure()
                 } else {
                     error = "Draft changed while saving. Retry before closing."
                 }
@@ -106,9 +108,9 @@ private class WebDraftVaultEditor(
         }
     }
 
-    fun dismiss(onDismiss: () -> Unit) {
+    fun dismiss(onDismiss: () -> Unit, onSaveFailure: () -> Unit = {}) {
         if (!loaded && dirty) return
-        if (loaded && readable) flushThen { onDismiss() } else onDismiss()
+        if (loaded && readable) flushThen(onSaveFailure) { onDismiss() } else onDismiss()
     }
 
     fun checkpoint(onMessage: (String) -> Unit) {
@@ -204,6 +206,7 @@ internal fun WebChatDraftJournalDialog(
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit,
     storeOverride: WebChatDraftJournal? = null,
+    visible: Boolean = true,
 ) {
     val context = LocalContext.current.applicationContext
     val store = remember(context, storeOverride) {
@@ -221,6 +224,15 @@ internal fun WebChatDraftJournalDialog(
     LaunchedEffect(editor, editor.text, editor.loaded, editor.readable, editor.dirty, editor.busy) {
         editor.autosave()
     }
+    LaunchedEffect(editor, visible) {
+        if (!visible) {
+            snapshotFlow { editor.busy }.first { !it }
+            editor.dismiss(onDismiss) {
+                onMessage("Could not save the ${service.shortName} draft. Open Draft Vault to retry.")
+            }
+        }
+    }
+    if (!visible) return
 
     AlertDialog(
         onDismissRequest = { editor.dismiss(onDismiss) },
@@ -313,7 +325,8 @@ private fun WebDraftVaultContent(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "Aistee saves this composer independently of the provider's WebView. " +
+            if (service.browserOnly) "Write a prompt or system instructions here. Copy the text to paste into ${service.shortName}."
+            else "Aistee saves this composer independently of the provider's WebView. " +
                 "It does not capture anything typed directly into the website.",
             style = MaterialTheme.typography.bodySmall,
         )
@@ -339,7 +352,7 @@ private fun WebDraftVaultContent(
                 OutlinedTextField(
                     value = text,
                     onValueChange = onTextChange,
-                    label = { Text("Write here, safely outside the WebView") },
+                    label = { Text(if (service.browserOnly) "Draft text" else "Write here, safely outside the WebView") },
                     enabled = !busy,
                     minLines = 6, maxLines = 12,
                     modifier = Modifier.fillMaxWidth().testTag("web_draft_editor"),
@@ -360,13 +373,15 @@ private fun WebDraftVaultContent(
                         modifier = Modifier.testTag("web_draft_copy"),
                     ) { Text("Copy full text") }
                 }
-                Button(
-                    enabled = text.isNotBlank() && !busy,
-                    onClick = onStage,
-                    modifier = Modifier.fillMaxWidth().testTag("web_draft_stage"),
-                ) { Text("Insert into " + service.shortName + " (review first)") }
-                Text("Existing staged Web replies are never replaced automatically.",
-                    style = MaterialTheme.typography.bodySmall)
+                if (!service.browserOnly) {
+                    Button(
+                        enabled = text.isNotBlank() && !busy,
+                        onClick = onStage,
+                        modifier = Modifier.fillMaxWidth().testTag("web_draft_stage"),
+                    ) { Text("Insert into " + service.shortName + " (review first)") }
+                    Text("Existing staged Web replies are never replaced automatically.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
 
                 WebDraftVersionList(versions, busy, onRestoreRequest)
             }

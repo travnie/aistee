@@ -49,6 +49,8 @@ import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
+private class McpDispatchBlockedException : Exception()
+
 private const val JSON_RPC_FIELD = "jsonrpc"
 private const val JSON_RPC_ID_FIELD = "id"
 private const val JSON_RPC_RESULT_FIELD = "result"
@@ -116,7 +118,7 @@ internal class McpHttpDiscovery(
             if (!MCP_SERVER_ID.matches(serverId)) {
                 return@withContext McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_ENDPOINT)
             }
-            val url = validatedMcpEndpoint(endpoint)
+            val url: HttpUrl = validatedMcpEndpoint(endpoint)
                 ?: return@withContext McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_ENDPOINT)
             try {
                 val generation = ByteArray(16).also(random::nextBytes)
@@ -161,7 +163,7 @@ internal class McpHttpDiscovery(
                         return@withContext McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_RESPONSE)
                     }
                 } while (cursor != null)
-                val catalog = McpToolCatalog.fromToolsListResponses(serverId, generation, pages)
+                val catalog = McpToolCatalog.fromToolsListResponses(serverId, generation, pages, url.toString())
                 if (catalog == null) McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_RESPONSE)
                 else McpDiscoveryOutcome.Success(catalog)
             } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
@@ -211,11 +213,13 @@ internal class McpHttpDiscovery(
                             }
                         }
                         .build()
-                    val raw = requestPage(request, 1)
+                    val raw = requestPage(request, 1, review::enqueueIfAllowed)
                     val result = raw?.let { Json.parseToJsonElement(it).jsonObject[JSON_RPC_RESULT_FIELD] as? JsonObject }
                     val parsed = result?.let { parseMcpToolResult(review.call, it) }
                     if (parsed == null) McpToolCallOutcome.Failure(McpToolCallFailure.INVALID_RESPONSE)
                     else McpToolCallOutcome.Completed(parsed)
+                } catch (_: McpDispatchBlockedException) { // skipcq: KT-W1064
+                    McpToolCallOutcome.Failure(McpToolCallFailure.BLOCKED)
                 } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
                     McpToolCallOutcome.AuthorizationRequired(required.challenge, required.requestSent)
                 } catch (cancelled: CancellationException) {
@@ -250,7 +254,11 @@ internal class McpHttpDiscovery(
     }
 
     /** Asynchronous OkHttp call: coroutine cancellation immediately closes the active request. */
-    private suspend fun requestPage(request: Request, expectedId: Int): String? =
+    private suspend fun requestPage(
+        request: Request,
+        expectedId: Int,
+        dispatch: ((() -> Unit) -> Boolean)? = null,
+    ): String? =
         suspendCancellableCoroutine { continuation ->
             val header = authorization?.let { grant ->
                 grant.authorizationFor(request.url) ?: throw McpAuthorizationRequiredException(
@@ -260,7 +268,7 @@ internal class McpHttpDiscovery(
                 .header("Authorization", header).build()
             val call = calls.newCall(outgoing)
             continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
+            val callback = object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
@@ -290,7 +298,14 @@ internal class McpHttpDiscovery(
                         onFailure = { continuation.resumeWithException(it) },
                     )
                 }
-            })
+            }
+            // Serialize the final enqueue with native-chat revocation. Already-sent calls cannot be recalled.
+            val enqueue: () -> Unit = { if (continuation.isActive) call.enqueue(callback) }
+            if (dispatch == null) enqueue()
+            else if (!dispatch(enqueue)) {
+                call.cancel()
+                if (continuation.isActive) continuation.resumeWithException(McpDispatchBlockedException())
+            }
         }
 
     /** Reads SSE incrementally; an open stream may be closed after the final correlated event. */

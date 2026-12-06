@@ -31,7 +31,12 @@ internal data class LoadedProjectLibraryAsset(
 }
 
 /** [complete] false: a write failed. [imported] counts only prompts that were kept. */
-internal data class PromptImportResult(val imported: Int, val skipped: Int, val complete: Boolean)
+internal data class PromptImportResult(
+    val imported: Int,
+    val skipped: Int,
+    val complete: Boolean,
+    val destinationMissing: Boolean = false,
+)
 
 /** [unreadable]: prompts whose content file is missing or fails its hash. */
 internal class LoadedPromptAssets(val readable: List<LoadedProjectLibraryAsset>, val unreadable: Int)
@@ -153,17 +158,22 @@ internal class ProjectLibraryStore(private val noBackupRoot: File) {
         archive.assets.filter { it.kind == ProjectLibraryAssetKind.PROMPT }
 
     /**
-     * Merge-only into Inbox. Same title + content as a readable saved prompt = skipped, so re-import
-     * is idempotent while a backup can still restore a prompt whose file went missing.
+     * Merge into the selected project. Skip matching readable title + content in that project.
+     * A backup can restore a prompt whose file went missing.
      * One index write; nothing is kept when it fails.
      */
     fun importPrompts(
         prompts: List<Pair<String, String>>,
         now: Long = System.currentTimeMillis(),
+        projectId: String = DEFAULT_PROJECT_ID,
     ): PromptImportResult = synchronized(FILE_LOCK) {
         val archive = loadUnlocked(now)
+        if (archive.projects.none { it.id == projectId }) {
+            return@synchronized PromptImportResult(0, 0, complete = false, destinationMissing = true)
+        }
         // Hash of bytes actually on disk; texts are not retained.
         val known = promptAssets(archive)
+            .filter { it.projectId == projectId }
             .mapNotNullTo(mutableSetOf()) { asset -> readVerifiedAssetBytes(asset)?.let { asset.title to it.sha256() } }
         val added = mutableListOf<ProjectLibraryAsset>()
         var skipped = 0
@@ -180,7 +190,7 @@ internal class ProjectLibraryStore(private val noBackupRoot: File) {
                 continue
             }
             val asset = writeNewTextAsset(
-                archive, DEFAULT_PROJECT_ID, title, "text/plain", "txt", text,
+                archive, projectId, title, "text/plain", "txt", text,
                 ProjectLibraryAssetKind.PROMPT, ProjectLibraryAssetOrigin.IMPORTED, now,
             )
             if (asset == null) {

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 // Cheap pre-parse guard in UTF-16 code units; the per-entry UTF-8 byte cap below and the
 // file-level byte cap enforced at document read keep the real limits in bytes.
 private const val MAX_EXTERNAL_VAULT_CHARS = 8 * 1024 * 1024
+private const val MAX_EXTERNAL_VAULT_DEPTH = 64
 private const val MAX_EXTERNAL_PROMPT_TEXT_UTF8_BYTES = 8 * 1024 * 1024
 private const val MAX_EXTERNAL_VAULT_UTF8_BYTES = 8 * 1024 * 1024
 private val EXTERNAL_TITLE_KEYS = listOf("title", "name")
@@ -90,11 +91,40 @@ object ExternalPromptVaultAdapters {
 
     /** First matching adapter wins. Strict JSON only; oversized files are rejected up front. */
     fun decode(raw: String): ExternalPromptVaultImport? {
-        if (raw.length > MAX_EXTERNAL_VAULT_CHARS) return null
+        if (raw.length > MAX_EXTERNAL_VAULT_CHARS || !raw.hasBoundedJsonNesting()) return null
         val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return null
         if (!root.hasOnlyJsonLiterals()) return null
         return adapters.firstNotNullOfOrNull { adapter -> adapter.decode(root) }
     }
+}
+
+// Bound nesting before allocating a JSON tree, including ignored external metadata.
+private fun String.hasBoundedJsonNesting(): Boolean {
+    val closing = CharArray(MAX_EXTERNAL_VAULT_DEPTH)
+    var depth = 0
+    var quoted = false
+    var escaped = false
+    for (c in this) {
+        if (quoted) {
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == '"' -> quoted = false
+            }
+        } else {
+            when (c) {
+                '"' -> quoted = true
+                '{', '[' -> {
+                    if (depth == closing.size) return false
+                    closing[depth++] = if (c == '{') '}' else ']'
+                }
+                '}', ']' -> {
+                    if (depth == 0 || closing[--depth] != c) return false
+                }
+            }
+        }
+    }
+    return depth == 0 && !quoted
 }
 
 private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?")
