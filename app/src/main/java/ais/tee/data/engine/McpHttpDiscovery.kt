@@ -134,7 +134,7 @@ internal class McpHttpDiscovery(
                     val requestJson = toolsListRequest(id, cursor)
                     val request = Request.Builder()
                         .url(url)
-                        .post(requestJson.toRequestBody(JSON_CONTENT_TYPE))
+                        .post(oneShotMcpBody(requestJson))
                         .header("Accept", "application/json, text/event-stream")
                         .header("MCP-Protocol-Version", MCP_VERSION)
                         .header("Mcp-Method", "tools/list")

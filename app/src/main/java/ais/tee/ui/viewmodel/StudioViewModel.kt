@@ -20,6 +20,7 @@ import ais.tee.data.engine.NetworkAvailability
 import ais.tee.data.engine.ProfileMerger
 import ais.tee.data.engine.ValidationResult
 import ais.tee.data.engine.YamlParser
+import ais.tee.data.engine.confirmMcpDelivery
 import ais.tee.data.engine.executeNativeChatSend
 import ais.tee.data.model.*
 import ais.tee.data.model.appendToNativeChatDraft
@@ -196,12 +197,20 @@ internal fun upsertStreamingToolReceipt(
 internal fun mergeStreamingToolReceipts(
     recorded: List<NativeToolReceipt>, completed: List<NativeToolReceipt>,
 ): List<NativeToolReceipt> {
-    val remaining = recorded.groupingBy { it }.eachCount().toMutableMap()
-    return recorded + completed.filter { receipt ->
-        val count = remaining[receipt] ?: 0
-        if (count > 0) remaining[receipt] = count - 1
-        count == 0
+    val remaining = completed.groupingBy { it }.eachCount().toMutableMap()
+    fun consume(receipt: NativeToolReceipt): Boolean {
+        val count = remaining[receipt] ?: return false
+        if (count == 0) return false
+        remaining[receipt] = count - 1
+        return true
     }
+    val merged = recorded.map { receipt ->
+        if (consume(receipt)) receipt else {
+            val confirmed = receipt.confirmMcpDelivery()
+            if (confirmed != receipt && consume(confirmed)) confirmed else receipt
+        }
+    }
+    return merged + completed.filter(::consume)
 }
 
 data class StudioUiState(

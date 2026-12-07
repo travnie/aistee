@@ -231,6 +231,12 @@ internal fun buildClaudeMetadataHttpClient(baseClient: OkHttpClient): OkHttpClie
         .callTimeout(CLAUDE_METADATA_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
+internal fun buildScopedOpenAiHttpClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
+    .retryOnConnectionFailure(false)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .build()
+
 class AiChatService(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -293,10 +299,10 @@ class AiChatService(
         .readTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
     private val scopedOpenAiHttpClient by lazy {
-        httpClient.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+        buildScopedOpenAiHttpClient(httpClient)
     }
     private val scopedOpenAiFlexHttpClient by lazy {
-        openAiFlexHttpClient.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+        buildScopedOpenAiHttpClient(openAiFlexHttpClient)
     }
     private val claudeMetadataHttpClient: OkHttpClient = buildClaudeMetadataHttpClient(httpClient)
     // Lazy: this service is built at app start; most installs never configure a custom endpoint.
@@ -1856,12 +1862,14 @@ class AiChatService(
                 input = JsonArray(input),
                 apiProcessingMode = apiProcessingMode,
             )
-            val requestPayload = JsonObject(basePayload + ("tools" to toolDefinitions))
+            val requestPayload = JsonObject(basePayload + ("tools" to toolDefinitions)).toString()
+            val requestBody = if (requestScope != null) oneShotMcpBody(requestPayload)
+                else requestPayload.toRequestBody(JSON_MEDIA_TYPE.toMediaType())
             val request = Request.Builder()
                 .url(url)
                 .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
                 .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-                .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+                .post(requestBody)
                 .build()
 
             val responseBody = executeCancellableJson(

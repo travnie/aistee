@@ -154,7 +154,7 @@ private fun NativeMcpAuthorizationDialog(
 private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSession) {
     var query by remember(state.catalog) { mutableStateOf("") }
     var searchOpen by remember(state.catalog) { mutableStateOf(false) }
-    val matches = remember(state.catalog, query) { state.catalog?.browse(query).orEmpty() }
+    val matches = remember(state.catalog, query) { state.catalog?.browse(query, limit = 21).orEmpty() }
     AlertDialog(
         onDismissRequest = { session.clear() },
         title = { Text("MCP tools for next send") },
@@ -214,7 +214,7 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                                 modifier = Modifier.fillMaxWidth().testTag("native_mcp_search"),
                             )
                         }
-                        items(matches, key = { "tool_${it.nativeName}" }) { tool ->
+                        items(matches.take(20), key = { "tool_${it.nativeName}" }) { tool ->
                             Row(
                                 Modifier.fillMaxWidth().testTag("native_mcp_tool_${tool.nativeName}").toggleable(
                                     value = tool.nativeName in state.names,
@@ -234,7 +234,7 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                                 }
                             }
                         }
-                        if (matches.size == 20 && catalog.count > 20) item {
+                        if (matches.size > 20) item {
                             Text("Results are capped at 20. Refine the search to narrow them.",
                                 style = MaterialTheme.typography.bodySmall)
                         }

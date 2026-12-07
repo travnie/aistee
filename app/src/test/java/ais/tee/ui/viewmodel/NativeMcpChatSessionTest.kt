@@ -21,6 +21,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,7 @@ class NativeMcpChatSessionTest {
         var calls = 0
         var cancellations = 0
         val approvalReceipts = mutableListOf<NativeToolReceipt>()
+        val messages = mutableListOf<String>()
         var approvalPersisted = true
         var beforeApprovalSaved: suspend () -> Unit = {}
         val session = NativeMcpChatSession(
@@ -85,7 +87,7 @@ class NativeMcpChatSessionTest {
                 toolOutcome ?: McpToolCallOutcome.Completed(NativeToolResult(review.call.callId, review.call.name, "private output"))
             },
             cancelSend = { cancellations++; onCancelSend() },
-            message = {},
+            message = { messages += it },
             promptDispatcher = Dispatchers.Unconfined,
         )
 
@@ -188,6 +190,28 @@ class NativeMcpChatSessionTest {
             assertFalse(execution.await().result.isError)
             h.session.finish(selection)
             assertFalse(candidate.isUsableFor(requireNotNull(validatedMcpEndpoint(h.server.endpoint))))
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
+    fun expiredGrantClearsPickerAndExplainsSignInRequired() = runBlocking {
+        val h = Harness(this)
+        try {
+            val request = h.requestAuthorization()
+            val clock = AtomicLong(0L)
+            val endpoint = requireNotNull(validatedMcpEndpoint(h.server.endpoint))
+            val candidate = requireNotNull(McpOAuthGrant.fromResponse(endpoint,
+                """{"access_token":"test-grant","token_type":"Bearer","expires_in":1}""",
+                0L, clock::get))
+            assertTrue(h.session.acceptAuthorization(request, candidate))
+            clock.set(1_000_000_000L)
+            withTimeout(3_000) { h.session.ui.first { !it.pickerOpen } }
+            assertFalse(candidate.isUsableFor(endpoint))
+            assertTrue(h.messages.any { it.contains("sign-in expired") })
+            assertEquals(1, h.discoveries)
+            assertEquals(0, h.calls)
         } finally {
             h.session.clear(cancelRunning = false)
         }
