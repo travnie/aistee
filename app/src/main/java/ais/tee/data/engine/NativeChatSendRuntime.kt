@@ -151,9 +151,9 @@ internal suspend fun executeNativeChatSend(
             suspend { call: NativeToolCall ->
                 if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 val execution = execute(call)
+                if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 providerReceipts += execution.receipt
                 onToolReceipt(provider, model, execution.receipt)
-                if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 execution.result
             }
         }

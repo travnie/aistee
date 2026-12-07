@@ -36,7 +36,7 @@ import ais.tee.share.copyPlainTextToClipboard
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** In-memory state survives Studio tab switches but never leaves the Studio destination. */
+/** Ephemeral MCP preview and authorization form. Each destination owns and resets its instance. */
 internal class McpPreviewState {
     val savedServers = McpSavedServersState()
     var serverId by mutableStateOf<String?>(null)

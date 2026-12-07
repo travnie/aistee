@@ -50,6 +50,11 @@ internal class McpOAuthGrant private constructor(
     fun authorizationFor(endpoint: HttpUrl, nowNanos: Long = clock()): String? =
         if (isUsableFor(endpoint, nowNanos)) "Bearer $token" else null
 
+    fun remainingMillis(): Long {
+        val remaining = expiresAtNanos - clock()
+        return if (discarded.get() || remaining <= 0) 0 else (remaining + 999_999L) / 1_000_000L
+    }
+
     fun discard() { discarded.set(true) }
 
     override fun toString() = "McpOAuthGrant(redacted)"

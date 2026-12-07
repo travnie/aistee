@@ -1,5 +1,8 @@
 package ais.tee.ui.screens
 
+import ais.tee.data.engine.McpAuthorizationInspector
+import ais.tee.data.engine.McpDiscoveryOutcome
+import ais.tee.data.engine.McpOAuthSignIn
 import ais.tee.data.model.MAX_MCP_CHAT_TOOLS
 import ais.tee.ui.viewmodel.NativeMcpChatPrompt
 import ais.tee.ui.viewmodel.NativeMcpChatPromptKind
@@ -28,14 +31,40 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUiState) {
     val state by session.ui.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val authRequest = state.authorizationRequired
+    val authState = remember(authRequest, state.server) {
+        if (authRequest != null && state.server != null) McpPreviewState().apply {
+            selectServer(requireNotNull(state.server))
+            requireAuthorization(authRequest.challenge, authRequest.requestSent)
+        } else null
+    }
+    val latestAuth by rememberUpdatedState(authState)
+    val latestRequest by rememberUpdatedState(authRequest)
+    // Collect revocation even while the authorization browser is foregrounded.
+    LaunchedEffect(session, authRequest, authState) {
+        if (authRequest != null && authState != null) {
+            session.ui.first { it.authorizationRequired !== authRequest }
+            authState.reset()
+        }
+    }
+    DisposableEffect(authState) {
+        onDispose { authState?.reset() }
+    }
     DisposableEffect(session, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) session.clear()
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                val request = latestRequest
+                val form = latestAuth
+                val browserPending = request != null && form?.signingIn == true &&
+                    form.oauthAttempt != null && session.canPauseForAuthorization(request)
+                if (!browserPending) session.clear()
+            }
         }
         lifecycle.addObserver(observer)
         onDispose {
@@ -64,8 +93,61 @@ internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUi
             ) { Text("Clear") }
         }
     }
-    if (state.pickerOpen) NativeMcpPicker(state, session)
+    if (state.pickerOpen) {
+        if (authRequest != null && authState != null) {
+            NativeMcpAuthorizationDialog(authRequest, authState, session, lifecycle)
+        } else NativeMcpPicker(state, session)
+    }
     state.prompt?.let { prompt -> key(prompt.id) { NativeMcpConsentDialog(prompt, session) } }
+}
+
+@Composable
+private fun NativeMcpAuthorizationDialog(
+    request: McpDiscoveryOutcome.AuthorizationRequired,
+    form: McpPreviewState,
+    session: NativeMcpChatSession,
+    lifecycle: Lifecycle,
+) {
+    val scope = rememberCoroutineScope()
+    val inspector = remember { McpAuthorizationInspector() }
+    val signIn = remember { McpOAuthSignIn() }
+    AlertDialog(
+        onDismissRequest = { session.clear() },
+        title = { Text("MCP sign-in") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val challenge = (form.outcome as? McpDiscoveryOutcome.AuthorizationRequired)?.challenge
+                if (challenge != null) {
+                    McpAuthorizationControls(form, challenge, scope, inspector, signIn)
+                } else {
+                    Text("Browser sign-in finished. Use this memory-only session for the next send.")
+                    form.oauthNotice?.let { Text(it) }
+                    Text("Discovery and each tool call still require separate actions. Closing or leaving the chat discards the grant.")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = form.oauthGrant != null && !form.busy,
+                onClick = {
+                    val candidate = form.oauthGrant ?: return@TextButton
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@TextButton
+                    // Detach before publishing the ownership transfer, so disposal cannot revoke it.
+                    form.oauthGrant = null
+                    if (!session.acceptAuthorization(request, candidate)) {
+                        candidate.discard()
+                        session.clear()
+                    }
+                },
+                modifier = Modifier.testTag("native_mcp_accept_authorization"),
+            ) { Text("Use signed-in session") }
+        },
+        dismissButton = { TextButton(onClick = { session.clear() }) { Text("Cancel") } },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+    )
 }
 
 @Composable
@@ -96,7 +178,10 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                             )
                         }
                         state.server?.let { server ->
-                            item { Text(server.endpoint, style = MaterialTheme.typography.bodySmall) }
+                            item {
+                                Text(server.endpoint, style = MaterialTheme.typography.bodySmall)
+                                if (state.authorized) Text("Signed in · memory only", style = MaterialTheme.typography.bodySmall)
+                            }
                             item {
                                 OutlinedButton(
                                     onClick = session::discover, enabled = !state.busy,
@@ -108,7 +193,19 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                     }
                     state.catalog?.let { catalog ->
                         item {
-                            Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("${state.names.size}/$MAX_MCP_CHAT_TOOLS selected · ${catalog.count} available",
+                                    modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) query = ""
+                                }, modifier = Modifier.testTag("native_mcp_search_toggle")) {
+                                    Text(if (searchOpen) "Clear search" else "Search")
+                                }
+                            }
                         }
                         if (searchOpen) item {
                             OutlinedTextField(
@@ -137,20 +234,12 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                                 }
                             }
                         }
-                        if (matches.size < catalog.count) item {
-                            Text("Up to 20 matches shown. Refine the search to find other tools.",
+                        if (matches.size == 20 && catalog.count > 20) item {
+                            Text("Results are capped at 20. Refine the search to narrow them.",
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = {
-                                    searchOpen = !searchOpen
-                                    if (!searchOpen) query = ""
-                                }) { Text(if (searchOpen) "Clear search" else "Search") }
-                                state.server?.let { server ->
-                                    TextButton(onClick = { session.chooseServer(server) }) { Text("Change server") }
-                                }
-                            }
+                        state.server?.let { server ->
+                            item { TextButton(onClick = { session.chooseServer(server) }) { Text("Change server") } }
                         }
                     }
                     state.notice?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.error) } }

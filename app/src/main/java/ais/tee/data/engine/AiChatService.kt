@@ -292,6 +292,12 @@ class AiChatService(
         .callTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .readTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
+    private val scopedOpenAiHttpClient by lazy {
+        httpClient.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+    }
+    private val scopedOpenAiFlexHttpClient by lazy {
+        openAiFlexHttpClient.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+    }
     private val claudeMetadataHttpClient: OkHttpClient = buildClaudeMetadataHttpClient(httpClient)
     // Lazy: this service is built at app start; most installs never configure a custom endpoint.
     private val customEndpointHttpClient: OkHttpClient by lazy { buildCustomEndpointHttpClient(httpClient) }
@@ -1861,7 +1867,12 @@ class AiChatService(
             val responseBody = executeCancellableJson(
                 request,
                 "Empty response from OpenAI server",
-                client = if (apiProcessingMode == ApiProcessingMode.FLEX) openAiFlexHttpClient else httpClient,
+                client = when {
+                    requestScope != null && apiProcessingMode == ApiProcessingMode.FLEX -> scopedOpenAiFlexHttpClient
+                    requestScope != null -> scopedOpenAiHttpClient
+                    apiProcessingMode == ApiProcessingMode.FLEX -> openAiFlexHttpClient
+                    else -> httpClient
+                },
                 requestScope = requestScope,
             )
             if (requestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()

@@ -172,7 +172,7 @@ internal class NativeMcpChatTools private constructor(
             runExplicitly: suspend (McpToolCallReview) -> McpToolCallOutcome?,
             approveResult: suspend (NativeToolResult) -> Boolean,
             onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
-            dispatchGate: Any = Any(),
+            dispatchGate: Any,
         ): NativeMcpChatTools? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
             if (provider == AiProvider.ALL || catalog.discoveryEndpoint != url) return null

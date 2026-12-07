@@ -1,5 +1,7 @@
 package ais.tee.screenshots
 
+import ais.tee.data.engine.McpAuthorizationChallenge
+import ais.tee.data.engine.McpDiscoveryOutcome
 import ais.tee.data.model.AiProvider
 import ais.tee.ui.screens.NativeMcpChatControls
 import ais.tee.ui.theme.AisteeTheme
@@ -40,6 +42,36 @@ class NativeMcpChatControlsTest {
 
     @Test @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun expanded() = exercise("expanded", 1f)
+
+    @Test @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
+    fun protectedServerShowsExistingSignInFormWithoutAutomaticallyConnecting() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val h = NativeMcpChatSessionTest.Harness(scope)
+        try {
+            h.discoveryOutcome = McpDiscoveryOutcome.AuthorizationRequired(McpAuthorizationChallenge(h.server.endpoint))
+            compose.setContent {
+                val chat by h.chat.collectAsStateWithLifecycle()
+                AisteeTheme(darkTheme = true) { Surface { NativeMcpChatControls(h.session, chat) } }
+            }
+            compose.onNodeWithTag("native_mcp_picker").performClick()
+            compose.waitUntil(5_000) { !h.session.ui.value.busy }
+            compose.runOnIdle {
+                h.session.chooseServer(h.server)
+                h.session.discover()
+            }
+            compose.waitUntil(5_000) { h.session.ui.value.authorizationRequired != null }
+            compose.onNodeWithTag("mcp_inspect_resource").assertIsDisplayed()
+            compose.onNodeWithTag("native_mcp_accept_authorization").assertIsNotEnabled()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.runOnIdle {
+                assertEquals(1, h.discoveries)
+                assertEquals(0, h.calls)
+                assertNull(h.session.ui.value.authorizationRequired)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
 
     private fun exercise(size: String, fontScale: Float) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

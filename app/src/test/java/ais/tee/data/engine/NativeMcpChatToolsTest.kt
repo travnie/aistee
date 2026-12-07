@@ -28,7 +28,7 @@ class NativeMcpChatToolsTest {
         share: suspend (NativeToolResult) -> Boolean = { throw AssertionError("Unexpected result review") },
         authorization: (McpToolCallOutcome.AuthorizationRequired) -> Unit = { throw AssertionError("Unexpected auth challenge") },
     ) = requireNotNull(NativeMcpChatTools.prepare(provider, endpoint, catalog, listOf(selected),
-        currentCatalog = { current }, isAllowed = { allowed }, runExplicitly = run, approveResult = share, onAuthorizationRequired = authorization))
+        currentCatalog = { current }, isAllowed = { allowed }, runExplicitly = run, approveResult = share, onAuthorizationRequired = authorization, dispatchGate = Any()))
 
     private fun dispatch(review: McpToolCallReview): McpToolCallOutcome.Completed {
         assertTrue(review.approveOnce())
@@ -121,9 +121,9 @@ class NativeMcpChatToolsTest {
     @Test
     fun endpointAndProviderAreBoundToOneStream() = runBlocking {
         assertNull(NativeMcpChatTools.prepare(provider, "https://other.example.com/mcp", catalog,
-            listOf(selected), { current }, { allowed }, { null }, { false }, {}))
+            listOf(selected), { current }, { allowed }, { null }, { false }, {}, Any()))
         assertNull(NativeMcpChatTools.prepare(AiProvider.ALL, endpoint, catalog,
-            listOf(selected), { current }, { allowed }, { null }, { false }, {}))
+            listOf(selected), { current }, { allowed }, { null }, { false }, {}, Any()))
         val tools = adapter(run = { throw AssertionError("Wrong provider must not run") })
         assertTrue(tools.definitions(AiProvider.ALL).isEmpty())
         assertTrue(tools.executeWithReceipt(AiProvider.ALL, call).result.isError)

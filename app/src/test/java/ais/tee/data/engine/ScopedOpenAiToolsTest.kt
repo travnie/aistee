@@ -7,7 +7,6 @@ import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -55,7 +54,7 @@ class ScopedOpenAiToolsTest {
                 NativeToolResult(call.callId, call.name, "private tool output")
             }
         }
-        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
         assertEquals(1, h.requests.get())
     }
 
@@ -64,7 +63,7 @@ class ScopedOpenAiToolsTest {
         val h = Harness()
         h.allowed.set(false)
         val result = runCatching { send(h) { throw AssertionError("Unexpected call") } }
-        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
         assertEquals(0, h.requests.get())
     }
 
