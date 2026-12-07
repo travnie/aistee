@@ -27,9 +27,13 @@ Kotlin Multiplatform · Android first · Local-first tools
 
 ## :package: Install
 
-**[Download the rolling signed APK](https://github.com/travnie/aistee/releases/download/aistee-latest/aistee.apk)**, updated after successful release builds on `main`.
+[![Download signed APK](https://img.shields.io/badge/Download%20signed%20APK-238636?style=for-the-badge&logo=android&logoColor=white)](https://github.com/travnie/aistee/releases/download/aistee-latest/aistee.apk)
 
-[Versioned releases](https://github.com/travnie/aistee/releases) use `vX.Y` tags matching `versionName`, with `aistee_X.Y.apk` / `aistee_X.Y.aab`. Minimum Android version: **8.0 (API 26)**.
+Updated after successful release builds on `main`.
+
+[![Versioned releases](https://img.shields.io/badge/Versioned%20releases-238636?style=flat-square&logo=github&logoColor=white)](https://github.com/travnie/aistee/releases)
+
+Versioned releases use `vX.Y` tags matching `versionName`, with `aistee_X.Y.apk` / `aistee_X.Y.aab`. Minimum Android version: **8.0 (API 26)**.
 
 ## :sparkles: Highlights
 
