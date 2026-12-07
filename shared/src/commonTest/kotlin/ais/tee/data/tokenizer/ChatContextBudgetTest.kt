@@ -49,6 +49,16 @@ class ChatContextBudgetTest {
     }
 
     @Test
+    fun selectedToolsConsumeInputBudgetBeforeHistory() {
+        val budget = planChatContextBudget(
+            counter, 100, "p".repeat(10), "s".repeat(10), listOf("h".repeat(50)),
+            reservedOutputTokens = 20, toolSchema = "t".repeat(20),
+        )
+        assertEquals(87, chatContextWarning(budget)!!.readablePercent)
+        assertEquals(3, budget.allowances.size)
+    }
+
+    @Test
     fun blankSystemInstructionAndEmptyHistoryAreSkipped() {
         val budget = planChatContextBudget(counter, 10, "prompt", " ", emptyList(), reservedOutputTokens = 0)
         assertTrue(budget.allowances.isEmpty())

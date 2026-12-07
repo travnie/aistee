@@ -198,6 +198,24 @@ class NativeMcpChatSessionTest {
     }
 
     @Test
+    fun persistenceTargetChangeRevokesBeforePublishingNewState() = runBlocking {
+        val h = Harness(this)
+        try {
+            val selection = h.arm()
+            h.chat.value = h.chat.value.copy(isChatGenerating = true)
+            requireNotNull(h.session.start(selection) { true })
+            val scope = h.session.providerScope(selection) { true }
+            val next = h.chat.value.copy(currentTab = NavigationTab.WEB_CHATS)
+            assertTrue(scope.isAllowed())
+            h.session.revokeIfTargetChanges(next)
+            assertFalse(scope.tryEnqueue { throw AssertionError("Revoked request") })
+            assertEquals(1, h.cancellations)
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
     fun rediscoveryPreservesPreviousMetadataAndRequestedScopes() = runBlocking {
         val h = Harness(this)
         try {

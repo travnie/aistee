@@ -20,6 +20,7 @@ import ais.tee.data.engine.NetworkAvailability
 import ais.tee.data.engine.ProfileMerger
 import ais.tee.data.engine.ValidationResult
 import ais.tee.data.engine.YamlParser
+import ais.tee.data.engine.buildOpenAiToolDefinitions
 import ais.tee.data.engine.confirmMcpDelivery
 import ais.tee.data.engine.executeNativeChatSend
 import ais.tee.data.model.*
@@ -198,10 +199,12 @@ internal fun mergeStreamingToolReceipts(
     recorded: List<NativeToolReceipt>, completed: List<NativeToolReceipt>,
 ): List<NativeToolReceipt> {
     val remaining = completed.groupingBy { it }.eachCount().toMutableMap()
+    val consumed = mutableMapOf<NativeToolReceipt, Int>()
     fun consume(receipt: NativeToolReceipt): Boolean {
         val count = remaining[receipt] ?: return false
         if (count == 0) return false
         remaining[receipt] = count - 1
+        consumed[receipt] = (consumed[receipt] ?: 0) + 1
         return true
     }
     val merged = recorded.map { receipt ->
@@ -210,7 +213,11 @@ internal fun mergeStreamingToolReceipts(
             if (confirmed != receipt && consume(confirmed)) confirmed else receipt
         }
     }
-    return merged + completed.filter(::consume)
+    return merged + completed.filter { receipt ->
+        val count = consumed[receipt] ?: 0
+        if (count > 0) consumed[receipt] = count - 1
+        count == 0
+    }
 }
 
 data class StudioUiState(
@@ -548,15 +555,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val persisted = state.nativeChat.withoutIncognito(state.incognitoConversationId)
             val refreshed = nativeChatWriter.enqueue(persisted, nativePersistenceBase)
             val visible = refreshed.withIncognitoFrom(state.nativeChat, state.incognitoConversationId)
-            if (
-                _uiState.compareAndSet(
-                    state,
-                    state.copy(
-                        nativeChat = visible,
-                        inputBudgetPreflight = null,
-                    ),
-                )
-            ) {
+            val next = state.copy(nativeChat = visible, inputBudgetPreflight = null)
+            if (nativeMcpSessionDelegate.isInitialized()) {
+                nativeMcpChatSession.revokeIfTargetChanges(next)
+            }
+            if (_uiState.compareAndSet(state, next)) {
                 nativePersistenceBase = refreshed
             } else {
                 nativePersistenceBase = persisted
@@ -2191,6 +2194,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         state: StudioUiState,
         prompt: String,
         systemPrompt: String?,
+        mcpSelection: NativeMcpChatSelection? = null,
     ): ChatContextWarning? {
         val provider = state.selectedChatProvider
         if (provider == AiProvider.ALL) return null
@@ -2210,6 +2214,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 // Claude replays opaque blocks (thinking, tool use) instead of the visible text.
                 listOfNotNull(turn.text, turn.providerReplayState).maxBy { it.length }
             }
+            val toolSchema = mcpSelection?.let { selection ->
+                McpChatToolSelection.prepare(selection.catalog, selection.names)?.definitions
+                    ?.let { buildOpenAiToolDefinitions(it).toString() }
+            }
             chatContextWarning(
                 planChatContextBudget(
                     counter = LocalTokenCounter,
@@ -2217,6 +2225,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     prompt = prompt,
                     systemInstruction = systemPrompt,
                     history = history,
+                    toolSchema = toolSchema,
                 ),
             )
         }
@@ -2234,7 +2243,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ): Boolean {
         val state = origin
         val conversationId = state.nativeChat.activeConversationId
-        val warning = nativeChatContextWarning(state, prompt, systemPrompt) ?: return false
+        val selection = if (mcpSelectionId != null && nativeMcpSessionDelegate.isInitialized()) {
+            nativeMcpChatSession.armedSelection()?.takeIf { it.id == mcpSelectionId }
+        } else null
+        val warning = nativeChatContextWarning(state, prompt, systemPrompt, selection) ?: return false
         if (!isSameChatTarget(state, _uiState.value)) return true
         _uiState.update {
             it.copy(

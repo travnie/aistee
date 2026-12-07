@@ -23,7 +23,7 @@ fun knownChatContextWindowTokens(provider: AiProvider, model: String): Int? =
 
 /**
  * Pre-send budget for what a native chat request carries besides the new prompt: the system
- * instruction (profile and enabled skills) and the earlier turns, in that order.
+ * instruction (profile and enabled skills), selected tool schemas and the earlier turns.
  */
 fun planChatContextBudget(
     counter: TokenCounter,
@@ -32,10 +32,14 @@ fun planChatContextBudget(
     systemInstruction: String?,
     history: List<String>,
     reservedOutputTokens: Int = CHAT_CONTEXT_OUTPUT_RESERVE_TOKENS,
+    toolSchema: String? = null,
 ): AttachmentTokenBudget {
     val sources = buildList {
         systemInstruction?.takeIf(String::isNotBlank)?.let {
             add(AttachmentTokens("Profile and skills", counter.count(it)))
+        }
+        toolSchema?.takeIf(String::isNotBlank)?.let {
+            add(AttachmentTokens("Selected tools", counter.count(it)))
         }
         if (history.isNotEmpty()) {
             add(AttachmentTokens("Earlier messages", history.sumOf { counter.count(it).toLong() }.toSaturatedInt()))

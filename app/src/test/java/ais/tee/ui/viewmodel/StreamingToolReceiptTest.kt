@@ -69,6 +69,13 @@ class StreamingToolReceiptTest {
     }
 
     @Test
+    fun unrecordedRepeatedReceiptsKeepProviderOrder() {
+        val other = receipt.copy(outcome = "Other")
+        assertEquals(listOf(receipt, other, receipt),
+            mergeStreamingToolReceipts(listOf(receipt), listOf(receipt, other, receipt)))
+    }
+
+    @Test
     fun finalReplyPreservesApprovalAndRepeatedReceiptsWithoutDuplicatingStreamedResults() {
         val approval = receipt.copy(outcome = "Run approved; dispatch or outcome unconfirmed")
         val later = receipt.copy(outcome = "Result withheld")

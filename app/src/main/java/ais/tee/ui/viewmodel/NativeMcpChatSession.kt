@@ -482,6 +482,12 @@ internal class NativeMcpChatSession(
         if (activeRun === selection) clear(cancelRunning = false)
     }
 
+    /** Disk refresh can change a target without a user navigation action. Revoke before publication. */
+    fun revokeIfTargetChanges(next: StudioUiState) {
+        val session = live ?: return
+        if (!session.target.matches(next, privacyEnabled.value, privacyRevision.value)) clear()
+    }
+
     fun cancelForStop() = clear(cancelRunning = false)
 
     fun clear(cancelRunning: Boolean = true) {
