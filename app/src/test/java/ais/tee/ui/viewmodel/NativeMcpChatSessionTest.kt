@@ -122,9 +122,11 @@ class NativeMcpChatSessionTest {
             ),
         )
 
-        suspend fun requestAuthorization(): McpDiscoveryOutcome.AuthorizationRequired {
+        suspend fun requestAuthorization(
+            challenge: McpAuthorizationChallenge = McpAuthorizationChallenge(server.endpoint),
+        ): McpDiscoveryOutcome.AuthorizationRequired {
             choose()
-            discoveryOutcome = McpDiscoveryOutcome.AuthorizationRequired(McpAuthorizationChallenge(server.endpoint))
+            discoveryOutcome = McpDiscoveryOutcome.AuthorizationRequired(challenge)
             session.discover()
             return withTimeout(3_000) {
                 requireNotNull(session.ui.first { it.authorizationRequired != null }.authorizationRequired)
@@ -190,6 +192,31 @@ class NativeMcpChatSessionTest {
             assertFalse(execution.await().result.isError)
             h.session.finish(selection)
             assertFalse(candidate.isUsableFor(requireNotNull(validatedMcpEndpoint(h.server.endpoint))))
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
+    fun rediscoveryPreservesPreviousMetadataAndRequestedScopes() = runBlocking {
+        val h = Harness(this)
+        try {
+            val metadata = "https://example.com/.well-known/oauth-protected-resource"
+            val request = h.requestAuthorization(McpAuthorizationChallenge(h.server.endpoint, metadata))
+            val candidate = h.grant()
+            assertTrue(h.session.acceptAuthorization(request, candidate, request.challenge.copy(scopes = listOf("tools:read"))))
+            h.discoveryOutcome = McpDiscoveryOutcome.AuthorizationRequired(
+                McpAuthorizationChallenge(h.server.endpoint, scopes = listOf("tools:write"), insufficientScope = true),
+            )
+            h.session.discover()
+            val next = withTimeout(3_000) {
+                requireNotNull(h.session.ui.first { it.authorizationRequired != null }.authorizationRequired)
+            }
+            assertEquals(metadata, next.challenge.resourceMetadata)
+            assertEquals(listOf("tools:read", "tools:write"), next.challenge.scopes)
+            assertFalse(candidate.isUsableFor(requireNotNull(validatedMcpEndpoint(h.server.endpoint))))
+            assertEquals(2, h.discoveries)
+            assertEquals(0, h.calls)
         } finally {
             h.session.clear(cancelRunning = false)
         }

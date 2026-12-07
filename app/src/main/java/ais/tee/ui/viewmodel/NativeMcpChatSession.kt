@@ -1,5 +1,6 @@
 package ais.tee.ui.viewmodel
 
+import ais.tee.data.engine.McpAuthorizationChallenge
 import ais.tee.data.engine.McpDiscoveryOutcome
 import ais.tee.data.engine.McpOAuthGrant
 import ais.tee.data.engine.McpServerSnapshot
@@ -8,6 +9,7 @@ import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.NativeMcpChatTools
 import ais.tee.data.engine.NativeToolRequestScope
 import ais.tee.data.engine.validatedMcpEndpoint
+import ais.tee.data.engine.withPrevious
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.CapabilityDecision
@@ -144,6 +146,7 @@ internal class NativeMcpChatSession(
     private var operation: Job? = null
     private var watcher: Job? = null
     private var grantExpiry: Job? = null
+    private var lastOAuthChallenge: McpAuthorizationChallenge? = null
 
     private fun current(session: Session): Boolean =
         live === session && session.target.matches(chatState.value, privacyEnabled.value, privacyRevision.value)
@@ -173,17 +176,22 @@ internal class NativeMcpChatSession(
     }
 
     /** Transfer the exact-resource grant from the authorization form. No network request here. */
-    fun acceptAuthorization(request: McpDiscoveryOutcome.AuthorizationRequired, candidate: McpOAuthGrant): Boolean {
+    fun acceptAuthorization(
+        request: McpDiscoveryOutcome.AuthorizationRequired, candidate: McpOAuthGrant,
+        requestedChallenge: McpAuthorizationChallenge = request.challenge,
+    ): Boolean {
         val state = mutableUi.value
         val server = state.server ?: return false
         val target = validatedMcpEndpoint(server.endpoint) ?: return false
         return synchronized(dispatchGate) {
             if (!canPauseForAuthorization(request) || mutableUi.value.server != server ||
                 validatedMcpEndpoint(request.challenge.endpoint) != target ||
+                validatedMcpEndpoint(requestedChallenge.endpoint) != target ||
                 !candidate.isUsableFor(target)) return@synchronized false
             grantExpiry?.cancel()
             grant?.discard()
             grant = candidate
+            lastOAuthChallenge = requestedChallenge.copy(insufficientScope = false)
             mutableUi.value = mutableUi.value.copy(
                 authorizationRequired = null, authorized = true, catalog = null, names = emptyList(),
                 notice = "Connected for this send. Discover tools when ready.",
@@ -256,6 +264,7 @@ internal class NativeMcpChatSession(
             grantExpiry = null
             grant?.discard()
             grant = null
+            lastOAuthChallenge = null
         }
         mutableUi.value = state.copy(
             server = server, catalog = null, names = emptyList(), notice = null,
@@ -270,39 +279,49 @@ internal class NativeMcpChatSession(
         if (!current(session) || !state.pickerOpen || state.busy || state.authorizationRequired != null) return
         val authorization = grant
         mutableUi.value = state.copy(busy = true, catalog = null, names = emptyList(), notice = null)
-        operation = scope.launch {
-            if (!serverStillSaved(server)) {
-                if (current(session)) mutableUi.update {
-                    it.copy(busy = false, notice = "Server configuration changed. Reopen the picker.")
-                }
-                return@launch
+        operation = scope.launch { discoverForPicker(session, server, authorization) }
+    }
+
+    private suspend fun discoverForPicker(
+        session: Session, server: McpServerConfiguration, authorization: McpOAuthGrant?,
+    ) {
+        if (!serverStillSaved(server)) {
+            if (current(session)) mutableUi.update {
+                it.copy(busy = false, notice = "Server configuration changed. Reopen the picker.")
             }
-            if (!current(session)) return@launch
-            val requestScope = NativeToolRequestScope(dispatchGate) {
-                current(session) && mutableUi.value.server == server &&
-                    mutableUi.value.busy && grant === authorization && grantUsable(server, authorization)
-            }
-            val outcome = discoverServer(server, authorization, requestScope)
-            if (!current(session) || grant !== authorization) return@launch
-            if (outcome is McpDiscoveryOutcome.AuthorizationRequired) {
-                synchronized(dispatchGate) {
-                    grantExpiry?.cancel()
-                    grantExpiry = null
-                    grant?.discard()
-                    grant = null
-                }
-            }
-            mutableUi.update {
-                when (outcome) {
-                    is McpDiscoveryOutcome.Success -> it.copy(busy = false, catalog = outcome.catalog,
-                        notice = if (outcome.catalog.count == 0) "Server returned no tools." else null)
-                    is McpDiscoveryOutcome.AuthorizationRequired -> it.copy(
-                        busy = false, catalog = null, names = emptyList(), authorized = false,
-                        authorizationRequired = outcome,
-                        notice = "Sign-in required. No automatic retry.",
-                    )
-                    is McpDiscoveryOutcome.Failure -> it.copy(busy = false, notice = "Discovery failed. Try again.")
-                }
+            return
+        }
+        if (!current(session)) return
+        val requestScope = NativeToolRequestScope(dispatchGate) {
+            current(session) && mutableUi.value.server == server &&
+                mutableUi.value.busy && grant === authorization && grantUsable(server, authorization)
+        }
+        val outcome = discoverServer(server, authorization, requestScope)
+        applyDiscoveryOutcome(session, authorization, outcome)
+    }
+
+    private fun applyDiscoveryOutcome(
+        session: Session, authorization: McpOAuthGrant?, outcome: McpDiscoveryOutcome,
+    ) = synchronized(dispatchGate) {
+        if (!current(session) || grant !== authorization) return@synchronized
+        val next = if (outcome is McpDiscoveryOutcome.AuthorizationRequired) {
+            grantExpiry?.cancel()
+            grantExpiry = null
+            grant?.discard()
+            grant = null
+            val challenge = outcome.challenge.withPrevious(lastOAuthChallenge, outcome.requestSent)
+            lastOAuthChallenge = challenge
+            outcome.copy(challenge = challenge)
+        } else outcome
+        mutableUi.update {
+            when (next) {
+                is McpDiscoveryOutcome.Success -> it.copy(busy = false, catalog = next.catalog,
+                    notice = if (next.catalog.count == 0) "Server returned no tools." else null)
+                is McpDiscoveryOutcome.AuthorizationRequired -> it.copy(
+                    busy = false, catalog = null, names = emptyList(), authorized = false,
+                    authorizationRequired = next, notice = "Sign-in required. No automatic retry.",
+                )
+                is McpDiscoveryOutcome.Failure -> it.copy(busy = false, notice = "Discovery failed. Try again.")
             }
         }
     }
@@ -470,6 +489,7 @@ internal class NativeMcpChatSession(
             val running = activeRun != null
             live = null
             activeRun = null
+            lastOAuthChallenge = null
             grantExpiry?.cancel()
             grantExpiry = null
             grant?.discard()

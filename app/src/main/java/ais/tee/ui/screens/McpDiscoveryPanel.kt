@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ais.tee.data.engine.McpAuthorizationChallenge
+import ais.tee.data.engine.withPrevious
 import ais.tee.data.engine.McpAuthorizationInspection
 import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.model.McpProtectedResourceMetadata
@@ -107,15 +108,7 @@ internal class McpPreviewState {
 
     /** Invalidate the catalog before dropping a grant. No anonymous replay. */
     fun requireAuthorization(challenge: McpAuthorizationChallenge, requestSent: Boolean) {
-        val previous = lastOAuthChallenge?.takeIf {
-            validatedMcpEndpoint(it.endpoint) == validatedMcpEndpoint(challenge.endpoint)
-        }
-        val next = if (!requestSent && previous != null) previous else challenge.copy(
-            resourceMetadata = challenge.resourceMetadata ?: previous?.resourceMetadata,
-            scopes = if (challenge.insufficientScope && challenge.scopes != null)
-                (previous?.scopes.orEmpty() + challenge.scopes).distinct()
-            else challenge.scopes ?: previous?.scopes?.takeIf { it.isNotEmpty() },
-        )
+        val next = challenge.withPrevious(lastOAuthChallenge, requestSent)
         oauthGrant?.discard()
         oauthGrant = null
         lastOAuthChallenge = next

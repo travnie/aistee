@@ -65,6 +65,20 @@ internal data class McpAuthorizationChallenge(
     }
 }
 
+/** Preserve the prior exact-resource request when a server asks for additional permissions. */
+internal fun McpAuthorizationChallenge.withPrevious(
+    previous: McpAuthorizationChallenge?, requestSent: Boolean,
+): McpAuthorizationChallenge {
+    val resource = validatedMcpEndpoint(endpoint)
+    val prior = previous?.takeIf { resource != null && validatedMcpEndpoint(it.endpoint) == resource }
+    if (!requestSent && prior != null) return prior
+    return copy(
+        resourceMetadata = resourceMetadata ?: prior?.resourceMetadata,
+        scopes = if (insufficientScope && scopes != null) (prior?.scopes.orEmpty() + scopes).distinct()
+            else scopes ?: prior?.scopes?.takeIf { it.isNotEmpty() },
+    )
+}
+
 internal class McpAuthorizationRequiredException(val challenge: McpAuthorizationChallenge, val requestSent: Boolean = true) :
     IOException("MCP authorization required")
 

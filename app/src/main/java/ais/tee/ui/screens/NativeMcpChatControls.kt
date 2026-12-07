@@ -38,6 +38,41 @@ internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUi
     val state by session.ui.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val authRequest = state.authorizationRequired
+    val authState = rememberNativeMcpAuthorizationForm(session, state, lifecycle)
+
+    if (nativeMcpChatEligible(chat) || state.armed || state.running) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            AssistChip(
+                onClick = session::openPicker,
+                enabled = !chat.isChatGenerating,
+                label = {
+                    Text(when {
+                        state.running -> "MCP · active"
+                        state.armed -> "MCP · ${state.names.size} next send"
+                        else -> "MCP tools"
+                    })
+                },
+                modifier = Modifier.testTag("native_mcp_picker"),
+            )
+            if (state.armed) TextButton(
+                onClick = { session.clear() }, enabled = !chat.isChatGenerating,
+                modifier = Modifier.testTag("native_mcp_clear"),
+            ) { Text("Clear") }
+        }
+    }
+    if (state.pickerOpen) {
+        if (authRequest != null && authState != null) {
+            NativeMcpAuthorizationDialog(authRequest, authState, session, lifecycle)
+        } else NativeMcpPicker(state, session)
+    }
+    state.prompt?.let { prompt -> key(prompt.id) { NativeMcpConsentDialog(prompt, session) } }
+}
+
+@Composable
+private fun rememberNativeMcpAuthorizationForm(
+    session: NativeMcpChatSession, state: NativeMcpChatUi, lifecycle: Lifecycle,
+): McpPreviewState? {
+    val authRequest = state.authorizationRequired
     val authState = remember(authRequest, state.server) {
         if (authRequest != null && state.server != null) McpPreviewState().apply {
             selectServer(requireNotNull(state.server))
@@ -73,32 +108,7 @@ internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUi
         }
     }
 
-    if (nativeMcpChatEligible(chat) || state.armed || state.running) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            AssistChip(
-                onClick = session::openPicker,
-                enabled = !chat.isChatGenerating,
-                label = {
-                    Text(when {
-                        state.running -> "MCP · active"
-                        state.armed -> "MCP · ${state.names.size} next send"
-                        else -> "MCP tools"
-                    })
-                },
-                modifier = Modifier.testTag("native_mcp_picker"),
-            )
-            if (state.armed) TextButton(
-                onClick = { session.clear() }, enabled = !chat.isChatGenerating,
-                modifier = Modifier.testTag("native_mcp_clear"),
-            ) { Text("Clear") }
-        }
-    }
-    if (state.pickerOpen) {
-        if (authRequest != null && authState != null) {
-            NativeMcpAuthorizationDialog(authRequest, authState, session, lifecycle)
-        } else NativeMcpPicker(state, session)
-    }
-    state.prompt?.let { prompt -> key(prompt.id) { NativeMcpConsentDialog(prompt, session) } }
+    return authState
 }
 
 @Composable
@@ -137,7 +147,7 @@ private fun NativeMcpAuthorizationDialog(
                     if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@TextButton
                     // Detach before publishing the ownership transfer, so disposal cannot revoke it.
                     form.oauthGrant = null
-                    if (!session.acceptAuthorization(request, candidate)) {
+                    if (!session.acceptAuthorization(request, candidate, form.lastOAuthChallenge ?: request.challenge)) {
                         candidate.discard()
                         session.clear()
                     }
