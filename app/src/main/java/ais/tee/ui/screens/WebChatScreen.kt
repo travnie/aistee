@@ -91,11 +91,13 @@ import ais.tee.web.probeProviderDiagnostics
 import ais.tee.web.providerDiagnosticsHost
 import ais.tee.web.providerDiagnosticsPageHost
 import ais.tee.web.providerDiagnosticsDocumentMatches
+import ais.tee.web.acknowledgeProviderGenerationCompletion
 import ais.tee.web.applyProviderWebTweaks
 import ais.tee.web.applyStudioPromptToFocusedEditor
 import ais.tee.web.installProviderGenerationTracker
 import ais.tee.web.installStudioPromptTargetTracker
 import ais.tee.web.probeProviderGenerationActivity
+import ais.tee.web.probeProviderGenerationActivityWithToken
 import ais.tee.web.providerUrlMatches
 import ais.tee.web.providerGenerationTrackingSupported
 import ais.tee.web.sanitizeProviderAcceptTypes
@@ -108,6 +110,7 @@ import kotlinx.coroutines.launch
 private val comfortableWebWidth = 720.dp
 private const val WEB_ACTIVITY_POLL_MS = 1_200L
 private const val LRU_GENERATION_PROBE_TIMEOUT_MS = 500L
+private const val ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS = 5_000L
 private const val RENDERER_INACTIVITY_CONFIRM_DELAY_MS = 500L
 
 internal fun studioPromptForWebChat(renderedInstructions: String): String? =
@@ -361,6 +364,7 @@ internal fun WebChatScreen(
 
     var liveServices by remember { mutableStateOf(nextWebViewLru(emptyList(), selectedService)) }
     val webViewMap = remember { mutableStateMapOf<WebAiService, WebView>() }
+    val activityPollGate = remember { WebActivityPollGate<WebView>() }
     val lastKnownUrls = remember { mutableStateMapOf<WebAiService, String>() }
     val activityStatuses = remember { mutableStateMapOf<WebAiService, WebChatActivityStatus>() }
     val desktopModes = remember { mutableStateMapOf<WebAiService, Boolean>() }
@@ -472,6 +476,7 @@ internal fun WebChatScreen(
         if (findSession?.webView === deadView) closeFindInPage(rendererGone = true)
         val isCurrentInstance = webViewMap[service] === deadView
         releasePendingTextClaimsFor(deadView)
+        activityPollGate.forget(deadView)
         if (isCurrentInstance) {
             invalidateRendererWaiveEligibility(service)
             // Renderer loss must not cancel an in-flight provider selection. Existing
@@ -552,7 +557,7 @@ internal fun WebChatScreen(
         service: WebAiService,
         observation: WebChatGenerationObservation
     ) {
-        if (service != selectedService) return
+        if (service != currentSelectedService) return
         val nextDesktopMode = pendingDesktopModes[service] ?: return
         val webView = webViewMap[service] ?: return
         val pageUrl = webView.url
@@ -573,15 +578,43 @@ internal fun WebChatScreen(
 
     fun probeServiceActivity(service: WebAiService) {
         val webView = webViewMap[service] ?: return
-        probeProviderGenerationActivity(webView, service) { observation ->
+        val ticket = activityPollGate.begin(webView) ?: return
+        drawerScope.launch {
+            delay(ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS)
+            activityPollGate.abandon(webView, ticket)
+        }
+        val expectedRevision = documentRevisions[service] ?: 0
+        val expectedUrl = webView.url
+        probeProviderGenerationActivityWithToken(webView, service, consumeCompletion = false) { result ->
+            if (!activityPollGate.finish(webView, ticket)) return@probeProviderGenerationActivityWithToken
+            val observation = result.observation
+            val completionSeq = result.completionSeq
             val mappedWebView = webViewMap[service]
+            // Reject stale results: navigation bumps the revision; eviction keeps it but skips the URL check.
+            if (!routineActivityResultIsCurrent(
+                    expectedRevision,
+                    documentRevisions[service] ?: 0,
+                    mappedWebView === webView,
+                    expectedUrl,
+                    webView.url
+                )
+            ) return@probeProviderGenerationActivityWithToken
+            // Evicted views are destroyed: nothing left to acknowledge. The token guards against
+            // erasing a newer completion that landed between the probe and this ack.
+            if (mappedWebView === webView && completionSeq != null && (
+                    observation == WebChatGenerationObservation.COMPLETED ||
+                        observation == WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
+                    )
+            ) {
+                acknowledgeProviderGenerationCompletion(webView, service, completionSeq)
+            }
             val shouldApply = shouldApplyWebChatObservation(
                 observation = observation,
                 isLiveService = service in liveServices,
                 isSameWebView = mappedWebView === webView,
                 hasCurrentWebView = mappedWebView != null
             )
-            if (!shouldApply) return@probeProviderGenerationActivity
+            if (!shouldApply) return@probeProviderGenerationActivityWithToken
             rendererInactivityConfirmed[service] = rendererInactivityConfirmedAfterObservation(
                 wasConfirmed = rendererInactivityConfirmed[service] == true,
                 observation = observation
@@ -590,7 +623,7 @@ internal fun WebChatScreen(
             activityStatuses[service] = nextObservedWebChatActivityStatus(
                 previous = previous,
                 observation = observation,
-                isSelected = selectedService == service,
+                isSelected = currentSelectedService == service,
                 isLiveService = service in liveServices
             )
             applyPendingDesktopModeIfSafe(service, observation)
@@ -829,6 +862,7 @@ internal fun WebChatScreen(
                 pendingSharedTextInsertion.value = null
             }
             val webViews = webViewMap.values.toList()
+            activityPollGate.clear()
             webViewMap.clear()
             webViews.forEach(::releaseWebView)
         }
@@ -867,6 +901,7 @@ internal fun WebChatScreen(
         // Keeping the old instances around would let a later provider selection
         // reuse a renderer created with the session we just signed out.
         val webViewsToRelease = webViewMap.values.toList()
+        activityPollGate.clear()
         webViewMap.clear()
         webViewInstanceRevisions.clear()
         liveServices = emptyList()
@@ -1589,6 +1624,7 @@ internal fun WebChatScreen(
                         },
                         onRelease = { wv ->
                             releasePendingTextClaimsFor(wv)
+                            activityPollGate.detach(wv)
                             if (webViewMap.remove(service, wv)) {
                                 cancelPendingUploadFor(service, "WebView released")
                                 if (findSession?.webView === wv) closeFindInPage()

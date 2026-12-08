@@ -129,10 +129,11 @@ class ProviderWebActivityTest {
     fun activityObserverLatchesCompletionBetweenNativePolls() {
         withActivityFixture { evaluate ->
             assertEquals("0", evaluate("active.visible = false; poll(true, false)"))
-            assertEquals("2", evaluate("active.visible = true; notify(active); active.visible = false; notify(active); poll(false, false)"))
-            assertEquals("2", evaluate("poll(true, false)"))
+            // Completion results carry the completion token: seq * 10 + (2|3).
+            assertEquals("12", evaluate("active.visible = true; notify(active); active.visible = false; notify(active); poll(false, false)"))
+            assertEquals("12", evaluate("poll(true, false)"))
             assertEquals("0", evaluate("poll(true, false)"))
-            assertEquals("3", evaluate("poll(false, true); active.visible = true; notify(active); active.visible = false; notify(active); poll(true, true)"))
+            assertEquals("23", evaluate("poll(false, true); active.visible = true; notify(active); active.visible = false; notify(active); poll(true, true)"))
         }
     }
 
