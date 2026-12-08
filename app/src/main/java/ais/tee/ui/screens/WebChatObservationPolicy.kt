@@ -4,6 +4,7 @@ import ais.tee.data.model.WebChatActivityStatus
 import ais.tee.data.model.WebChatGenerationObservation
 import ais.tee.data.model.nextWebChatActivityStatus
 import ais.tee.data.model.webChatActivityStatusAfterEviction
+import java.util.IdentityHashMap
 
 internal const val INACTIVE_WEB_ACTIVITY_POLL_EVERY = 3
 
@@ -48,4 +49,43 @@ internal fun shouldApplyPendingDesktopMode(
     !trackingSupported -> false
     observation != WebChatGenerationObservation.UNKNOWN -> true
     else -> false
+}
+
+/** UI-thread gate for routine consuming polls. Urgent non-consuming probes stay independent. */
+internal class WebActivityPollGate<T : Any> {
+    internal class Ticket internal constructor(internal val epoch: Long) {
+        internal var detached = false
+        internal var finished = false
+    }
+
+    private val pending = IdentityHashMap<T, Ticket>()
+    private var epoch = 0L
+
+    fun begin(renderer: T): Ticket? {
+        if (pending.containsKey(renderer)) return null
+        return Ticket(epoch).also { pending[renderer] = it }
+    }
+
+    fun finish(renderer: T, ticket: Ticket): Boolean {
+        if (ticket.epoch != epoch || ticket.finished) return false
+        if (pending[renderer] === ticket) {
+            pending.remove(renderer)
+        } else if (!ticket.detached) {
+            return false
+        }
+        ticket.finished = true
+        return true
+    }
+
+    // Ordinary eviction can still deliver a completion badge; do not retain the renderer.
+    fun detach(renderer: T) {
+        pending.remove(renderer)?.detached = true
+    }
+
+    fun forget(renderer: T) { pending.remove(renderer)?.finished = true }
+
+    fun clear() {
+        epoch++
+        pending.clear()
+    }
 }

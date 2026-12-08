@@ -361,6 +361,7 @@ internal fun WebChatScreen(
 
     var liveServices by remember { mutableStateOf(nextWebViewLru(emptyList(), selectedService)) }
     val webViewMap = remember { mutableStateMapOf<WebAiService, WebView>() }
+    val activityPollGate = remember { WebActivityPollGate<WebView>() }
     val lastKnownUrls = remember { mutableStateMapOf<WebAiService, String>() }
     val activityStatuses = remember { mutableStateMapOf<WebAiService, WebChatActivityStatus>() }
     val desktopModes = remember { mutableStateMapOf<WebAiService, Boolean>() }
@@ -472,6 +473,7 @@ internal fun WebChatScreen(
         if (findSession?.webView === deadView) closeFindInPage(rendererGone = true)
         val isCurrentInstance = webViewMap[service] === deadView
         releasePendingTextClaimsFor(deadView)
+        activityPollGate.forget(deadView)
         if (isCurrentInstance) {
             invalidateRendererWaiveEligibility(service)
             // Renderer loss must not cancel an in-flight provider selection. Existing
@@ -552,7 +554,7 @@ internal fun WebChatScreen(
         service: WebAiService,
         observation: WebChatGenerationObservation
     ) {
-        if (service != selectedService) return
+        if (service != currentSelectedService) return
         val nextDesktopMode = pendingDesktopModes[service] ?: return
         val webView = webViewMap[service] ?: return
         val pageUrl = webView.url
@@ -573,8 +575,17 @@ internal fun WebChatScreen(
 
     fun probeServiceActivity(service: WebAiService) {
         val webView = webViewMap[service] ?: return
+        val ticket = activityPollGate.begin(webView) ?: return
+        val expectedRevision = documentRevisions[service] ?: 0
+        val expectedUrl = webView.url
         probeProviderGenerationActivity(webView, service) { observation ->
+            if (!activityPollGate.finish(webView, ticket)) return@probeProviderGenerationActivity
             val mappedWebView = webViewMap[service]
+            // Reject stale same-renderer navigation callbacks. Eviction handling remains separate.
+            if (mappedWebView === webView && !webGenerationProbeDocumentMatches(
+                    expectedRevision, documentRevisions[service] ?: 0, expectedUrl, webView.url
+                )
+            ) return@probeProviderGenerationActivity
             val shouldApply = shouldApplyWebChatObservation(
                 observation = observation,
                 isLiveService = service in liveServices,
@@ -590,7 +601,7 @@ internal fun WebChatScreen(
             activityStatuses[service] = nextObservedWebChatActivityStatus(
                 previous = previous,
                 observation = observation,
-                isSelected = selectedService == service,
+                isSelected = currentSelectedService == service,
                 isLiveService = service in liveServices
             )
             applyPendingDesktopModeIfSafe(service, observation)
@@ -829,6 +840,7 @@ internal fun WebChatScreen(
                 pendingSharedTextInsertion.value = null
             }
             val webViews = webViewMap.values.toList()
+            activityPollGate.clear()
             webViewMap.clear()
             webViews.forEach(::releaseWebView)
         }
@@ -867,6 +879,7 @@ internal fun WebChatScreen(
         // Keeping the old instances around would let a later provider selection
         // reuse a renderer created with the session we just signed out.
         val webViewsToRelease = webViewMap.values.toList()
+        activityPollGate.clear()
         webViewMap.clear()
         webViewInstanceRevisions.clear()
         liveServices = emptyList()
@@ -1589,6 +1602,7 @@ internal fun WebChatScreen(
                         },
                         onRelease = { wv ->
                             releasePendingTextClaimsFor(wv)
+                            activityPollGate.detach(wv)
                             if (webViewMap.remove(service, wv)) {
                                 cancelPendingUploadFor(service, "WebView released")
                                 if (findSession?.webView === wv) closeFindInPage()
