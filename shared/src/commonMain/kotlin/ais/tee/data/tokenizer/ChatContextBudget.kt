@@ -10,6 +10,14 @@ const val CHAT_CONTEXT_OUTPUT_RESERVE_TOKENS = 4_096
  * get no context warning: the budget is never computed against a guessed window.
  */
 private val knownContextWindows: Map<AiProvider, Map<String, Int>> = mapOf(
+    // https://developers.openai.com/api/docs/models — direct API model cards, not account plans.
+    AiProvider.CHATGPT to mapOf(
+        "gpt-5.6" to 1_050_000,
+        "gpt-5.6-sol" to 1_050_000,
+        "gpt-5.6-terra" to 1_050_000,
+        "gpt-5.6-luna" to 1_050_000,
+        "gpt-5.5" to 1_050_000,
+    ),
     AiProvider.CLAUDE to mapOf(
         "claude-sonnet-5" to 1_000_000,
         "claude-fable-5" to 1_000_000,

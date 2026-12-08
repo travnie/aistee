@@ -198,7 +198,7 @@ class NativeMcpChatSessionTest {
     }
 
     @Test
-    fun persistenceTargetChangeRevokesBeforePublishingNewState() = runBlocking {
+    fun successfulPersistenceTargetChangeRevokesBeforeEnqueue() = runBlocking {
         val h = Harness(this)
         try {
             val selection = h.arm()
@@ -207,7 +207,9 @@ class NativeMcpChatSessionTest {
             val scope = h.session.providerScope(selection) { true }
             val next = h.chat.value.copy(currentTab = NavigationTab.WEB_CHATS)
             assertTrue(scope.isAllowed())
-            h.session.revokeIfTargetChanges(next)
+            assertFalse(h.session.publishTargetChange(next) { false })
+            assertTrue(scope.isAllowed())
+            assertTrue(h.session.publishTargetChange(next) { h.chat.value = next; true })
             assertFalse(scope.tryEnqueue { throw AssertionError("Revoked request") })
             assertEquals(1, h.cancellations)
         } finally {

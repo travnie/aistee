@@ -389,6 +389,8 @@ internal class NativeMcpChatSession(
                 val rejected = synchronized(dispatchGate) {
                     if (activeRun !== selection) false else {
                         live = null
+                        grantExpiry?.cancel()
+                        grantExpiry = null
                         grant?.discard()
                         grant = null
                         true
@@ -482,10 +484,15 @@ internal class NativeMcpChatSession(
         if (activeRun === selection) clear(cancelRunning = false)
     }
 
-    /** Disk refresh can change a target without a user navigation action. Revoke before publication. */
-    fun revokeIfTargetChanges(next: StudioUiState) {
-        val session = live ?: return
-        if (!session.target.matches(next, privacyEnabled.value, privacyRevision.value)) clear()
+    /** Order successful disk refresh publication and revocation against the final HTTP enqueue. */
+    fun publishTargetChange(next: StudioUiState, publish: () -> Boolean): Boolean = synchronized(dispatchGate) {
+        if (!publish()) return@synchronized false
+        val session = live
+        if (session != null && !session.target.matches(next, privacyEnabled.value, privacyRevision.value)) {
+            clear()
+            message("MCP selection cleared because the chat, route or privacy changed.")
+        }
+        true
     }
 
     fun cancelForStop() = clear(cancelRunning = false)

@@ -165,6 +165,7 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
     var query by remember(state.catalog) { mutableStateOf("") }
     var searchOpen by remember(state.catalog) { mutableStateOf(false) }
     val matches = remember(state.catalog, query) { state.catalog?.browse(query, limit = 21).orEmpty() }
+    val visibleMatches = remember(matches) { matches.take(20) }
     AlertDialog(
         onDismissRequest = { session.clear() },
         title = { Text("MCP tools for next send") },
@@ -224,7 +225,7 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                                 modifier = Modifier.fillMaxWidth().testTag("native_mcp_search"),
                             )
                         }
-                        items(matches.take(20), key = { "tool_${it.nativeName}" }) { tool ->
+                        items(visibleMatches, key = { "tool_${it.nativeName}" }) { tool ->
                             Row(
                                 Modifier.fillMaxWidth().testTag("native_mcp_tool_${tool.nativeName}").toggleable(
                                     value = tool.nativeName in state.names,

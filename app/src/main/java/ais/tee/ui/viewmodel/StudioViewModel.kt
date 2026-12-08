@@ -213,11 +213,13 @@ internal fun mergeStreamingToolReceipts(
             if (confirmed != receipt && consume(confirmed)) confirmed else receipt
         }
     }
-    return merged + completed.filter { receipt ->
-        val count = consumed[receipt] ?: 0
-        if (count > 0) consumed[receipt] = count - 1
-        count == 0
+    val extras = buildList {
+        for (receipt in completed) {
+            val count = consumed[receipt] ?: 0
+            if (count > 0) consumed[receipt] = count - 1 else add(receipt)
+        }
     }
+    return merged + extras
 }
 
 data class StudioUiState(
@@ -556,10 +558,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val refreshed = nativeChatWriter.enqueue(persisted, nativePersistenceBase)
             val visible = refreshed.withIncognitoFrom(state.nativeChat, state.incognitoConversationId)
             val next = state.copy(nativeChat = visible, inputBudgetPreflight = null)
-            if (nativeMcpSessionDelegate.isInitialized()) {
-                nativeMcpChatSession.revokeIfTargetChanges(next)
-            }
-            if (_uiState.compareAndSet(state, next)) {
+            val published = if (nativeMcpSessionDelegate.isInitialized()) {
+                nativeMcpChatSession.publishTargetChange(next) { _uiState.compareAndSet(state, next) }
+            } else _uiState.compareAndSet(state, next)
+            if (published) {
                 nativePersistenceBase = refreshed
             } else {
                 nativePersistenceBase = persisted
@@ -2197,7 +2199,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         mcpSelection: NativeMcpChatSelection? = null,
     ): ChatContextWarning? {
         val provider = state.selectedChatProvider
-        if (provider == AiProvider.ALL) return null
+        if (provider == AiProvider.ALL ||
+            (provider == AiProvider.CHATGPT && state.chatGptPlanClientId != null)) return null
         val window = knownChatContextWindowTokens(provider, state.selectedChatModel) ?: return null
         val messages = state.chatMessages
         val model = state.selectedChatModel

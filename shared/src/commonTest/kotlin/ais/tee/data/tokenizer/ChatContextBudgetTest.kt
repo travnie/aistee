@@ -4,6 +4,7 @@ import ais.tee.data.model.AiProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ChatContextBudgetTest {
@@ -17,7 +18,10 @@ class ChatContextBudgetTest {
     fun onlyPublishedWindowsAreKnown() {
         assertEquals(200_000, knownChatContextWindowTokens(AiProvider.CLAUDE, "claude-haiku-4-5-20251001"))
         assertEquals(1_000_000, knownChatContextWindowTokens(AiProvider.CLAUDE, "claude-sonnet-5"))
-        assertNull(knownChatContextWindowTokens(AiProvider.CHATGPT, "gpt-5.6"))
+        for (model in AiProvider.CHATGPT.availableModels) {
+            assertEquals(1_050_000, knownChatContextWindowTokens(AiProvider.CHATGPT, model))
+        }
+        assertNull(knownChatContextWindowTokens(AiProvider.CHATGPT, "unknown-model"))
         assertNull(knownChatContextWindowTokens(AiProvider.ALL, "all"))
     }
 
@@ -54,8 +58,10 @@ class ChatContextBudgetTest {
             counter, 100, "p".repeat(10), "s".repeat(10), listOf("h".repeat(50)),
             reservedOutputTokens = 20, toolSchema = "t".repeat(20),
         )
-        assertEquals(87, chatContextWarning(budget)!!.readablePercent)
-        assertEquals(3, budget.allowances.size)
+        assertEquals(87, assertNotNull(chatContextWarning(budget)).readablePercent)
+        assertEquals(listOf(10, 20, 40), budget.allowances.map { it.includedTokens })
+        assertEquals(listOf("Profile and skills", "Selected tools", "Earlier messages"),
+            budget.allowances.map { it.attachment.label })
     }
 
     @Test
