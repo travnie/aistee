@@ -33,7 +33,9 @@ private fun generationActivityScript(
         (() => {
             const selectors = $encodedSelectors;
             const idleSelectors = $encodedIdleSelectors;
-            const trackedSelectors = selectors.concat(idleSelectors);
+            const activeSelector = selectors.join(',');
+            const idleSelector = idleSelectors.join(',');
+            const trackedSelector = selectors.concat(idleSelectors).join(',');
             const trackerKey = "$GENERATION_TRACKER_KEY";
             const signature = JSON.stringify({ selectors, idleSelectors });
             const selectedState = $selectedState;
@@ -44,28 +46,31 @@ private fun generationActivityScript(
                     style.visibility !== 'hidden' &&
                     element.getClientRects().length > 0;
             };
-            const controlsFor = selectorsToMatch => selectorsToMatch.flatMap(selector =>
-                Array.from(document.querySelectorAll(selector)).filter(isVisible)
-            );
-            const generationControls = () => controlsFor(selectors);
-            const idleControls = () => controlsFor(idleSelectors);
-            const trackedControls = () => controlsFor(trackedSelectors);
             const hasActiveGenerationControl = $generationControlPredicate;
-            const isGenerating = () => hasActiveGenerationControl(
-                generationControls(),
-                idleControls()
-            );
+            // One DOM query and visibility check per unique control, not per selector/role.
+            const readActivity = () => {
+                const controls = [];
+                const activeControls = [];
+                const inactiveControls = [];
+                document.querySelectorAll(trackedSelector).forEach(control => {
+                    if (!isVisible(control)) return;
+                    controls.push(control);
+                    if (control.matches(activeSelector)) activeControls.push(control);
+                    if (idleSelector && control.matches(idleSelector)) inactiveControls.push(control);
+                });
+                return { controls, active: hasActiveGenerationControl(activeControls, inactiveControls) };
+            };
 
             let tracker = window[trackerKey];
             if (!tracker || tracker.signature !== signature) {
                 if (tracker && tracker.observer) tracker.observer.disconnect();
                 tracker = {
                     signature,
-                    active: isGenerating(),
+                    active: false,
                     completed: false,
                     completedWhileSelected: false,
                     selected: selectedState === null ? false : selectedState,
-                    controls: trackedControls(),
+                    controls: [],
                     observer: null
                 };
                 window[trackerKey] = tracker;
@@ -73,8 +78,8 @@ private fun generationActivityScript(
             if (selectedState !== null) tracker.selected = selectedState;
 
             const refreshActivity = () => {
-                const controls = trackedControls();
-                const nextActive = isGenerating();
+                const activity = readActivity();
+                const nextActive = activity.active;
                 if (tracker.active && !nextActive) {
                     tracker.completedWhileSelected = tracker.completed
                         ? tracker.completedWhileSelected && tracker.selected
@@ -82,17 +87,15 @@ private fun generationActivityScript(
                     tracker.completed = true;
                 }
                 tracker.active = nextActive;
-                tracker.controls = controls;
+                tracker.controls = activity.controls;
             };
 
             if (!tracker.observer && document.documentElement) {
                 const nodeTouchesGenerationControl = node => {
                     if (!(node instanceof Element)) return false;
-                    return trackedSelectors.some(selector =>
-                        node.matches(selector) ||
-                        node.querySelector(selector) !== null ||
-                        node.closest(selector) !== null
-                    );
+                    return node.matches(trackedSelector) ||
+                        node.querySelector(trackedSelector) !== null ||
+                        node.closest(trackedSelector) !== null;
                 };
                 const nodeContainsTrackedControl = node =>
                     node instanceof Element && tracker.controls.some(control =>
