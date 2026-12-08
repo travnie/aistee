@@ -30,6 +30,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import org.junit.After
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -51,6 +56,12 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = Application::class)
 class AdaptiveNativeChatScreenshotTest {
     @get:Rule val compose = createComposeRule()
+
+    // Owns hub view models so onCleared() runs (network callback, scoped jobs) after each test.
+    private val viewModelStore = ViewModelStore()
+
+    @After
+    fun clearViewModels() = viewModelStore.clear()
 
     @Test
     @Config(qualifiers = "w400dp-h800dp-xxhdpi")
@@ -81,8 +92,16 @@ class AdaptiveNativeChatScreenshotTest {
         messagesColumn("native_messages_compact_font200", widthDp = 400, fontScale = 2.0f)
 
     @Test
+    @Config(qualifiers = "w610dp-h500dp-xxhdpi")
+    fun messagesMedium() = messagesColumn("native_messages_medium", widthDp = 610)
+
+    @Test
     @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun messagesExpanded() = messagesColumn("native_messages_expanded", widthDp = 900)
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun hubCompactWithLargeText() = hub("native_hub_compact_font150", fontScale = 1.5f)
 
     @Test
     @Config(qualifiers = "w610dp-h500dp-xxhdpi")
@@ -135,12 +154,19 @@ class AdaptiveNativeChatScreenshotTest {
         captureRoot(name)
     }
 
-    private fun hub(name: String) {
-        val viewModel = StudioViewModel(RuntimeEnvironment.getApplication())
-        setThemedContent(fontScale = 1f) {
+    private fun hub(name: String, fontScale: Float = 1f) {
+        val app = RuntimeEnvironment.getApplication()
+        val viewModel = ViewModelProvider(
+            viewModelStore,
+            viewModelFactory { initializer { StudioViewModel(app) } },
+        )[StudioViewModel::class.java]
+        setThemedContent(fontScale) {
             val state by viewModel.uiState.collectAsState()
             ChatScreen(viewModel, state)
         }
+        // Native chat restores on Dispatchers.IO; capture the ready hub, not the loading one.
+        compose.waitUntil(5_000) { viewModel.uiState.value.isNativeConversationStoreReady }
+        compose.waitForIdle()
         captureRoot(name)
     }
 
@@ -237,6 +263,15 @@ private val SAMPLE_MESSAGES = listOf(
         text = "How do adaptive widths change the chat bubbles?",
         timestamp = 1_700_000_000_000L,
     ),
+    // Error before the long Markdown reply: compact large-text captures show only the first viewport.
+    ModelChatMessage(
+        id = "msg-error-1",
+        sender = CHAT_ROLE_ASSISTANT,
+        provider = AiProvider.GEMINI,
+        isError = true,
+        text = "The request failed before a reply arrived. Check the funding route and try again.",
+        timestamp = 1_700_000_001_000L,
+    ),
     ModelChatMessage(
         id = "msg-assistant-1",
         sender = CHAT_ROLE_ASSISTANT,
@@ -249,14 +284,6 @@ private val SAMPLE_MESSAGES = listOf(
             "| --- | --- |\n" +
             "| 400 dp | 368 dp |\n" +
             "| 900 dp | 640 dp |\n",
-        timestamp = 1_700_000_001_000L,
-    ),
-    ModelChatMessage(
-        id = "msg-error-1",
-        sender = CHAT_ROLE_ASSISTANT,
-        provider = AiProvider.GEMINI,
-        isError = true,
-        text = "The request failed before a reply arrived. Check the funding route and try again.",
         timestamp = 1_700_000_002_000L,
     ),
 )
