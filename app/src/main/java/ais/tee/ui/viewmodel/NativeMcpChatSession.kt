@@ -22,6 +22,7 @@ import ais.tee.data.model.NativeToolResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -200,21 +201,31 @@ internal class NativeMcpChatSession(
                 authorizationRequired = null, authorized = true, catalog = null, names = emptyList(),
                 notice = "Connected for this send. Discover tools when ready.",
             )
-            grantExpiry = scope.launch {
-                while (grant === candidate) {
-                    val remaining = candidate.remainingMillis()
-                    if (remaining == 0L) {
-                        if (grant === candidate) {
+            startGrantExpiry(candidate)
+            true
+        }
+    }
+
+    // Called with dispatchGate held. Publish the job before running its expiry check.
+    private fun startGrantExpiry(candidate: McpOAuthGrant) {
+        val expiry = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job]
+            while (true) {
+                val remaining = synchronized(dispatchGate) {
+                    if (grant !== candidate || grantExpiry !== owner) return@launch
+                    candidate.remainingMillis().also {
+                        if (it == 0L) {
                             clear()
                             message("MCP sign-in expired. Select the server and sign in again.")
                         }
-                        break
                     }
-                    delay(remaining)
                 }
+                if (remaining == 0L) break
+                delay(remaining)
             }
-            true
         }
+        grantExpiry = expiry
+        expiry.start()
     }
 
     fun openPicker() {

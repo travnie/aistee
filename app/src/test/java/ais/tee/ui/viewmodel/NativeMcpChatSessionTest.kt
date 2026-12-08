@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -259,6 +260,34 @@ class NativeMcpChatSessionTest {
             assertTrue(h.messages.any { it.contains("sign-in expired") })
             assertEquals(1, h.discoveries)
             assertEquals(0, h.calls)
+        } finally {
+            h.session.clear(cancelRunning = false)
+        }
+    }
+
+    @Test
+    fun replacedGrantDoesNotExpireNewSession() = runBlocking {
+        val h = Harness(this)
+        try {
+            val firstRequest = h.requestAuthorization()
+            val clock = AtomicLong(0L)
+            val endpoint = requireNotNull(validatedMcpEndpoint(h.server.endpoint))
+            val oldGrant = requireNotNull(McpOAuthGrant.fromResponse(endpoint,
+                """{"access_token":"old-grant","token_type":"Bearer","expires_in":1}""",
+                0L, clock::get))
+            assertTrue(h.session.acceptAuthorization(firstRequest, oldGrant))
+            h.session.discover()
+            val nextRequest = withTimeout(3_000) {
+                requireNotNull(h.session.ui.first { it.authorizationRequired != null }.authorizationRequired)
+            }
+            val fresh = h.grant()
+            assertTrue(h.session.acceptAuthorization(nextRequest, fresh))
+            clock.set(1_000_000_000L)
+            yield()
+            assertFalse(oldGrant.isUsableFor(endpoint))
+            assertTrue(fresh.isUsableFor(endpoint))
+            assertTrue(h.session.ui.value.authorized)
+            assertFalse(h.messages.any { it.contains("sign-in expired") })
         } finally {
             h.session.clear(cancelRunning = false)
         }
