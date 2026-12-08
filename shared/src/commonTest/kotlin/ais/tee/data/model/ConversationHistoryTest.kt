@@ -268,6 +268,19 @@ class ConversationHistoryTest {
     }
 
     @Test
+    fun oversizedUserTurnPreventsReplayStateValidation() {
+        val history = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "x".repeat(200)),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = "small", providerReplayState = "opaque"),
+        )
+        assertEquals(listOf("next"), buildBoundedProviderTextTurns(
+            "next", history, AiProvider.CHATGPT, maxHistoryCharacters = 100,
+            replayStateValidator = { error("Oversized group needs no replay validation") },
+        ).map { it.text })
+    }
+
+    @Test
     fun noHistoryBudgetDoesNotValidateReplayState() {
         val history = listOf(
             ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "prior"),

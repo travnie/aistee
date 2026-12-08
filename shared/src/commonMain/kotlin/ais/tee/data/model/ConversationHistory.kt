@@ -86,31 +86,25 @@ fun buildBoundedProviderTextTurns(
 
     // Scan newest first; stop once the bounded suffix is full. Keep complete user/assistant groups.
     val retained = mutableListOf<ProviderTextTurn>()
-    val pendingAnswers = mutableListOf<ProviderTextTurn>()
-    var pendingCost = 0L
-    while (cursor.hasPrevious() && remainingTurns > 0) {
+    val pendingAnswers = mutableListOf<ModelChatMessage>()
+    var visibleCost = 0L
+    while (cursor.hasPrevious() && remainingTurns > 0 && remainingCharacters > 0) {
         val message = cursor.previous()
         if (message.sender == CHAT_ROLE_USER) {
             if (pendingAnswers.isEmpty()) continue
-            val userCost = message.text.length.toLong() + MESSAGE_OVERHEAD_CHARACTERS
-            val segmentCost = userCost + pendingCost
-            if (segmentCost > remainingCharacters) break
-            retained.addAll(pendingAnswers)
-            retained.add(ProviderTextTurn(CHAT_ROLE_USER, message.text))
+            val group = buildReplayGroup(
+                message, pendingAnswers, visibleCost, remainingCharacters,
+                replayStateModelName, replayStateValidator,
+            ) ?: break
+            retained.addAll(group.newestFirst)
             pendingAnswers.clear()
-            pendingCost = 0L
-            remainingCharacters -= segmentCost
+            visibleCost = 0L
+            remainingCharacters -= group.cost
             remainingTurns--
         } else if (message.isReplayableAssistantFor(provider)) {
-            val visibleCost = message.text.length.toLong() + MESSAGE_OVERHEAD_CHARACTERS
-            // A complete group also needs a user turn. Avoid parsing state if visible text cannot fit.
-            if (pendingCost + visibleCost + MESSAGE_OVERHEAD_CHARACTERS > remainingCharacters) break
-            val replayState = message.providerReplayState
-                .takeIf { replayStateModelName == null || message.modelName == replayStateModelName }
-                ?.takeIf { state -> replayStateValidator?.invoke(state) != false }
-            pendingCost += maxOf(message.text.length, replayState?.length ?: 0).toLong() + MESSAGE_OVERHEAD_CHARACTERS
-            if (pendingCost > remainingCharacters) break
-            pendingAnswers.add(ProviderTextTurn(CHAT_ROLE_ASSISTANT, message.text, replayState, message.modelName))
+            visibleCost += message.text.length.toLong() + MESSAGE_OVERHEAD_CHARACTERS
+            if (visibleCost + MESSAGE_OVERHEAD_CHARACTERS > remainingCharacters) break
+            pendingAnswers.add(message)
         }
     }
 
@@ -118,4 +112,30 @@ fun buildBoundedProviderTextTurns(
         addAll(retained.asReversed())
         add(currentPrompt)
     }
+}
+
+private data class ReplayGroup(val newestFirst: List<ProviderTextTurn>, val cost: Long)
+
+/** Validate opaque state only after the complete group's visible text fits. */
+private fun buildReplayGroup(
+    user: ModelChatMessage,
+    newestAnswers: List<ModelChatMessage>,
+    visibleAnswerCost: Long,
+    remainingCharacters: Long,
+    replayStateModelName: String?,
+    replayStateValidator: ((String) -> Boolean)?,
+): ReplayGroup? {
+    var cost = visibleAnswerCost + user.text.length + MESSAGE_OVERHEAD_CHARACTERS
+    if (cost > remainingCharacters) return null
+    val turns = ArrayList<ProviderTextTurn>(newestAnswers.size + 1)
+    for (answer in newestAnswers) {
+        val state = answer.providerReplayState
+            .takeIf { replayStateModelName == null || answer.modelName == replayStateModelName }
+            ?.takeIf { replayStateValidator?.invoke(it) != false }
+        cost += maxOf(0L, (state?.length ?: 0).toLong() - answer.text.length)
+        if (cost > remainingCharacters) return null
+        turns.add(ProviderTextTurn(CHAT_ROLE_ASSISTANT, answer.text, state, answer.modelName))
+    }
+    turns.add(ProviderTextTurn(CHAT_ROLE_USER, user.text))
+    return ReplayGroup(turns, cost)
 }
