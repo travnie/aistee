@@ -1,6 +1,9 @@
 package ais.tee.web
 
 import ais.tee.data.model.WebAiService
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -109,6 +112,109 @@ class ProviderWebActivityTest {
         assertTrue(idleSelector.contains("path[d^=\"M12 18v4h4v-4h-4ZM16 14v4h4v-4h-4\"]"))
         assertFalse(activeSelector.contains("aria-label"))
         assertFalse(idleSelector.contains("aria-label"))
+    }
+
+    @Test
+    fun generationRefreshQueriesOnceAndChecksVisibilityOncePerControl() {
+        withActivityFixture { evaluate ->
+            assertEquals("1", evaluate("poll(false, true)"))
+            assertEquals("1:3:2", evaluate("queryCount + ':' + styleCount + ':' + tracker().controls.length"))
+            // Repeated native polls still inspect current visibility (including CSS-only changes).
+            assertEquals("0", evaluate("active.visible = false; poll(false, true); poll(true, true); poll(true, true)"))
+            assertEquals("4:12:1", evaluate("queryCount + ':' + styleCount + ':' + tracker().controls.length"))
+        }
+    }
+
+    @Test
+    fun activityObserverLatchesCompletionBetweenNativePolls() {
+        withActivityFixture { evaluate ->
+            assertEquals("0", evaluate("active.visible = false; poll(true, false)"))
+            assertEquals("2", evaluate("active.visible = true; notify(active); active.visible = false; notify(active); poll(false, false)"))
+            assertEquals("2", evaluate("poll(true, false)"))
+            assertEquals("0", evaluate("poll(true, false)"))
+            assertEquals("3", evaluate("poll(false, true); active.visible = true; notify(active); active.visible = false; notify(active); poll(true, true)"))
+        }
+    }
+
+    @Test
+    fun sharedSubmitIdleControlStillOverridesActiveFingerprint() {
+        withActivityFixture { evaluate ->
+            assertEquals("0", evaluate("idle.submit = active.submit; poll(true, true)"))
+            assertEquals("1", evaluate("idle.disabled = true; poll(true, true)"))
+            assertEquals("1", evaluate("idle.disabled = false; idle.visible = false; poll(true, true)"))
+        }
+    }
+
+    private fun withActivityFixture(test: ((String) -> String) -> Unit) {
+        val context = Context.enter()
+        try {
+            context.optimizationLevel = -1
+            context.languageVersion = Context.VERSION_ES6
+            val scope = context.initStandardObjects()
+            val activeSelectors = Json.encodeToString(ProviderWebRegistry.generationSelectors(WebAiService.VIBE))
+            val idleSelectors = Json.encodeToString(ProviderWebRegistry.generationIdleSelectors(WebAiService.VIBE))
+            val fixture = """
+                var activeSelectors = $activeSelectors;
+                var idleSelectors = $idleSelectors;
+                var queryCount = 0, styleCount = 0;
+                var window = {};
+                function Element(selectors, submit) {
+                    this.selectors = selectors;
+                    this.submit = submit;
+                    this.visible = true;
+                    this.disabled = false;
+                }
+                Element.prototype.matches = function(selector) {
+                    var group = selector === activeSelectors.join(',') ? activeSelectors :
+                        selector === idleSelectors.join(',') ? idleSelectors :
+                        selector === activeSelectors.concat(idleSelectors).join(',') ? activeSelectors.concat(idleSelectors) : [selector];
+                    return this.selectors.some(function(s) { return group.indexOf(s) !== -1; });
+                };
+                Element.prototype.closest = function(selector) {
+                    return selector === 'button[type="submit"]' ? this.submit : (this.matches(selector) ? this : null);
+                };
+                Element.prototype.querySelector = function() { return null; };
+                Element.prototype.getClientRects = function() { return this.visible ? [1] : []; };
+                var active = new Element(activeSelectors, {});
+                var idle = new Element(idleSelectors, {});
+                var hidden = new Element(activeSelectors, {});
+                hidden.visible = false;
+                var controls = [active, idle, hidden];
+                var document = {
+                    documentElement: {},
+                    querySelectorAll: function(selector) {
+                        queryCount++;
+                        return controls.filter(function(control) { return control.matches(selector); });
+                    }
+                };
+                function getComputedStyle(control) {
+                    styleCount++;
+                    return { display: 'block', visibility: 'visible' };
+                }
+                function MutationObserver(callback) {
+                    this.callback = callback;
+                    this.observe = function() {};
+                    this.disconnect = function() {};
+                }
+                function tracker() { return window.__llmbenchGenerationTracker; }
+                function notify(control) {
+                    tracker().observer.callback([{ type: 'attributes', target: control, addedNodes: [], removedNodes: [] }]);
+                }
+            """.trimIndent()
+            fun evaluate(source: String): String =
+                Context.toString(context.evaluateString(scope, source, "generation-activity-test", 1, null))
+            evaluate(fixture)
+            for (consume in listOf(false, true)) {
+                for (selected in listOf(false, true)) {
+                    val script = requireNotNull(providerGenerationActivityScript(WebAiService.VIBE, consume, selected))
+                    evaluate("function poll_${consume}_${selected}() { return ${script.removeSuffix(";")}; }")
+                }
+            }
+            evaluate("function poll(consume, selected) { return this['poll_' + consume + '_' + selected](); }")
+            test(::evaluate)
+        } finally {
+            Context.exit()
+        }
     }
 
     private fun evaluateGenerationControlPredicate(
