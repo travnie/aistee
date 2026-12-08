@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -132,22 +134,25 @@ class AdaptiveNativeChatScreenshotTest {
 
     private fun messagesColumn(name: String, widthDp: Int, fontScale: Float = 1f) {
         setThemedContent(fontScale) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                SAMPLE_MESSAGES.forEach { message ->
-                    ChatMessageItem(
-                        message = message,
-                        maxBubbleWidth = chatBubbleMaxWidth(widthDp.dp),
-                        canOpenMarkdown = false,
-                        onCopyText = {},
-                        onOpenMarkdown = {},
-                        onRetryPrompt = {},
-                    )
+            // Themed background: without a Surface the window default (white) shows through.
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    SAMPLE_MESSAGES.forEach { message ->
+                        ChatMessageItem(
+                            message = message,
+                            maxBubbleWidth = chatBubbleMaxWidth(widthDp.dp),
+                            canOpenMarkdown = false,
+                            onCopyText = {},
+                            onOpenMarkdown = {},
+                            onRetryPrompt = {},
+                        )
+                    }
                 }
             }
         }
