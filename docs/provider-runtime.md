@@ -37,6 +37,7 @@ Transport, SSE and provider-history regressions stay in local JVM/shared tests. 
 - append the current user prompt exactly once;
 - replay only successful, complete, non-simulated assistant responses from the selected provider;
 - replay a prior user prompt only when that provider produced a replayable response to that turn;
+- scan newest-first; stop at turn/character budget, without building older turns or validating discarded replay state;
 - bound history by both turn count and approximate character budget;
 - reserve history budget for the current prompt and system instruction;
 - keep provider-owned replay state opaque, provider/model-scoped, budgeted only when replayable, and out of serialization/UI/export/log output.

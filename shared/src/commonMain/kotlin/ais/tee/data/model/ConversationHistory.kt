@@ -62,6 +62,7 @@ fun List<ModelChatMessage>.scopedToCustomEndpoint(endpointTag: String?): List<Mo
  * retained within conservative transport limits so a long chat does not
  * grow without bound and eventually make every subsequent request fail. The current prompt is
  * always appended and is never duplicated when the caller already inserted it into history.
+ * Replay-state validation must be pure; only the newest candidate suffix is inspected.
  */
 fun buildBoundedProviderTextTurns(
     prompt: String,
@@ -73,54 +74,45 @@ fun buildBoundedProviderTextTurns(
     maxHistoryCharacters: Int = DEFAULT_HISTORY_CHARACTER_BUDGET,
     maxHistoryTurns: Int = DEFAULT_HISTORY_TURN_LIMIT
 ): List<ProviderTextTurn> {
-    val priorMessages = if (
-        conversationHistory.lastOrNull()?.let { it.sender == CHAT_ROLE_USER && it.text == prompt } == true
-    ) {
-        conversationHistory.dropLast(1)
-    } else {
-        conversationHistory
-    }
+    var remainingCharacters = maxHistoryCharacters.toLong() - prompt.length - systemInstruction.orEmpty().length
+    var remainingTurns = maxHistoryTurns
+    val currentPrompt = ProviderTextTurn(CHAT_ROLE_USER, prompt)
+    if (remainingCharacters <= 0 || remainingTurns <= 0) return listOf(currentPrompt)
 
-    val segments = mutableListOf<MutableList<ProviderTextTurn>>()
-    priorMessages.forEach { message ->
-        when {
-            message.sender == CHAT_ROLE_USER -> {
-                segments += mutableListOf(ProviderTextTurn(CHAT_ROLE_USER, message.text))
-            }
-            message.isReplayableAssistantFor(provider) && segments.isNotEmpty() -> {
-                segments.last() += ProviderTextTurn(
-                    CHAT_ROLE_ASSISTANT,
-                    message.text,
-                    message.providerReplayState
-                        .takeIf { replayStateModelName == null || message.modelName == replayStateModelName }
-                        ?.takeIf { state -> replayStateValidator?.invoke(state) != false },
-                    message.modelName
-                )
-            }
+    val duplicatePrompt = conversationHistory.lastOrNull()?.let {
+        it.sender == CHAT_ROLE_USER && it.text == prompt
+    } == true
+    val cursor = conversationHistory.listIterator(conversationHistory.size - if (duplicatePrompt) 1 else 0)
+
+    // Scan newest first; stop once the bounded suffix is full. Keep complete user/assistant groups.
+    val retained = mutableListOf<ProviderTextTurn>()
+    val pendingAnswers = mutableListOf<ProviderTextTurn>()
+    var pendingCost = 0L
+    while (cursor.hasPrevious() && remainingTurns > 0) {
+        val message = cursor.previous()
+        if (message.sender == CHAT_ROLE_USER) {
+            if (pendingAnswers.isEmpty()) continue
+            val userCost = message.text.length.toLong() + MESSAGE_OVERHEAD_CHARACTERS
+            val segmentCost = userCost + pendingCost
+            if (segmentCost > remainingCharacters) break
+            retained.addAll(pendingAnswers)
+            retained.add(ProviderTextTurn(CHAT_ROLE_USER, message.text))
+            pendingAnswers.clear()
+            pendingCost = 0L
+            remainingCharacters -= segmentCost
+            remainingTurns--
+        } else if (message.isReplayableAssistantFor(provider)) {
+            val replayState = message.providerReplayState
+                .takeIf { replayStateModelName == null || message.modelName == replayStateModelName }
+                ?.takeIf { state -> replayStateValidator?.invoke(state) != false }
+            pendingCost += maxOf(message.text.length, replayState?.length ?: 0).toLong() + MESSAGE_OVERHEAD_CHARACTERS
+            if (pendingCost > remainingCharacters) break
+            pendingAnswers.add(ProviderTextTurn(CHAT_ROLE_ASSISTANT, message.text, replayState, message.modelName))
         }
-    }
-
-    val reservedCharacters = prompt.length + systemInstruction.orEmpty().length
-    var remainingCharacters = (maxHistoryCharacters - reservedCharacters).coerceAtLeast(0)
-    var remainingTurns = maxHistoryTurns.coerceAtLeast(0)
-    val completeSegments = segments.filter { segment ->
-        segment.any { it.role == CHAT_ROLE_ASSISTANT }
-    }
-    val retainedSegments = mutableListOf<List<ProviderTextTurn>>()
-
-    for (segment in completeSegments.asReversed()) {
-        if (remainingTurns == 0) break
-        val segmentCost = segment.sumOf {
-            maxOf(it.text.length, it.providerReplayState?.length ?: 0) + MESSAGE_OVERHEAD_CHARACTERS
-        }
-        if (segmentCost > remainingCharacters) break
-        retainedSegments.add(0, segment)
-        remainingCharacters -= segmentCost
-        remainingTurns--
     }
 
     return buildList {
-        retainedSegments.forEach { addAll(it) }
-        add(ProviderTextTurn(CHAT_ROLE_USER, prompt))
+        addAll(retained.asReversed())
+        add(currentPrompt)
     }
 }
