@@ -97,6 +97,7 @@ import ais.tee.web.applyStudioPromptToFocusedEditor
 import ais.tee.web.installProviderGenerationTracker
 import ais.tee.web.installStudioPromptTargetTracker
 import ais.tee.web.probeProviderGenerationActivity
+import ais.tee.web.probeProviderGenerationActivityWithToken
 import ais.tee.web.providerUrlMatches
 import ais.tee.web.providerGenerationTrackingSupported
 import ais.tee.web.sanitizeProviderAcceptTypes
@@ -109,7 +110,7 @@ import kotlinx.coroutines.launch
 private val comfortableWebWidth = 720.dp
 private const val WEB_ACTIVITY_POLL_MS = 1_200L
 private const val LRU_GENERATION_PROBE_TIMEOUT_MS = 500L
-private const val ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS = 2_000L
+private const val ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS = 5_000L
 private const val RENDERER_INACTIVITY_CONFIRM_DELAY_MS = 500L
 
 internal fun studioPromptForWebChat(renderedInstructions: String): String? =
@@ -584,8 +585,10 @@ internal fun WebChatScreen(
         }
         val expectedRevision = documentRevisions[service] ?: 0
         val expectedUrl = webView.url
-        probeProviderGenerationActivity(webView, service, consumeCompletion = false) { observation ->
-            if (!activityPollGate.finish(webView, ticket)) return@probeProviderGenerationActivity
+        probeProviderGenerationActivityWithToken(webView, service, consumeCompletion = false) { result ->
+            if (!activityPollGate.finish(webView, ticket)) return@probeProviderGenerationActivityWithToken
+            val observation = result.observation
+            val completionSeq = result.completionSeq
             val mappedWebView = webViewMap[service]
             // Reject stale results: navigation bumps the revision; eviction keeps it but skips the URL check.
             if (!routineActivityResultIsCurrent(
@@ -595,14 +598,15 @@ internal fun WebChatScreen(
                     expectedUrl,
                     webView.url
                 )
-            ) return@probeProviderGenerationActivity
-            // Evicted views are destroyed: nothing left to acknowledge.
-            if (mappedWebView === webView && (
+            ) return@probeProviderGenerationActivityWithToken
+            // Evicted views are destroyed: nothing left to acknowledge. The token guards against
+            // erasing a newer completion that landed between the probe and this ack.
+            if (mappedWebView === webView && completionSeq != null && (
                     observation == WebChatGenerationObservation.COMPLETED ||
                         observation == WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
                     )
             ) {
-                acknowledgeProviderGenerationCompletion(webView, service)
+                acknowledgeProviderGenerationCompletion(webView, service, completionSeq)
             }
             val shouldApply = shouldApplyWebChatObservation(
                 observation = observation,
@@ -610,7 +614,7 @@ internal fun WebChatScreen(
                 isSameWebView = mappedWebView === webView,
                 hasCurrentWebView = mappedWebView != null
             )
-            if (!shouldApply) return@probeProviderGenerationActivity
+            if (!shouldApply) return@probeProviderGenerationActivityWithToken
             rendererInactivityConfirmed[service] = rendererInactivityConfirmedAfterObservation(
                 wasConfirmed = rendererInactivityConfirmed[service] == true,
                 observation = observation

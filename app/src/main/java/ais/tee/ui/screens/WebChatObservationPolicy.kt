@@ -95,6 +95,8 @@ internal class WebActivityPollGate<T : Any> {
 
     /** Expires a ticket whose probe never called back; a newer pending ticket is left alone. */
     fun abandon(renderer: T, ticket: Ticket) {
+        // A detached ticket still owes its evicted WebView one late completion callback.
+        if (ticket.detached) return
         if (pending[renderer] === ticket) {
             pending.remove(renderer)
         }

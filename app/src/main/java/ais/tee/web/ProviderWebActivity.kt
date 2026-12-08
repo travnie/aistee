@@ -85,6 +85,7 @@ private fun generationActivityScript(
                         ? tracker.completedWhileSelected && tracker.selected
                         : tracker.selected;
                     tracker.completed = true;
+                    tracker.completionSeq = (tracker.completionSeq || 0) + 1;
                 }
                 tracker.active = nextActive;
                 tracker.controls = activity.controls;
@@ -132,7 +133,7 @@ private fun generationActivityScript(
                     tracker.completed = false;
                     tracker.completedWhileSelected = false;
                 }
-                return completionResult;
+                return (tracker.completionSeq || 1) * 10 + completionResult;
             }
             return 0;
         })();
@@ -203,50 +204,83 @@ internal fun setProviderGenerationTrackerSelected(
 internal fun providerGenerationTrackingSupported(service: WebAiService): Boolean =
     ProviderWebRegistry.generationSelectors(service).isNotEmpty()
 
+internal data class GenerationProbeResult(
+    val observation: WebChatGenerationObservation,
+    val completionSeq: Long?
+)
+
+/**
+ * Parses a probe result: 0/1/2/3 are plain observations; values >= 10 encode a completion token
+ * as `seq * 10 + (2|3)` so a stale ack cannot erase a newer completion.
+ */
+internal fun parseGenerationProbeResult(raw: String?): GenerationProbeResult {
+    val value = raw?.trim()?.toLongOrNull()
+        ?: return GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null)
+    return when {
+        value == 0L -> GenerationProbeResult(WebChatGenerationObservation.IDLE, null)
+        value == 1L -> GenerationProbeResult(WebChatGenerationObservation.GENERATING, null)
+        value == 2L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED, null)
+        value == 3L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED_WHILE_SELECTED, null)
+        value >= 10L -> when (value % 10) {
+            2L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED, value / 10)
+            3L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED_WHILE_SELECTED, value / 10)
+            else -> GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null)
+        }
+        else -> GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null)
+    }
+}
+
+internal fun probeProviderGenerationActivityWithToken(
+    webView: WebView,
+    service: WebAiService,
+    consumeCompletion: Boolean = true,
+    onResult: (GenerationProbeResult) -> Unit
+) {
+    val pageUrl = webView.url
+    if (pageUrl == null || !providerUrlMatches(service, pageUrl)) {
+        onResult(GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null))
+        return
+    }
+
+    val script = providerGenerationActivityScript(service, consumeCompletion = consumeCompletion)
+    if (script == null) {
+        onResult(GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null))
+        return
+    }
+
+    webView.evaluateJavascript(script) { rawResult ->
+        onResult(parseGenerationProbeResult(rawResult))
+    }
+}
+
 internal fun probeProviderGenerationActivity(
     webView: WebView,
     service: WebAiService,
     consumeCompletion: Boolean = true,
     onResult: (WebChatGenerationObservation) -> Unit
 ) {
-    val pageUrl = webView.url
-    if (pageUrl == null || !providerUrlMatches(service, pageUrl)) {
-        onResult(WebChatGenerationObservation.UNKNOWN)
-        return
-    }
-
-    val script = providerGenerationActivityScript(service, consumeCompletion = consumeCompletion)
-    if (script == null) {
-        onResult(WebChatGenerationObservation.UNKNOWN)
-        return
-    }
-
-    webView.evaluateJavascript(script) { rawResult ->
-        onResult(
-            when (rawResult?.trim()) {
-                "1" -> WebChatGenerationObservation.GENERATING
-                "2" -> WebChatGenerationObservation.COMPLETED
-                "3" -> WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
-                "0" -> WebChatGenerationObservation.IDLE
-                else -> WebChatGenerationObservation.UNKNOWN
-            }
-        )
+    probeProviderGenerationActivityWithToken(webView, service, consumeCompletion) { result ->
+        onResult(result.observation)
     }
 }
 
-internal fun acknowledgeGenerationCompletionScript(): String = """
+internal fun acknowledgeGenerationCompletionScript(completionSeq: Long): String = """
     (() => {
         const tracker = window["$GENERATION_TRACKER_KEY"];
-        if (tracker) {
+        if (tracker && tracker.completionSeq === $completionSeq) {
             tracker.completed = false;
             tracker.completedWhileSelected = false;
         }
     })();
 """.trimIndent()
 
-/** Clears the in-page completion latch once a native poll has accepted the completion. */
-internal fun acknowledgeProviderGenerationCompletion(webView: WebView, service: WebAiService) {
+/** Clears the in-page completion latch once a native poll has accepted that exact completion. */
+internal fun acknowledgeProviderGenerationCompletion(
+    webView: WebView,
+    service: WebAiService,
+    completionSeq: Long
+) {
     val pageUrl = webView.url ?: return
     if (!providerUrlMatches(service, pageUrl)) return
-    webView.evaluateJavascript(acknowledgeGenerationCompletionScript(), null)
+    webView.evaluateJavascript(acknowledgeGenerationCompletionScript(completionSeq), null)
 }
