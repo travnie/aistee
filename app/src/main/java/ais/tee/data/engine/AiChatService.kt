@@ -1318,7 +1318,7 @@ class AiChatService(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (e: Exception) {
+            } catch (e: Exception) { // skipcq: KT-W1064 - Provider boundary; cancellation rethrown above.
                 currentCoroutineContext().ensureActive()
                 val latency = System.currentTimeMillis() - startTime
                 val errorDetails = e.localizedMessage ?: e.message ?: "Unknown error"

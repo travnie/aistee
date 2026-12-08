@@ -5,13 +5,11 @@ import ais.tee.data.model.AiProvider
 /** Output space kept free when checking whether a native chat request fits the context window. */
 const val CHAT_CONTEXT_OUTPUT_RESERVE_TOKENS = 4_096
 
-/**
- * Input context windows that are published for the model IDs in the catalog. Models missing here
- * get no context warning: the budget is never computed against a guessed window.
- */
 private data class ModelContextLimits(val window: Int, val maxInput: Int? = null)
 
 private val gpt56Limits = ModelContextLimits(window = 1_050_000, maxInput = 922_000)
+
+/** Published direct API limits; unknown models get no guessed warning. */
 private val knownContextWindows: Map<AiProvider, Map<String, ModelContextLimits>> = mapOf(
     // https://developers.openai.com/api/docs/models — direct API model cards, not account plans.
     AiProvider.CHATGPT to mapOf(

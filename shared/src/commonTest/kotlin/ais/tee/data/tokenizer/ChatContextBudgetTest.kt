@@ -21,9 +21,11 @@ class ChatContextBudgetTest {
         for (model in AiProvider.CHATGPT.availableModels) {
             assertEquals(1_050_000, knownChatContextWindowTokens(AiProvider.CHATGPT, model))
         }
-        for (model in listOf("gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna")) {
+        for (model in AiProvider.CHATGPT.availableModels.filter { it.startsWith("gpt-5.6") }) {
             assertEquals(922_000, knownChatMaxInputTokens(AiProvider.CHATGPT, model))
         }
+        // Official Sol snapshot and catalog alias share the same documented limit.
+        assertEquals(922_000, knownChatMaxInputTokens(AiProvider.CHATGPT, "gpt-5.6-sol"))
         assertNull(knownChatMaxInputTokens(AiProvider.CHATGPT, "gpt-5.5"))
         assertNull(knownChatContextWindowTokens(AiProvider.CHATGPT, "unknown-model"))
         assertNull(knownChatContextWindowTokens(AiProvider.ALL, "all"))

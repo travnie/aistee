@@ -74,6 +74,7 @@ internal class NativeMcpChatTarget private constructor(
     }
 }
 
+// skipcq: KT-W1058 - One-use grant-bound identity, not a copyable value.
 internal class NativeMcpChatSelection(
     val id: Long,
     val server: McpServerConfiguration,
@@ -84,6 +85,7 @@ internal class NativeMcpChatSelection(
 
 internal enum class NativeMcpChatPromptKind { RUN, SHARE }
 
+// skipcq: KT-W1058 - Identity-bound consent payload; no generated copy or component accessors.
 internal class NativeMcpChatPrompt(
     val id: Long,
     val kind: NativeMcpChatPromptKind,
@@ -131,7 +133,9 @@ internal class NativeMcpChatSession(
     private val promptDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val dispatchGate: Any = Any(),
 ) {
+    // skipcq: KT-W1058 - Session identity is the revocation boundary.
     private class Session(val id: Long, val target: NativeMcpChatTarget)
+    // skipcq: KT-W1058 - One-use answer identity, not a copyable value.
     private class PendingAnswer(val id: Long, val answer: CompletableDeferred<Boolean>)
 
     private val mutableUi = MutableStateFlow(NativeMcpChatUi())
