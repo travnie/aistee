@@ -27,7 +27,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -283,7 +282,8 @@ class NativeMcpChatSessionTest {
             val fresh = h.grant()
             assertTrue(h.session.acceptAuthorization(nextRequest, fresh))
             clock.set(1_000_000_000L)
-            yield()
+            // Simulate the old expiry callback already in flight despite job cancellation.
+            assertFalse(h.session.expireGrantIfCurrent(oldGrant))
             assertFalse(oldGrant.isUsableFor(endpoint))
             assertTrue(fresh.isUsableFor(endpoint))
             assertTrue(h.session.ui.value.authorized)

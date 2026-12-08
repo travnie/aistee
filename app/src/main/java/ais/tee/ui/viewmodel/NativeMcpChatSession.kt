@@ -214,10 +214,7 @@ internal class NativeMcpChatSession(
                 val remaining = synchronized(dispatchGate) {
                     if (grant !== candidate || grantExpiry !== owner) return@launch
                     candidate.remainingMillis().also {
-                        if (it == 0L) {
-                            clear()
-                            message("MCP sign-in expired. Select the server and sign in again.")
-                        }
+                        if (it == 0L) expireGrantIfCurrent(candidate)
                     }
                 }
                 if (remaining == 0L) break
@@ -226,6 +223,14 @@ internal class NativeMcpChatSession(
         }
         grantExpiry = expiry
         expiry.start()
+    }
+
+    /** Expiry callback may arrive after a replacement. Recheck identity under the dispatch gate. */
+    internal fun expireGrantIfCurrent(candidate: McpOAuthGrant): Boolean = synchronized(dispatchGate) {
+        if (grant !== candidate || candidate.remainingMillis() != 0L) return@synchronized false
+        clear()
+        message("MCP sign-in expired. Select the server and sign in again.")
+        true
     }
 
     fun openPicker() {
