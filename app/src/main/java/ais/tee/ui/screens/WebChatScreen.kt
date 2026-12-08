@@ -596,8 +596,11 @@ internal fun WebChatScreen(
                     webView.url
                 )
             ) return@probeProviderGenerationActivity
-            if (observation == WebChatGenerationObservation.COMPLETED ||
-                observation == WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
+            // Evicted views are destroyed: nothing left to acknowledge.
+            if (mappedWebView === webView && (
+                    observation == WebChatGenerationObservation.COMPLETED ||
+                        observation == WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
+                    )
             ) {
                 acknowledgeProviderGenerationCompletion(webView, service)
             }
