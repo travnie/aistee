@@ -20199,3 +20199,10 @@ SPLais/tee/ui/screens/WebChatScreenKt;->access$WebChatScreen$probeServiceActivit
 SPLais/tee/ui/screens/WebRendererPolicyKt;->webGenerationProbeDocumentMatches(IILjava/lang/String;Ljava/lang/String;)Z
 SPLais/tee/web/ProviderDiagnosticsKt;-><clinit>()V
 SPLais/tee/web/ProviderDiagnosticsKt;->providerDiagnosticsDocumentMatches(Ljava/lang/String;Ljava/lang/String;)Z
+PLais/tee/ui/screens/WebActivityPollGate$Ticket;->getDetached$app()Z
+SPLais/tee/web/GenerationProbeResult;-><clinit>()V
+SPLais/tee/web/GenerationProbeResult;-><init>(Lais/tee/data/model/WebChatGenerationObservation;Ljava/lang/Long;)V
+SPLais/tee/web/GenerationProbeResult;->getCompletionSeq()Ljava/lang/Long;
+SPLais/tee/web/GenerationProbeResult;->getObservation()Lais/tee/data/model/WebChatGenerationObservation;
+SPLais/tee/web/ProviderWebActivityKt;->parseGenerationProbeResult(Ljava/lang/String;)Lais/tee/web/GenerationProbeResult;
+SPLais/tee/web/ProviderWebActivityKt;->probeProviderGenerationActivityWithToken(Landroid/webkit/WebView;Lais/tee/data/model/WebAiService;ZLkotlin/jvm/functions/Function1;)V

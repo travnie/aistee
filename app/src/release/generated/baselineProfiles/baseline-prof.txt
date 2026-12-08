@@ -22692,3 +22692,10 @@ SPLais/tee/ui/screens/WebActivityPollGate$Ticket;->setFinished$app(Z)V
 SPLais/tee/ui/screens/WebChatObservationPolicyKt;->routineActivityResultIsCurrent(IIZLjava/lang/String;Ljava/lang/String;)Z
 SPLais/tee/ui/screens/WebChatScreenKt;->WebChatScreen$probeServiceActivity(Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lais/tee/ui/screens/WebActivityPollGate;Lkotlinx/coroutines/CoroutineScope;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/State;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lais/tee/data/model/WebAiService;)V
 SPLais/tee/ui/screens/WebChatScreenKt;->access$WebChatScreen$probeServiceActivity(Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lais/tee/ui/screens/WebActivityPollGate;Lkotlinx/coroutines/CoroutineScope;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/MutableState;Landroidx/compose/runtime/State;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Landroidx/compose/runtime/snapshots/SnapshotStateMap;Lais/tee/data/model/WebAiService;)V
+PLais/tee/ui/screens/WebActivityPollGate$Ticket;->getDetached$app()Z
+SPLais/tee/web/GenerationProbeResult;-><clinit>()V
+SPLais/tee/web/GenerationProbeResult;-><init>(Lais/tee/data/model/WebChatGenerationObservation;Ljava/lang/Long;)V
+SPLais/tee/web/GenerationProbeResult;->getCompletionSeq()Ljava/lang/Long;
+SPLais/tee/web/GenerationProbeResult;->getObservation()Lais/tee/data/model/WebChatGenerationObservation;
+SPLais/tee/web/ProviderWebActivityKt;->parseGenerationProbeResult(Ljava/lang/String;)Lais/tee/web/GenerationProbeResult;
+SPLais/tee/web/ProviderWebActivityKt;->probeProviderGenerationActivityWithToken(Landroid/webkit/WebView;Lais/tee/data/model/WebAiService;ZLkotlin/jvm/functions/Function1;)V
