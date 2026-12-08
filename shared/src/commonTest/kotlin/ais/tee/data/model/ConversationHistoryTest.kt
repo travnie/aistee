@@ -258,10 +258,12 @@ class ConversationHistoryTest {
             ModelChatMessage(id = "u1", sender = CHAT_ROLE_USER, text = "old"),
             ModelChatMessage(id = "a1", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT, text = "small"),
             ModelChatMessage(id = "u2", sender = CHAT_ROLE_USER, text = "new"),
-            ModelChatMessage(id = "a2", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT, text = "x".repeat(200)),
+            ModelChatMessage(id = "a2", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = "x".repeat(200), providerReplayState = "opaque"),
         )
         assertEquals(listOf("next"), buildBoundedProviderTextTurns(
             "next", history, AiProvider.CHATGPT, maxHistoryCharacters = 100,
+            replayStateValidator = { error("Oversized visible text needs no replay validation") },
         ).map { it.text })
     }
 

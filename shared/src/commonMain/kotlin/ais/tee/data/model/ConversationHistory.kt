@@ -102,6 +102,9 @@ fun buildBoundedProviderTextTurns(
             remainingCharacters -= segmentCost
             remainingTurns--
         } else if (message.isReplayableAssistantFor(provider)) {
+            val visibleCost = message.text.length.toLong() + MESSAGE_OVERHEAD_CHARACTERS
+            // A complete group also needs a user turn. Avoid parsing state if visible text cannot fit.
+            if (pendingCost + visibleCost + MESSAGE_OVERHEAD_CHARACTERS > remainingCharacters) break
             val replayState = message.providerReplayState
                 .takeIf { replayStateModelName == null || message.modelName == replayStateModelName }
                 ?.takeIf { state -> replayStateValidator?.invoke(state) != false }
