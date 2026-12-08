@@ -52,6 +52,7 @@ import ais.tee.data.tokenizer.TokenArenaTokenMeasurement
 import ais.tee.data.tokenizer.TokenArenaVariant
 import ais.tee.data.tokenizer.chatContextWarning
 import ais.tee.data.tokenizer.knownChatContextWindowTokens
+import ais.tee.data.tokenizer.knownChatMaxInputTokens
 import ais.tee.data.tokenizer.measureForArena
 import ais.tee.data.tokenizer.planChatContextBudget
 import ais.tee.data.tokenizer.providerPreflightRequest
@@ -2229,6 +2230,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     systemInstruction = systemPrompt,
                     history = history,
                     toolSchema = toolSchema,
+                    maxInputTokens = knownChatMaxInputTokens(provider, model),
                 ),
             )
         }

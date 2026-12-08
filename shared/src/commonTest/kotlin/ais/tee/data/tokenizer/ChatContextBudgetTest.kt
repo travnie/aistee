@@ -21,6 +21,10 @@ class ChatContextBudgetTest {
         for (model in AiProvider.CHATGPT.availableModels) {
             assertEquals(1_050_000, knownChatContextWindowTokens(AiProvider.CHATGPT, model))
         }
+        for (model in listOf("gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna")) {
+            assertEquals(922_000, knownChatMaxInputTokens(AiProvider.CHATGPT, model))
+        }
+        assertNull(knownChatMaxInputTokens(AiProvider.CHATGPT, "gpt-5.5"))
         assertNull(knownChatContextWindowTokens(AiProvider.CHATGPT, "unknown-model"))
         assertNull(knownChatContextWindowTokens(AiProvider.ALL, "all"))
     }
@@ -62,6 +66,30 @@ class ChatContextBudgetTest {
         assertEquals(listOf(10, 20, 40), budget.allowances.map { it.includedTokens })
         assertEquals(listOf("Profile and skills", "Selected tools", "Earlier messages"),
             budget.allowances.map { it.attachment.label })
+    }
+
+    @Test
+    fun independentInputLimitIncludesToolsAndDoesNotDoubleReserveOutput() {
+        val window = 1_050_000
+        val input = 922_000
+        val prompt = "p".repeat(input - 10)
+        val fits = planChatContextBudget(counter, window, prompt, null, emptyList(),
+            toolSchema = "t".repeat(10), maxInputTokens = input)
+        val over = planChatContextBudget(counter, window, prompt, null, emptyList(),
+            toolSchema = "t".repeat(11), maxInputTokens = input)
+        assertNull(chatContextWarning(fits))
+        assertEquals(10, over.allowances.single().includedTokens)
+        assertNotNull(chatContextWarning(over))
+        val oversizedPrompt = planChatContextBudget(counter, window, "p".repeat(input + 1),
+            null, emptyList(), maxInputTokens = input)
+        assertTrue(assertNotNull(chatContextWarning(oversizedPrompt)).promptExceedsWindow)
+    }
+
+    @Test
+    fun totalWindowStillLimitsInputWhenOutputReserveIsLarger() {
+        val budget = planChatContextBudget(counter, 100, "p".repeat(71), null, emptyList(),
+            reservedOutputTokens = 30, maxInputTokens = 90)
+        assertTrue(assertNotNull(chatContextWarning(budget)).promptExceedsWindow)
     }
 
     @Test
