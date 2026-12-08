@@ -233,3 +233,20 @@ internal fun probeProviderGenerationActivity(
         )
     }
 }
+
+internal fun acknowledgeGenerationCompletionScript(): String = """
+    (() => {
+        const tracker = window["$GENERATION_TRACKER_KEY"];
+        if (tracker) {
+            tracker.completed = false;
+            tracker.completedWhileSelected = false;
+        }
+    })();
+""".trimIndent()
+
+/** Clears the in-page completion latch once a native poll has accepted the completion. */
+internal fun acknowledgeProviderGenerationCompletion(webView: WebView, service: WebAiService) {
+    val pageUrl = webView.url ?: return
+    if (!providerUrlMatches(service, pageUrl)) return
+    webView.evaluateJavascript(acknowledgeGenerationCompletionScript(), null)
+}

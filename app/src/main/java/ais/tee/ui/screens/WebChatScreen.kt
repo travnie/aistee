@@ -91,6 +91,7 @@ import ais.tee.web.probeProviderDiagnostics
 import ais.tee.web.providerDiagnosticsHost
 import ais.tee.web.providerDiagnosticsPageHost
 import ais.tee.web.providerDiagnosticsDocumentMatches
+import ais.tee.web.acknowledgeProviderGenerationCompletion
 import ais.tee.web.applyProviderWebTweaks
 import ais.tee.web.applyStudioPromptToFocusedEditor
 import ais.tee.web.installProviderGenerationTracker
@@ -108,6 +109,7 @@ import kotlinx.coroutines.launch
 private val comfortableWebWidth = 720.dp
 private const val WEB_ACTIVITY_POLL_MS = 1_200L
 private const val LRU_GENERATION_PROBE_TIMEOUT_MS = 500L
+private const val ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS = 2_000L
 private const val RENDERER_INACTIVITY_CONFIRM_DELAY_MS = 500L
 
 internal fun studioPromptForWebChat(renderedInstructions: String): String? =
@@ -576,16 +578,29 @@ internal fun WebChatScreen(
     fun probeServiceActivity(service: WebAiService) {
         val webView = webViewMap[service] ?: return
         val ticket = activityPollGate.begin(webView) ?: return
+        drawerScope.launch {
+            delay(ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS)
+            activityPollGate.abandon(webView, ticket)
+        }
         val expectedRevision = documentRevisions[service] ?: 0
         val expectedUrl = webView.url
-        probeProviderGenerationActivity(webView, service) { observation ->
+        probeProviderGenerationActivity(webView, service, consumeCompletion = false) { observation ->
             if (!activityPollGate.finish(webView, ticket)) return@probeProviderGenerationActivity
             val mappedWebView = webViewMap[service]
-            // Reject stale same-renderer navigation callbacks. Eviction handling remains separate.
-            if (mappedWebView === webView && !webGenerationProbeDocumentMatches(
-                    expectedRevision, documentRevisions[service] ?: 0, expectedUrl, webView.url
+            // Reject stale results: navigation bumps the revision; eviction keeps it but skips the URL check.
+            if (!routineActivityResultIsCurrent(
+                    expectedRevision,
+                    documentRevisions[service] ?: 0,
+                    mappedWebView === webView,
+                    expectedUrl,
+                    webView.url
                 )
             ) return@probeProviderGenerationActivity
+            if (observation == WebChatGenerationObservation.COMPLETED ||
+                observation == WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
+            ) {
+                acknowledgeProviderGenerationCompletion(webView, service)
+            }
             val shouldApply = shouldApplyWebChatObservation(
                 observation = observation,
                 isLiveService = service in liveServices,

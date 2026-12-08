@@ -39,6 +39,22 @@ internal fun shouldProbeWebChatActivity(
 ): Boolean = trackingSupported &&
     (isSelected || pollTick % INACTIVE_WEB_ACTIVITY_POLL_EVERY == 0)
 
+/**
+ * A routine poll result is current only while the document is unchanged. An evicted (no longer
+ * mapped) WebView keeps its revision, so the URL check is skipped for destroyed views.
+ */
+internal fun routineActivityResultIsCurrent(
+    expectedRevision: Int,
+    currentRevision: Int,
+    stillMapped: Boolean,
+    expectedUrl: String?,
+    currentUrl: String?
+): Boolean {
+    if (expectedRevision != currentRevision) return false
+    if (!stillMapped) return true
+    return webGenerationProbeDocumentMatches(expectedRevision, currentRevision, expectedUrl, currentUrl)
+}
+
 internal fun shouldApplyPendingDesktopMode(
     observation: WebChatGenerationObservation,
     trackingSupported: Boolean,
@@ -75,6 +91,14 @@ internal class WebActivityPollGate<T : Any> {
         }
         ticket.finished = true
         return true
+    }
+
+    /** Expires a ticket whose probe never called back; a newer pending ticket is left alone. */
+    fun abandon(renderer: T, ticket: Ticket) {
+        if (pending[renderer] === ticket) {
+            pending.remove(renderer)
+        }
+        ticket.finished = true
     }
 
     // Ordinary eviction can still deliver a completion badge; do not retain the renderer.
