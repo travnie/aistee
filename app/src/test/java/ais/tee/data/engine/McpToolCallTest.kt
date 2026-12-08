@@ -67,7 +67,7 @@ class McpToolCallTest {
         var allowed = true
         val review = requireNotNull(McpToolCallReview.prepareForChat(
             CALL_ENDPOINT, toolCallCatalog(CALL_ENDPOINT), name, CALL_ARGUMENTS,
-            dispatchAllowed = { allowed },
+            dispatchAllowed = { allowed }, dispatchGate = Any(),
         ))
         assertTrue(review.approveOnce())
         var requests = 0

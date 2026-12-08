@@ -178,7 +178,8 @@ internal suspend fun executeNativeChatSend(
             provider = provider,
             model = response.modelName?.takeIf { it.isNotBlank() } ?: model,
             message = response,
-            toolReceipts = providerReceipts.toList(),
+            toolReceipts = if (request.openAiToolRequestScope != null && !response.isError)
+                providerReceipts.map { it.confirmMcpDelivery() } else providerReceipts.toList(),
         ).also(onResponse)
     }
 

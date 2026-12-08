@@ -231,6 +231,12 @@ internal fun buildClaudeMetadataHttpClient(baseClient: OkHttpClient): OkHttpClie
         .callTimeout(CLAUDE_METADATA_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
+internal fun buildScopedOpenAiHttpClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
+    .retryOnConnectionFailure(false)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .build()
+
 class AiChatService(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -292,6 +298,12 @@ class AiChatService(
         .callTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .readTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
+    private val scopedOpenAiHttpClient by lazy {
+        buildScopedOpenAiHttpClient(httpClient)
+    }
+    private val scopedOpenAiFlexHttpClient by lazy {
+        buildScopedOpenAiHttpClient(openAiFlexHttpClient)
+    }
     private val claudeMetadataHttpClient: OkHttpClient = buildClaudeMetadataHttpClient(httpClient)
     // Lazy: this service is built at app start; most installs never configure a custom endpoint.
     private val customEndpointHttpClient: OkHttpClient by lazy { buildCustomEndpointHttpClient(httpClient) }
@@ -1306,7 +1318,7 @@ class AiChatService(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (e: Exception) {
+            } catch (e: Exception) { // skipcq: KT-W1064 - Provider boundary; cancellation rethrown above.
                 currentCoroutineContext().ensureActive()
                 val latency = System.currentTimeMillis() - startTime
                 val errorDetails = e.localizedMessage ?: e.message ?: "Unknown error"
@@ -1850,18 +1862,25 @@ class AiChatService(
                 input = JsonArray(input),
                 apiProcessingMode = apiProcessingMode,
             )
-            val requestPayload = JsonObject(basePayload + ("tools" to toolDefinitions))
+            val requestPayload = JsonObject(basePayload + ("tools" to toolDefinitions)).toString()
+            val requestBody = if (requestScope != null) oneShotMcpBody(requestPayload)
+                else requestPayload.toRequestBody(JSON_MEDIA_TYPE.toMediaType())
             val request = Request.Builder()
                 .url(url)
                 .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
                 .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-                .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+                .post(requestBody)
                 .build()
 
             val responseBody = executeCancellableJson(
                 request,
                 "Empty response from OpenAI server",
-                client = if (apiProcessingMode == ApiProcessingMode.FLEX) openAiFlexHttpClient else httpClient,
+                client = when {
+                    requestScope != null && apiProcessingMode == ApiProcessingMode.FLEX -> scopedOpenAiFlexHttpClient
+                    requestScope != null -> scopedOpenAiHttpClient
+                    apiProcessingMode == ApiProcessingMode.FLEX -> openAiFlexHttpClient
+                    else -> httpClient
+                },
                 requestScope = requestScope,
             )
             if (requestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()

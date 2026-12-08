@@ -5,25 +5,37 @@ import ais.tee.data.model.AiProvider
 /** Output space kept free when checking whether a native chat request fits the context window. */
 const val CHAT_CONTEXT_OUTPUT_RESERVE_TOKENS = 4_096
 
-/**
- * Input context windows that are published for the model IDs in the catalog. Models missing here
- * get no context warning: the budget is never computed against a guessed window.
- */
-private val knownContextWindows: Map<AiProvider, Map<String, Int>> = mapOf(
+private data class ModelContextLimits(val window: Int, val maxInput: Int? = null)
+
+private val gpt56Limits = ModelContextLimits(window = 1_050_000, maxInput = 922_000)
+
+/** Published direct API limits; unknown models get no guessed warning. */
+private val knownContextWindows: Map<AiProvider, Map<String, ModelContextLimits>> = mapOf(
+    // https://developers.openai.com/api/docs/models — direct API model cards, not account plans.
+    AiProvider.CHATGPT to mapOf(
+        "gpt-5.6" to gpt56Limits,
+        "gpt-5.6-sol" to gpt56Limits,
+        "gpt-5.6-terra" to gpt56Limits,
+        "gpt-5.6-luna" to gpt56Limits,
+        "gpt-5.5" to ModelContextLimits(1_050_000),
+    ),
     AiProvider.CLAUDE to mapOf(
-        "claude-sonnet-5" to 1_000_000,
-        "claude-fable-5" to 1_000_000,
-        "claude-opus-5" to 1_000_000,
-        "claude-haiku-4-5-20251001" to 200_000,
+        "claude-sonnet-5" to ModelContextLimits(1_000_000),
+        "claude-fable-5" to ModelContextLimits(1_000_000),
+        "claude-opus-5" to ModelContextLimits(1_000_000),
+        "claude-haiku-4-5-20251001" to ModelContextLimits(200_000),
     ),
 )
 
 fun knownChatContextWindowTokens(provider: AiProvider, model: String): Int? =
-    knownContextWindows[provider]?.get(model.trim())
+    knownContextWindows[provider]?.get(model.trim())?.window
+
+fun knownChatMaxInputTokens(provider: AiProvider, model: String): Int? =
+    knownContextWindows[provider]?.get(model.trim())?.maxInput
 
 /**
  * Pre-send budget for what a native chat request carries besides the new prompt: the system
- * instruction (profile and enabled skills) and the earlier turns, in that order.
+ * instruction (profile and enabled skills), selected tool schemas and the earlier turns.
  */
 fun planChatContextBudget(
     counter: TokenCounter,
@@ -32,18 +44,27 @@ fun planChatContextBudget(
     systemInstruction: String?,
     history: List<String>,
     reservedOutputTokens: Int = CHAT_CONTEXT_OUTPUT_RESERVE_TOKENS,
+    toolSchema: String? = null,
+    maxInputTokens: Int? = null,
 ): AttachmentTokenBudget {
     val sources = buildList {
         systemInstruction?.takeIf(String::isNotBlank)?.let {
             add(AttachmentTokens("Profile and skills", counter.count(it)))
         }
+        toolSchema?.takeIf(String::isNotBlank)?.let {
+            add(AttachmentTokens("Selected tools", counter.count(it)))
+        }
         if (history.isNotEmpty()) {
             add(AttachmentTokens("Earlier messages", history.sumOf { counter.count(it).toLong() }.toSaturatedInt()))
         }
     }
+    // Independent input ceiling; reserve output only once.
+    val effectiveWindow = maxInputTokens?.let {
+        minOf(contextTokens, (it.coerceAtLeast(0).toLong() + reservedOutputTokens.coerceAtLeast(0)).toSaturatedInt())
+    } ?: contextTokens
     return planAttachmentTokenBudget(
         encodingLabel = counter.encodingLabel,
-        contextTokens = contextTokens,
+        contextTokens = effectiveWindow,
         promptTokens = counter.count(prompt),
         reservedOutputTokens = reservedOutputTokens,
         attachments = sources,

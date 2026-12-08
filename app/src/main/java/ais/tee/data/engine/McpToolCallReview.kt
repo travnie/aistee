@@ -42,7 +42,7 @@ internal class McpToolCallReview private constructor(
 
         /** Native calls require a live scope check and transport-bound discovery. */
         fun prepareForChat(endpoint: String, catalog: McpToolCatalog, nativeName: String,
-                           arguments: String, dispatchAllowed: () -> Boolean, dispatchGate: Any = Any()): McpToolCallReview? {
+                           arguments: String, dispatchAllowed: () -> Boolean, dispatchGate: Any): McpToolCallReview? {
             if (catalog.discoveryEndpoint == null) return null
             return prepareGuarded(endpoint, catalog, nativeName, arguments, 0, dispatchGate, dispatchAllowed)
         }

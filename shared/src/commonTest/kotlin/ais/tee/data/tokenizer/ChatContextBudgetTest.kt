@@ -4,6 +4,7 @@ import ais.tee.data.model.AiProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ChatContextBudgetTest {
@@ -17,7 +18,16 @@ class ChatContextBudgetTest {
     fun onlyPublishedWindowsAreKnown() {
         assertEquals(200_000, knownChatContextWindowTokens(AiProvider.CLAUDE, "claude-haiku-4-5-20251001"))
         assertEquals(1_000_000, knownChatContextWindowTokens(AiProvider.CLAUDE, "claude-sonnet-5"))
-        assertNull(knownChatContextWindowTokens(AiProvider.CHATGPT, "gpt-5.6"))
+        for (model in AiProvider.CHATGPT.availableModels) {
+            assertEquals(1_050_000, knownChatContextWindowTokens(AiProvider.CHATGPT, model))
+        }
+        for (model in AiProvider.CHATGPT.availableModels.filter { it.startsWith("gpt-5.6") }) {
+            assertEquals(922_000, knownChatMaxInputTokens(AiProvider.CHATGPT, model))
+        }
+        // Official Sol snapshot and catalog alias share the same documented limit.
+        assertEquals(922_000, knownChatMaxInputTokens(AiProvider.CHATGPT, "gpt-5.6-sol"))
+        assertNull(knownChatMaxInputTokens(AiProvider.CHATGPT, "gpt-5.5"))
+        assertNull(knownChatContextWindowTokens(AiProvider.CHATGPT, "unknown-model"))
         assertNull(knownChatContextWindowTokens(AiProvider.ALL, "all"))
     }
 
@@ -46,6 +56,42 @@ class ChatContextBudgetTest {
             "The model can read about 70% of this chat's context (counted with test, not the provider's own count).",
             warning.message,
         )
+    }
+
+    @Test
+    fun selectedToolsConsumeInputBudgetBeforeHistory() {
+        val budget = planChatContextBudget(
+            counter, 100, "p".repeat(10), "s".repeat(10), listOf("h".repeat(50)),
+            reservedOutputTokens = 20, toolSchema = "t".repeat(20),
+        )
+        assertEquals(87, assertNotNull(chatContextWarning(budget)).readablePercent)
+        assertEquals(listOf(10, 20, 40), budget.allowances.map { it.includedTokens })
+        assertEquals(listOf("Profile and skills", "Selected tools", "Earlier messages"),
+            budget.allowances.map { it.attachment.label })
+    }
+
+    @Test
+    fun independentInputLimitIncludesToolsAndDoesNotDoubleReserveOutput() {
+        val window = 1_050_000
+        val input = 922_000
+        val prompt = "p".repeat(input - 10)
+        val fits = planChatContextBudget(counter, window, prompt, null, emptyList(),
+            toolSchema = "t".repeat(10), maxInputTokens = input)
+        val over = planChatContextBudget(counter, window, prompt, null, emptyList(),
+            toolSchema = "t".repeat(11), maxInputTokens = input)
+        assertNull(chatContextWarning(fits))
+        assertEquals(10, over.allowances.single().includedTokens)
+        assertNotNull(chatContextWarning(over))
+        val oversizedPrompt = planChatContextBudget(counter, window, "p".repeat(input + 1),
+            null, emptyList(), maxInputTokens = input)
+        assertTrue(assertNotNull(chatContextWarning(oversizedPrompt)).promptExceedsWindow)
+    }
+
+    @Test
+    fun totalWindowStillLimitsInputWhenOutputReserveIsLarger() {
+        val budget = planChatContextBudget(counter, 100, "p".repeat(71), null, emptyList(),
+            reservedOutputTokens = 30, maxInputTokens = 90)
+        assertTrue(assertNotNull(chatContextWarning(budget)).promptExceedsWindow)
     }
 
     @Test
