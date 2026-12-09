@@ -25,7 +25,7 @@ class ChatMarkdownExportTest {
         assertEquals(answer, chat.turns[1].text)
         assertEquals(listOf(url), chat.turns[1].sourceUrls)
         assertNull(parseChatMarkdown(exported.replace("Question\n```", "Question\n~~~")).chat)
-        val plainPrompt = "texttext\nQuestion"
+        val plainPrompt = "plainxx\nQuestion"
         assertEquals(prompt.length, plainPrompt.length)
         assertNull(parseChatMarkdown(exported.replace(prompt, plainPrompt)).chat)
     }
