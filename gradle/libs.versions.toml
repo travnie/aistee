@@ -1,8 +1,8 @@
 [versions]
 agp = "9.5.3"
-# Ahead of CodeQL on purpose: bundle 2.27.6 extracts only Kotlin < 2.4.30, so java-kotlin
-# analysis fails until a newer bundle lands. Keep compiler plugins aligned.
-kotlin = "2.5.0"
+# CodeQL 2.27.6 extracts Kotlin < 2.4.30. Keep compiler plugins aligned;
+# re-enable Kotlin 2.5 when the security extractor supports it.
+kotlin = "2.4.21"
 coreKtx = "1.19.1"
 lifecycleRuntimeKtx = "2.11.0"
 activityCompose = "1.13.0"
