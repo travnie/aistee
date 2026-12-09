@@ -21,7 +21,9 @@ fun openAiCitationAuthority(raw: String): String? {
 fun safeOpenAiCitationUrl(raw: String): String? {
     val authority = openAiCitationAuthority(raw) ?: return null
     if (BAD_PERCENT_ESCAPE.containsMatchIn(raw)) return null
-    return raw.takeIf { validCitationAuthority(authority) }
+    if (!validCitationAuthority(authority)) return null
+    // Android intent scheme matching is case-sensitive.
+    return raw.substringBefore(":").lowercase() + raw.substring(raw.indexOf(':'))
 }
 
 private fun validCitationAuthority(authority: String): Boolean {

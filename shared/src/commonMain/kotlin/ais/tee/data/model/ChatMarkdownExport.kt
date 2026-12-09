@@ -52,7 +52,7 @@ fun renderChatMarkdown(
         val sources = exportedCitationPrefix(message.exportCitationUrls())
         if (message.text.length > output.remainingUtf8Bytes) return null
         // v2 separates source display and synthetic fence repair from original message bytes.
-        val closingFence = if (sources.isNotEmpty()) danglingChatFence(message.text)?.let { "\n$it" }.orEmpty() else ""
+        val closingFence = if (cited) danglingChatFence(message.text)?.let { "\n$it" }.orEmpty() else ""
         val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes, sources, closingFence, cited) ?: return null
         if (!output.append(frameStart)) return null
         if (!output.append("## ${message.markdownHeading()}\n\n")) return null

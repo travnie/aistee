@@ -20214,3 +20214,7 @@ SPLais/tee/data/model/OpenAiCitation$$serializer;-><clinit>()V
 SPLais/tee/data/model/OpenAiCitation$$serializer;-><init>()V
 SPLais/tee/data/model/OpenAiCitation$$serializer;->getDescriptor()Lkotlinx/serialization/descriptors/SerialDescriptor;
 SPLais/tee/data/model/ProviderRuntimeCapabilitiesKt;-><clinit>()V
+SPLais/tee/data/model/ModelChatMessage;-><init>(ILjava/lang/String;Ljava/lang/String;Lais/tee/data/model/AiProvider;Ljava/lang/String;Ljava/lang/String;JZZZZZLjava/lang/Long;Lais/tee/data/model/ProviderUsage;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Lkotlinx/serialization/internal/SerializationConstructorMarker;)V
+SPLais/tee/data/model/ModelChatMessage;-><init>(Ljava/lang/String;Ljava/lang/String;Lais/tee/data/model/AiProvider;Ljava/lang/String;Ljava/lang/String;JZZZZZLjava/lang/Long;Lais/tee/data/model/ProviderUsage;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+SPLais/tee/data/model/ModelChatMessage;-><init>(Ljava/lang/String;Ljava/lang/String;Lais/tee/data/model/AiProvider;Ljava/lang/String;Ljava/lang/String;JZZZZZLjava/lang/Long;Lais/tee/data/model/ProviderUsage;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+SPLais/tee/data/model/ModelChatMessage;->_childSerializers$_anonymous_$5()Lkotlinx/serialization/KSerializer;

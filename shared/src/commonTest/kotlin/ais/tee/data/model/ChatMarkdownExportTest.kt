@@ -9,6 +9,28 @@ import kotlin.test.assertTrue
 
 class ChatMarkdownExportTest {
     @Test
+    fun earlierUncitedFenceClosesBeforeLaterSources() {
+        val prompt = "```text\nQuestion"
+        val answer = "Answer"
+        val url = "https://example.com/"
+        val messages = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = prompt),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, text = answer,
+                isImported = true, importedSourceUrls = listOf(url)),
+        )
+        val exported = assertNotNull(renderChatMarkdown(messages))
+        assertTrue(exported.contains("Question\n```\n<!-- llmbench-message-end -->"))
+        val chat = assertNotNull(parseChatMarkdown(exported).chat)
+        assertEquals(prompt, chat.turns[0].text)
+        assertEquals(answer, chat.turns[1].text)
+        assertEquals(listOf(url), chat.turns[1].sourceUrls)
+        assertNull(parseChatMarkdown(exported.replace("Question\n```", "Question\n~~~")).chat)
+        val plainPrompt = "texttext\nQuestion"
+        assertEquals(prompt.length, plainPrompt.length)
+        assertNull(parseChatMarkdown(exported.replace(prompt, plainPrompt)).chat)
+    }
+
+    @Test
     fun citedDanglingFenceKeepsLinksAndFollowingTurn() {
         val answer = "Claim.\n\n```kotlin\nval x = 1"
         val url = "https://example.com/?x=1&amp;y=2"

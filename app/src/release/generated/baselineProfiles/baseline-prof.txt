@@ -22715,3 +22715,16 @@ SPLais/tee/ui/screens/ChatMarkdownContentKt;->rememberChatMarkdown(Ljava/lang/St
 SPLais/tee/ui/screens/MarkdownRenderKey;-><init>(Ljava/lang/String;Ljava/util/List;)V
 SPLais/tee/ui/screens/MarkdownRenderKey;->equals(Ljava/lang/Object;)Z
 SPLais/tee/ui/screens/MarkdownRenderKey;->hashCode()I
+PLais/tee/data/model/ChatFrameMetadata;-><init>(Ljava/lang/String;III)V
+PLais/tee/data/model/ChatFrameMetadata;-><init>(Ljava/lang/String;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+PLais/tee/data/model/ChatFrameMetadata;->getCloseUtf8Bytes()I
+PLais/tee/data/model/ChatFrameMetadata;->getSourceUtf8Bytes()I
+PLais/tee/data/model/ChatMarkdownParser;-><init>(Ljava/lang/String;II)V
+PLais/tee/data/model/ChatMarkdownParser;->parseSources(Lais/tee/data/model/ChatFrameMetadata;)Ljava/util/List;
+PLais/tee/data/model/ImportedChatMarkdownTurn;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+PLais/tee/data/model/ImportedChatMarkdownTurn;->getSourceUrls()Ljava/util/List;
+PLais/tee/data/model/ModelChatMessage;->getImportedSourceUrls()Ljava/util/List;
+SPLais/tee/data/model/ModelChatMessage;-><init>(ILjava/lang/String;Ljava/lang/String;Lais/tee/data/model/AiProvider;Ljava/lang/String;Ljava/lang/String;JZZZZZLjava/lang/Long;Lais/tee/data/model/ProviderUsage;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Lkotlinx/serialization/internal/SerializationConstructorMarker;)V
+SPLais/tee/data/model/ModelChatMessage;-><init>(Ljava/lang/String;Ljava/lang/String;Lais/tee/data/model/AiProvider;Ljava/lang/String;Ljava/lang/String;JZZZZZLjava/lang/Long;Lais/tee/data/model/ProviderUsage;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+SPLais/tee/data/model/ModelChatMessage;-><init>(Ljava/lang/String;Ljava/lang/String;Lais/tee/data/model/AiProvider;Ljava/lang/String;Ljava/lang/String;JZZZZZLjava/lang/Long;Lais/tee/data/model/ProviderUsage;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+SPLais/tee/data/model/ModelChatMessage;->_childSerializers$_anonymous_$5()Lkotlinx/serialization/KSerializer;

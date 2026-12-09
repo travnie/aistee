@@ -1,5 +1,7 @@
 package ais.tee.data.model
 
+import ais.tee.data.document.danglingChatFence
+
 /** One user-visible turn recovered from a canonical Aistee chat Markdown export. */
 data class ImportedChatMarkdownTurn(
     val role: String,
@@ -80,7 +82,8 @@ private class ChatMarkdownParser(
         val body = parseBody(metadata.bodyUtf8Bytes) ?: return null
         if (metadata.closeUtf8Bytes > 0) {
             val closer = parseBody(metadata.closeUtf8Bytes) ?: return null
-            if (sources.isEmpty() || !validExportFenceCloser(closer)) return fail("Invalid exported fence repair.")
+            val expected = danglingChatFence(body)?.let { "\n$it" }
+            if (closer != expected) return fail("Invalid exported fence repair.")
         }
         if (!consume("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) {
             return fail("Chat message framing does not match its declared body length.")
@@ -112,7 +115,7 @@ private class ChatMarkdownParser(
             ?: return fail("Invalid chat source length.")
         val closeBytes = readUntil("$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n")?.toIntOrNull()?.takeIf { it in 0..MAX_EXPORT_CLOSE_BYTES }
             ?: return fail("Invalid chat fence repair length.")
-        if (role != CHAT_ROLE_ASSISTANT && (sourceBytes != 0 || closeBytes != 0)) {
+        if (role != CHAT_ROLE_ASSISTANT && sourceBytes != 0) {
             return fail("Only assistant turns can contain exported sources.")
         }
         return ChatFrameMetadata(role, bodyUtf8Bytes, sourceBytes, closeBytes)
@@ -183,6 +186,3 @@ private fun invalidChatMarkdown(message: String): ChatMarkdownImportResult = Cha
     error = message
 )
 
-private fun validExportFenceCloser(value: String): Boolean =
-    value.length >= 4 && value[0] == '\n' && value[1] in "`~" &&
-        (1 until value.length).all { value[it] == value[1] }

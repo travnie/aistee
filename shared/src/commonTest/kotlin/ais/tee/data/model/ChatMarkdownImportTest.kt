@@ -37,7 +37,9 @@ class ChatMarkdownImportTest {
         assertEquals(body, chat.turns[1].text)
         assertEquals(listOf(url), chat.turns[1].sourceUrls)
         assertNull(parseChatMarkdown(exported.replace(url, "https://user@example.com/")).chat)
-        assertNull(parseChatMarkdown(exported.replace("sources=0", "sources=1")).chat)
+        val declared = "sources=${exportedCitationPrefix(listOf(url)).encodeToByteArray().size}"
+        assertTrue(declared in exported)
+        assertNull(parseChatMarkdown(exported.replace(declared, "sources=1")).chat)
     }
 
     @Test
