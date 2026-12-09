@@ -1,5 +1,7 @@
 package ais.tee.data.model
 
+import ais.tee.data.document.ChatMarkdownBlock
+import ais.tee.data.document.parseChatMarkdown as parseMessageMarkdown
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -8,6 +10,29 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatMarkdownExportTest {
+    @Test
+    fun citedDanglingFenceKeepsLinksAndFollowingTurn() {
+        val answer = "Claim.\n\n```kotlin\nval x = 1"
+        val url = "https://example.com/?x=1&amp;y=2"
+        val messages = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "Question"),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = answer, openAiCitations = listOf(
+                    OpenAiCitation(0, 5, "Safe", url, absoluteEndIndex = 6),
+                )),
+            ModelChatMessage(id = "u2", sender = CHAT_ROLE_USER, text = "Next"),
+        )
+        val exported = assertNotNull(renderChatMarkdown(messages))
+        assertTrue(exported.contains("[Source 1](<https://example.com/?x=1&amp;amp;y=2>)"))
+        assertTrue(exported.contains("val x = 1\n```\n<!-- llmbench-message-end -->"))
+        val imported = assertNotNull(parseChatMarkdown(exported).chat)
+        assertEquals(3, imported.turns.size)
+        assertTrue(imported.turns[1].text.endsWith(answer))
+        assertEquals("Next", imported.turns[2].text)
+        val blocks = assertNotNull(parseMessageMarkdown(imported.turns[1].text))
+        assertEquals(url, (blocks.first() as ChatMarkdownBlock.Paragraph).spans.first { it.link != null }.link)
+    }
+
     @Test
     fun exportRetainsValidatedCitationLinksAndFrameLength() {
         val messages = listOf(

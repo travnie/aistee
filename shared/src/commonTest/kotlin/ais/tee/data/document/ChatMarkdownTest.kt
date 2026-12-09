@@ -4,8 +4,29 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 
 class ChatMarkdownTest {
+    @Test
+    fun plainTextCitationsUseExactOffsetsAndRejectNonWebLinks() {
+        val text = "First. Second."
+        val block = assertIs<ChatMarkdownBlock.Paragraph>(assertNotNull(parseChatMarkdown(text, listOf(
+            6 to "https://example.com/",
+            14 to "javascript:alert(1)",
+        ))).single())
+        assertEquals("First. [1] Second.", block.spans.joinToString("") { it.text })
+        assertEquals(listOf("https://example.com/"), block.spans.mapNotNull { it.link })
+    }
+
+    @Test
+    fun compositeCitationsAreLabeledWithoutChangingCode() {
+        val text = "```kotlin\nval a = 1\n```"
+        val blocks = assertNotNull(parseChatMarkdown(text, listOf(text.length to "https://example.com/")))
+        assertEquals(ChatMarkdownBlock.CodeBlock("kotlin", "val a = 1"), blocks.first())
+        val sources = assertIs<ChatMarkdownBlock.Paragraph>(blocks.last())
+        assertEquals("Sources: [1]", sources.spans.joinToString("") { it.text })
+    }
+
     @Test
     fun citationsKeepMarkdownAndStayWithTheirBlocks() {
         val first = "Some **bold** text."
