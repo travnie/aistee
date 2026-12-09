@@ -66,6 +66,8 @@ A future move to Gemini Interactions can still be evaluated, but only with an ex
 
 ### OpenAI
 
+**Native Web Search (direct API key).** Chat actions → Send with Web Search. Explicit one-shot opt-in on documented models; normal sends unchanged. Search uses visible bounded chat history and the selected profile, without opaque replay, active-skill declarations, Bench tools or MCP. Public search queries may derive from chat context; API billing applies. No offline queue, account-plan route, compare, simulation or automatic retry. Over-budget requests stay unsent. Completed URL citations receive clickable inline markers; cited answers use plain text to preserve annotation offsets. Markdown-aware citations and real-device/provider verification remain follow-up work.
+
 The Responses API remains client-managed and stateless with `store=false`. Aistee requests `reasoning.encrypted_content`, retains the complete ordered `response.output` array as ephemeral provider replay state, and sends those output items back between the matching user turns on the next request. This preserves encrypted reasoning items without exposing or rewriting their contents.
 
 OpenAI replay state follows the same privacy and bounding rules as Gemini state: it is transient, provider/model-scoped, charged against the history budget only when valid and replayable, and falls back to visible assistant text after a model switch or malformed state. Streaming captures the final output array from `response.completed`, where the complete Response object is available.

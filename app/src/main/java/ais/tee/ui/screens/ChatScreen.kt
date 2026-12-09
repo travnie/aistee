@@ -44,6 +44,7 @@ import ais.tee.ui.viewmodel.NavigationTab
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
 import ais.tee.ui.viewmodel.nativeMcpChatEligible
+import ais.tee.ui.viewmodel.openAiWebSearchEligible
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -873,6 +874,23 @@ private fun NativeChatDetailPane(
                                     expanded = showChatActionsMenu,
                                     onDismissRequest = { showChatActionsMenu = false },
                                 ) {
+                                    if (openAiWebSearchEligible(uiState)) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text("Send with Web Search")
+                                                    Text("OpenAI API billed · chat context may inform public searches · local tools off",
+                                                        style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            },
+                                            enabled = promptInput.isNotBlank() && !uiState.isChatGenerating,
+                                            onClick = {
+                                                showChatActionsMenu = false
+                                                viewModel.sendChatMessage(promptInput, useOpenAiWebSearch = true)
+                                            },
+                                            modifier = Modifier.testTag("btn_send_web_search"),
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Starred messages (${starredMessages.size})") },
                                         leadingIcon = {
@@ -2050,7 +2068,14 @@ fun ChatMessageItem(
                 // Expanded prompts can span screens, so the collapse control sits above the text.
                 if (isUser && isExpanded) promptActions()
                 SelectionContainer {
-                    if (markdownBlocks != null) {
+                    val citationText = remember(message.text, message.openAiCitations, textColor) {
+                        if (!isUser && message.provider == AiProvider.CHATGPT && message.isCompletedAssistantResponse()) {
+                            openAiCitedText(message.text, message.openAiCitations, textColor)
+                        } else null
+                    }
+                    if (citationText != null) {
+                        Text(citationText, style = MaterialTheme.typography.bodyMedium, color = textColor, lineHeight = 21.sp)
+                    } else if (markdownBlocks != null) {
                         ChatMarkdownContent(
                             markdown = markdownBlocks,
                             color = textColor,

@@ -140,6 +140,11 @@ private data class NativeChatSendPlan(
     val chatGptPlanClientId: String?,
 )
 
+internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
+    state.selectedChatProvider == AiProvider.CHATGPT &&
+        state.chatGptPlanClientId == null && state.apiKeyConfig.openAiKey.isNotBlank() &&
+        supportsOpenAiWebSearch(state.selectedChatModel)
+
 data class PendingChatContextWarning(
     val warning: ChatContextWarning,
     val prompt: String,
@@ -2501,7 +2506,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * "Send anyway"), a request that does not fit the model's known context window is held back
      * as [StudioUiState.pendingChatContextWarning] instead of being sent or queued.
      */
-    fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false): Boolean {
+    fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false, useOpenAiWebSearch: Boolean = false): Boolean {
         val trimmed = prompt.trim()
         val initialState = _uiState.value
         if (!initialState.isNativeConversationStoreReady) {
@@ -2510,6 +2515,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (trimmed.isBlank() || initialState.isChatGenerating) return false
         val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
+        if (useOpenAiWebSearch && (!openAiWebSearchEligible(initialState) ||
+                mcpSelection != null || !networkAvailability.isOnline.value || ignoreContextBudget)) {
+            showSnackbar("Web Search needs a supported OpenAI API-key model, an online connection and no MCP selection.")
+            return false
+        }
         if (mcpSelection != null && !networkAvailability.isOnline.value) {
             showSnackbar("MCP sends need an active connection and cannot be queued.")
             return false
@@ -2520,7 +2530,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             .orEmpty()
         // Incognito turns are never queued: the background job would persist the text.
         if (
-            mcpSelection == null && activeConversation != null &&
+            !useOpenAiWebSearch && mcpSelection == null && activeConversation != null &&
             !initialState.isActiveConversationIncognito &&
             shouldQueueNativeChatSend(
                 isOnline = networkAvailability.isOnline.value,
@@ -2573,16 +2583,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 isChatGenerating = true,
                 activeGeneratingProviders = emptySet(),
                 inputBudgetPreflight = null,
+                pendingChatContextWarning = null,
             )
         }
 
         chatGenerationJob = viewModelScope.launch {
             try {
-                val promptContext = prepareNativeChatPromptContext(_uiState.value) ?: return@launch
+                val promptContext = if (useOpenAiWebSearch) {
+                    NativeChatPromptContext(
+                        initialState.renderedInstructions.takeIf { initialState.includeSystemProfileInChat && it.isNotBlank() },
+                        initialState.mergedProfile.takeIf { initialState.includeSystemProfileInChat },
+                    )
+                } else prepareNativeChatPromptContext(_uiState.value) ?: return@launch
 
                 currentCoroutineContext().ensureActive()
                 if (generationId != activeChatGenerationId.get()) return@launch
-                if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
+                if (useOpenAiWebSearch) {
+                    if (nativeChatContextWarning(initialState, trimmed, promptContext.systemPrompt) != null) {
+                        showSnackbar("Web Search context exceeds the budget. Shorten it or start a new chat, then send again.")
+                        return@launch
+                    }
+                } else if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
                         mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val toolOrigin = _uiState.value
@@ -2594,14 +2615,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
                 // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                val skillTools = if (!useOpenAiWebSearch && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
                     NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
                         askActiveSkillPrompt(conversationId, skill, stage)
                     })
                 } else {
                     null
                 }
-                val localDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val localDefinitions = if (useOpenAiWebSearch) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
                 currentCoroutineContext().ensureActive()
                 val preparedTarget = _uiState.value
                 if (generationId != activeChatGenerationId.get() ||
@@ -2614,6 +2635,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     initialState.isActiveConversationIncognito != preparedTarget.isActiveConversationIncognito
                 ) {
                     showSnackbar("Chat or route changed. Send again.")
+                    return@launch
+                }
+                if (useOpenAiWebSearch && (!networkAvailability.isOnline.value ||
+                        (nativeMcpSessionDelegate.isInitialized() && nativeMcpChatSession.armedSelection() != null))) {
+                    showSnackbar("Web Search route changed. Send again.")
                     return@launch
                 }
                 val selectedNames = localDefinitions.map { it.name } + mcpSelection?.names.orEmpty()
@@ -2710,7 +2736,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         systemInstruction = promptContext.systemPrompt,
                         profile = promptContext.activeProfile,
                         conversationHistory = currentMessages,
-                        allowSingleProviderSimulationFallback = targetProvider != AiProvider.ALL && mcpSelection == null,
+                        allowSingleProviderSimulationFallback = !useOpenAiWebSearch && targetProvider != AiProvider.ALL && mcpSelection == null,
+                        useOpenAiWebSearch = useOpenAiWebSearch,
                         tools = toolDefinitions,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
                         openAiToolRequestScope = mcpRequestScope,

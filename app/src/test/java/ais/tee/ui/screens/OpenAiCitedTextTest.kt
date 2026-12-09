@@ -1,0 +1,31 @@
+package ais.tee.ui.screens
+
+import ais.tee.data.model.OpenAiCitation
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class OpenAiCitedTextTest {
+    @Test
+    fun insertsLinksWithoutChangingAnswer() {
+        val text = "First. Second."
+        val result = checkNotNull(openAiCitedText(text, listOf(
+            OpenAiCitation(0, 7, "Second", "https://example.org/", 1, 14),
+            OpenAiCitation(0, 6, "First", "https://example.com/", 0, 6),
+        ), Color.Blue))
+        assertEquals("First. [1] Second. [2]", result.text)
+        assertEquals(listOf("https://example.com/", "https://example.org/"),
+            result.getLinkAnnotations(0, result.length).map { (it.item as LinkAnnotation.Url).url })
+    }
+
+    @Test
+    fun rejectsUnsafeStoredLinksAndInvalidOffsets() {
+        assertNull(openAiCitedText("A😀B", listOf(
+            OpenAiCitation(0, 1, "Bad", "javascript:alert(1)", 0, 1),
+            OpenAiCitation(0, 2, "Split", "https://example.com/", 0, 2),
+            OpenAiCitation(0, 8, "Outside", "https://example.com/", 0, 8),
+        ), Color.Blue))
+    }
+}
