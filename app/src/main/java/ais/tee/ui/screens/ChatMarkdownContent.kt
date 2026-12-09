@@ -72,7 +72,8 @@ private const val CHAT_MARKDOWN_CACHE_ENTRIES = 128
 internal class ChatMarkdownRender(val blocks: List<ChatMarkdownBlock>, val math: Map<String, List<ChatMathRun>?>)
 
 // Parsed bubbles survive LazyColumn recycling, so scrolling a long chat does not re-parse.
-private val chatMarkdownCache = LruCache<String, ChatMarkdownRender>(CHAT_MARKDOWN_CACHE_ENTRIES)
+private data class MarkdownRenderKey(val message: String, val sourceLinks: List<Pair<Int, String>>)
+private val chatMarkdownCache = LruCache<MarkdownRenderKey, ChatMarkdownRender>(CHAT_MARKDOWN_CACHE_ENTRIES)
 
 internal fun chatMarkdownCacheKey(messageId: String, text: String): String =
     "$messageId:${text.length}:${text.hashCode()}"
@@ -81,8 +82,7 @@ internal fun chatMarkdownCacheKey(messageId: String, text: String): String =
 @Composable
 internal fun rememberChatMarkdown(messageId: String, text: String, sourceLinks: List<Pair<Int, String>> = emptyList()): ChatMarkdownRender? {
     val key = remember(messageId, text, sourceLinks) {
-        if (sourceLinks.isEmpty()) chatMarkdownCacheKey(messageId, text)
-        else "${chatMarkdownCacheKey(messageId, text)}:${sourceLinks.hashCode()}"
+        MarkdownRenderKey(chatMarkdownCacheKey(messageId, text), sourceLinks.toList())
     }
     val render by produceState(initialValue = chatMarkdownCache.get(key), key) {
         if (value == null) {

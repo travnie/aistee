@@ -2204,14 +2204,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         prompt: String,
         systemPrompt: String?,
         mcpSelection: NativeMcpChatSelection? = null,
+        visibleHistoryOnly: Boolean = false,
     ): ChatContextWarning? {
         val provider = state.selectedChatProvider
         if (provider == AiProvider.ALL ||
             (provider == AiProvider.CHATGPT && state.chatGptPlanClientId != null)) return null
         val window = knownChatContextWindowTokens(provider, state.selectedChatModel) ?: return null
-        val messages = state.chatMessages
         val model = state.selectedChatModel
         return withContext(Dispatchers.Default) {
+            val messages = if (visibleHistoryOnly) state.chatMessages.map { it.copy(providerReplayState = null) }
+                else state.chatMessages
             // Same bounded, provider-scoped turns the request replays, minus the new prompt.
             val history = buildBoundedProviderTextTurns(
                 prompt = prompt,
@@ -2526,7 +2528,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             state.renderedInstructions.takeIf { state.includeSystemProfileInChat && it.isNotBlank() },
             state.mergedProfile.takeIf { state.includeSystemProfileInChat },
         )
-        if (nativeChatContextWarning(state, prompt, context.systemPrompt) != null) {
+        if (nativeChatContextWarning(state, prompt, context.systemPrompt, visibleHistoryOnly = true) != null) {
             showSnackbar("Web Search context exceeds the budget. Shorten it or start a new chat, then send again.")
             return null
         }

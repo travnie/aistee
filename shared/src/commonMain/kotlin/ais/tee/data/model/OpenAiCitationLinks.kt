@@ -1,6 +1,8 @@
 package ais.tee.data.model
 
 const val MAX_OPENAI_CITATIONS = 64
+private val WEB_HOST = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+private val BAD_PERCENT_ESCAPE = Regex("%(?![0-9A-Fa-f]{2})")
 
 /** Stored links are untrusted after import. Only unambiguous web destinations, never credentials. */
 fun safeOpenAiCitationUrl(raw: String): String? {
@@ -11,17 +13,24 @@ fun safeOpenAiCitationUrl(raw: String): String? {
         else -> return null
     }
     val authority = raw.drop(schemeLength).takeWhile { it !in "/?#" }
-    if (authority.isBlank() || '@' in authority || '%' in authority) return null
+    // Provider URLs are normalized by HttpUrl before storage. Imported links must also
+    // have an unambiguous ASCII host and valid optional port; reject unsupported host syntax.
+    val host = authority.substringBefore(':').removeSuffix(".")
+    val port = authority.substringAfter(':', "")
+    if (host.length !in 1..253 || !host.split('.').all(WEB_HOST::matches)) return null
+    if (':' in authority && (port.isEmpty() || !port.all { it in '0'..'9' } ||
+            port.toIntOrNull() !in 1..65535)) return null
+    if (BAD_PERCENT_ESCAPE.containsMatchIn(raw)) return null
     return raw
 }
 
 /** Valid UTF-16 boundaries in the original visible text, sorted for display. */
 fun openAiCitationLinks(text: String, citations: List<OpenAiCitation>): List<Pair<Int, String>> =
-    citations.asSequence().take(MAX_OPENAI_CITATIONS).mapNotNull { citation ->
+    citations.asSequence().mapNotNull { citation ->
         val end = citation.absoluteEndIndex
         if (end !in 1..text.length || (end < text.length && text[end].code in 0xDC00..0xDFFF)) {
             return@mapNotNull null
         }
         val url = safeOpenAiCitationUrl(citation.url) ?: return@mapNotNull null
         end to url
-    }.distinct().sortedBy { it.first }.toList()
+    }.distinct().take(MAX_OPENAI_CITATIONS).sortedBy { it.first }.toList()

@@ -4,7 +4,7 @@ Delivered feature index, reviewed **9 December 2026** against the documented mai
 
 ## 🌐 Web and native provider runtime
 
-- Direct OpenAI API-key Web Search: per-send action, bounded visible context and clickable inline citation markers; no MCP, active skills, offline queue or fallback. Markdown formatting and cited block links preserved; Markdown exports retain source links. Device/provider verification pending.
+- Direct OpenAI API-key Web Search: per-send action, bounded visible context and clickable inline citation markers; no MCP, active skills, offline queue or provider fallback. Markdown formatting and cited block links preserved; Markdown exports retain source links. Device/provider verification pending.
 
 - Local AI brand marks: 24 theme-tinted vector assets from pinned Lobe Icons, shared provider/model-family mapping, generic fallback. Native provider chips, model picker and response headers; Web toolbar and drawer. Unknown model IDs do not imply provider identity or capabilities. Character.AI retains the site favicon/generic fallback.
 - Provider-owned WebView chat sessions with favorites, last-selected provider, static provider tweaks, bounded renderer pool, selective activity tracking, safe renderer restart and LRU eviction. Routine generation probes use one DOM scan, at most one valid routine probe ticket per renderer, expiring tickets and document-revision guards.
