@@ -7,6 +7,20 @@ import kotlin.test.assertNull
 
 class ChatMarkdownTest {
     @Test
+    fun citationsKeepMarkdownAndStayWithTheirBlocks() {
+        val first = "Some **bold** text."
+        val second = "More text."
+        val blocks = parseChatMarkdown("$first\n\n$second", listOf(
+            first.length to "https://example.com/",
+            (first.length + 2 + second.length) to "https://example.org/",
+        ))!!
+        val paragraph = assertIs<ChatMarkdownBlock.Paragraph>(blocks[0])
+        assertEquals(true, paragraph.spans.any { it.bold && it.text == "bold" })
+        assertEquals(ChatMarkdownSpan(" [1]", bold = true, link = "https://example.com/"), paragraph.spans.last())
+        assertEquals("https://example.org/", assertIs<ChatMarkdownBlock.Paragraph>(blocks[1]).spans.last().link)
+    }
+
+    @Test
     fun headingsParagraphsAndInlineStyles() {
         val blocks = parseChatMarkdown(
             "# Title\n\nSome **bold**, *italic*, `code` and ~~gone~~ text."

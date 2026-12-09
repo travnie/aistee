@@ -9,6 +9,22 @@ import kotlin.test.assertTrue
 
 class ChatMarkdownExportTest {
     @Test
+    fun exportRetainsValidatedCitationLinksAndFrameLength() {
+        val messages = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "Question"),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = "Answer", openAiCitations = listOf(
+                    OpenAiCitation(0, 5, "Safe", "https://example.com/", absoluteEndIndex = 6),
+                    OpenAiCitation(0, 5, "Unsafe", "javascript:alert(1)", absoluteEndIndex = 6),
+                )),
+        )
+        val exported = assertNotNull(renderChatMarkdown(messages))
+        assertTrue(exported.contains("[Source 1](<https://example.com/>)"))
+        assertFalse(exported.contains("javascript:"))
+        assertNotNull(parseChatMarkdown(exported).chat)
+    }
+
+    @Test
     fun exportsConversationFromFirstUserTurnWithProviderProvenance() {
         val markdown = renderChatMarkdown(
             listOf(
