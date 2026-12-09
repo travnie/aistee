@@ -19,6 +19,19 @@ class ChatMarkdownTest {
     }
 
     @Test
+    fun citationInBlankLineStaysWithPreviousClaimAndSurrogateSplitIsIgnored() {
+        val text = "Claim.\n\n😀 next."
+        val blocks = assertNotNull(parseChatMarkdown(text, listOf(
+            8 to "https://example.com/",
+            9 to "https://example.org/",
+        )))
+        val first = assertIs<ChatMarkdownBlock.Paragraph>(blocks.first())
+        assertEquals("Claim. [1]", first.spans.joinToString("") { it.text })
+        val second = assertIs<ChatMarkdownBlock.Paragraph>(blocks.last())
+        assertEquals("😀 next.", second.spans.joinToString("") { it.text })
+    }
+
+    @Test
     fun compositeCitationsAreLabeledWithoutChangingCode() {
         val text = "```kotlin\nval a = 1\n```"
         val blocks = assertNotNull(parseChatMarkdown(text, listOf(text.length to "https://example.com/")))

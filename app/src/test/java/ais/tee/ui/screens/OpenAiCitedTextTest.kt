@@ -23,6 +23,17 @@ class OpenAiCitedTextTest {
     }
 
     @Test
+    fun importedSourceHeaderIsClickableWithoutParsingBody() {
+        val body = "a".repeat(200_001)
+        val result = checkNotNull(importedOpenAiCitedText(
+            "Sources: [Source 1](<https://example.com/>)\n\n$body", Color.Blue,
+        ))
+        assertEquals("Sources: [1]\n\n$body", result.text)
+        assertEquals(EXAMPLE_URL, (result.getLinkAnnotations(0, result.length).single().item as LinkAnnotation.Url).url)
+        assertNull(importedOpenAiCitedText("Sources: [Source 1](<https://user@evil.com/>)\n\nbody", Color.Blue))
+    }
+
+    @Test
     fun rejectsUnsafeStoredLinksAndInvalidOffsets() {
         assertNull(openAiCitedText("A😀B", listOf(
             OpenAiCitation(0, 1, "Bad", "javascript:alert(1)", 0, 1),

@@ -47,6 +47,14 @@ class OpenAiWebSearchTest {
     }
 
     @Test
+    fun providerCitationUrlsNormalizeBeforeStorageValidation() {
+        assertEquals("https://xn--bcher-kva.example/", service.normalizeOpenAiCitationUrl("https://bücher.example/"))
+        assertEquals("https://[2001:db8::1]/", service.normalizeOpenAiCitationUrl("https://[2001:db8::1]/"))
+        assertEquals("https://example.com/50%25-off", service.normalizeOpenAiCitationUrl("https://example.com/50%-off"))
+        assertEquals(null, service.normalizeOpenAiCitationUrl("https://@evil.example/"))
+    }
+
+    @Test
     fun citationsKeepBlockLocalOffsetsAndRejectMalformedLinks() {
         val response = Json.parseToJsonElement("""
             {"output":[

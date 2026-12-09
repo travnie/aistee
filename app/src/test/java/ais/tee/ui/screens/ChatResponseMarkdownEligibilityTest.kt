@@ -62,11 +62,10 @@ class ChatResponseMarkdownEligibilityTest {
     }
 
     @Test
-    fun importedAssistantCanRenderSourceLinksWithoutProviderIdentity() {
+    fun importedAssistantKeepsLiteralBodyWithoutProviderIdentity() {
         val imported = completeResponse.copy(provider = null, isImported = true)
-        assertTrue(shouldRenderChatMarkdown(imported))
+        assertFalse(shouldRenderChatMarkdown(imported))
         assertFalse(imported.isCompletedAssistantResponse())
-        assertFalse(shouldRenderChatMarkdown(imported.copy(sender = "user")))
     }
 
     @Test

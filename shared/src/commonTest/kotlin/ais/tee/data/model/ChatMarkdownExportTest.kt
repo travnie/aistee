@@ -1,7 +1,5 @@
 package ais.tee.data.model
 
-import ais.tee.data.document.ChatMarkdownBlock
-import ais.tee.data.document.parseChatMarkdown as parseMessageMarkdown
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,10 +25,11 @@ class ChatMarkdownExportTest {
         assertTrue(exported.contains("val x = 1\n```\n<!-- llmbench-message-end -->"))
         val imported = assertNotNull(parseChatMarkdown(exported).chat)
         assertEquals(3, imported.turns.size)
-        assertTrue(imported.turns[1].text.endsWith(answer))
+        assertTrue(imported.turns[1].text.endsWith(answer + "\n```"))
         assertEquals("Next", imported.turns[2].text)
-        val blocks = assertNotNull(parseMessageMarkdown(imported.turns[1].text))
-        assertEquals(url, (blocks.first() as ChatMarkdownBlock.Paragraph).spans.first { it.link != null }.link)
+        val sources = assertNotNull(readExportedCitationSources(imported.turns[1].text))
+        assertEquals(listOf(url), sources.urls)
+        assertEquals(answer + "\n```", imported.turns[1].text.substring(sources.bodyStart))
     }
 
     @Test

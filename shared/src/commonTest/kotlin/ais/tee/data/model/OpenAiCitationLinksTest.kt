@@ -12,6 +12,19 @@ class OpenAiCitationLinksTest {
             "javascript:alert(1)").forEach { assertNull(safeOpenAiCitationUrl(it)) }
         val url = "https://example.com:443/a%20b?x=1&y=2"
         assertEquals(url, safeOpenAiCitationUrl(url))
+        assertEquals("https://[2001:db8::1]:443/", safeOpenAiCitationUrl("https://[2001:db8::1]:443/"))
+        assertNull(safeOpenAiCitationUrl("https://[1::2::3]/"))
+    }
+
+    @Test
+    fun exportedSourcesSurviveLargeImportsAndRejectCredentials() {
+        val url = "https://example.com/?x=1&amp;y=2"
+        val body = "a".repeat(200_001)
+        val text = exportedCitationPrefix(listOf(url)) + body
+        val sources = checkNotNull(readExportedCitationSources(text))
+        assertEquals(listOf(url), sources.urls)
+        assertEquals(body, text.substring(sources.bodyStart))
+        assertNull(readExportedCitationSources("Sources: [Source 1](<https://real.com@evil.com/>)\n\nbody"))
     }
 
     @Test
