@@ -173,8 +173,7 @@ internal fun chatMessageContentType(message: ModelChatMessage): String = when {
  * response" and must not become one: history replay relies on that.
  */
 internal fun shouldRenderChatMarkdown(message: ModelChatMessage): Boolean =
-    message.id == NATIVE_CHAT_WELCOME_MESSAGE_ID || message.isCompletedAssistantResponse() ||
-        (message.isImported && message.sender == "assistant" && !message.isError && !message.isPartial)
+    message.id == NATIVE_CHAT_WELCOME_MESSAGE_ID || message.isCompletedAssistantResponse()
 
 internal fun chatBubbleMaxWidth(containerWidth: Dp): Dp =
     (containerWidth - 32.dp).coerceIn(340.dp, 640.dp)
@@ -2079,6 +2078,8 @@ fun ChatMessageItem(
                         remember(message.text, message.openAiCitations, textColor) {
                             openAiCitedText(message.text, message.openAiCitations, textColor)
                         }
+                    } else if (message.isImported && !isUser && !message.isError && !message.isPartial) {
+                        remember(message.text, textColor) { importedOpenAiCitedText(message.text, textColor) }
                     } else null
                     if (markdownBlocks != null) {
                         ChatMarkdownContent(

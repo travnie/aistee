@@ -41,13 +41,12 @@ fun renderChatMarkdown(
         if (message.sender != CHAT_ROLE_USER && message.sender != CHAT_ROLE_ASSISTANT) continue
 
         val sources = message.markdownCitationPrefix()
-        val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes, sources) ?: return null
+        // Only cited exports add visible source content. Keep v1 framing, including any closer.
+        val closingFence = if (sources.isNotEmpty()) danglingChatFence(message.text)?.let { "\n$it" }.orEmpty() else ""
+        val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes, sources, closingFence) ?: return null
         if (!output.append(frameStart)) return null
         if (!output.append("## ${message.markdownHeading()}\n\n")) return null
-        if (!output.append(sources) || !output.append(message.text)) return null
-        // Structural repair outside the counted body. The imported turn retains the original fence.
-        val closingFence = danglingChatFence(message.text)
-        if (closingFence != null && !output.append("\n$closingFence")) return null
+        if (!output.append(sources) || !output.append(message.text) || !output.append(closingFence)) return null
         if (!output.append("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) return null
     }
 
@@ -57,16 +56,15 @@ fun renderChatMarkdown(
 private fun ModelChatMessage.markdownCitationPrefix(): String {
     if (provider != AiProvider.CHATGPT || !isCompletedAssistantResponse()) return ""
     val links = openAiCitationLinks(text, openAiCitations).map { it.second }.distinct()
-    if (links.isEmpty()) return ""
     // Before arbitrary answer Markdown, so even an unclosed block cannot swallow its links.
-    return links.mapIndexed { index, url -> "[Source ${index + 1}](<${url.replace("&", "&amp;")}>)" }
-        .joinToString(" · ", prefix = "Sources: ", postfix = "\n\n")
+    return exportedCitationPrefix(links)
 }
 
-private fun ModelChatMessage.markdownFrameStart(maxBodyUtf8Bytes: Int, sources: String): String? {
+private fun ModelChatMessage.markdownFrameStart(maxBodyUtf8Bytes: Int, sources: String, closingFence: String): String? {
     val textBytes = utf8ByteCountAtMost(text, maxBodyUtf8Bytes) ?: return null
     val sourceBytes = utf8ByteCountAtMost(sources, maxBodyUtf8Bytes - textBytes) ?: return null
-    val bodyUtf8Bytes = textBytes + sourceBytes
+    val fenceBytes = utf8ByteCountAtMost(closingFence, maxBodyUtf8Bytes - textBytes - sourceBytes) ?: return null
+    val bodyUtf8Bytes = textBytes + sourceBytes + fenceBytes
     return "$CHAT_MARKDOWN_MESSAGE_PREFIX$sender$CHAT_MARKDOWN_MESSAGE_BYTES$bodyUtf8Bytes" +
         "$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n"
 }
