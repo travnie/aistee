@@ -25,11 +25,13 @@ class ChatMarkdownExportTest {
         assertTrue(exported.contains("val x = 1\n```\n<!-- llmbench-message-end -->"))
         val imported = assertNotNull(parseChatMarkdown(exported).chat)
         assertEquals(3, imported.turns.size)
-        assertTrue(imported.turns[1].text.endsWith(answer + "\n```"))
+        assertEquals(CHAT_MARKDOWN_CITED_VERSION, imported.version)
+        assertEquals(answer, imported.turns[1].text)
         assertEquals("Next", imported.turns[2].text)
-        val sources = assertNotNull(readExportedCitationSources(imported.turns[1].text))
-        assertEquals(listOf(url), sources.urls)
-        assertEquals(answer + "\n```", imported.turns[1].text.substring(sources.bodyStart))
+        assertEquals(listOf(url), imported.turns[1].sourceUrls)
+        val bytes = exported.encodeToByteArray().size
+        assertEquals(exported, renderChatMarkdown(messages, bytes))
+        assertNull(renderChatMarkdown(messages, bytes - 1))
     }
 
     @Test

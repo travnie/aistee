@@ -19,12 +19,11 @@ class OpenAiCitationLinksTest {
     @Test
     fun exportedSourcesSurviveLargeImportsAndRejectCredentials() {
         val url = "https://example.com/?x=1&amp;y=2"
-        val body = "a".repeat(200_001)
-        val text = exportedCitationPrefix(listOf(url)) + body
-        val sources = checkNotNull(readExportedCitationSources(text))
-        assertEquals(listOf(url), sources.urls)
-        assertEquals(body, text.substring(sources.bodyStart))
-        assertNull(readExportedCitationSources("Sources: [Source 1](<https://real.com@evil.com/>)\n\nbody"))
+        val section = exportedCitationPrefix(listOf(url))
+        assertEquals(listOf(url), readExportedCitationSources(section))
+        assertNull(readExportedCitationSources(section + "body"))
+        assertNull(readExportedCitationSources("Sources: [Source 1](<https://real.com@evil.com/>)\n\n"))
+        assertEquals("https://my_docs.example.com/", safeOpenAiCitationUrl("https://my_docs.example.com/"))
     }
 
     @Test

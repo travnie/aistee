@@ -10,6 +10,37 @@ import kotlin.test.assertTrue
 
 class ChatMarkdownImportTest {
     @Test
+    fun literalV1SourceListIsNotMetadata() {
+        val body = "Sources: [Source 1](<https://example.com/>)\n\nAnswer"
+        val messages = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "Question"),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, text = body, isImported = true),
+        )
+        val chat = assertNotNull(parseChatMarkdown(assertNotNull(renderChatMarkdown(messages))).chat)
+        assertEquals(CHAT_MARKDOWN_VERSION, chat.version)
+        assertEquals(body, chat.turns[1].text)
+        assertTrue(chat.turns[1].sourceUrls.isEmpty())
+    }
+
+    @Test
+    fun explicitV2SourcesStayOutsideOriginalBody() {
+        val body = "a".repeat(200_001)
+        val url = "https://example.com/"
+        val messages = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "Question"),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, text = body, isImported = true,
+                importedSourceUrls = listOf(url)),
+        )
+        val exported = assertNotNull(renderChatMarkdown(messages))
+        val chat = assertNotNull(parseChatMarkdown(exported).chat)
+        assertEquals(CHAT_MARKDOWN_CITED_VERSION, chat.version)
+        assertEquals(body, chat.turns[1].text)
+        assertEquals(listOf(url), chat.turns[1].sourceUrls)
+        assertNull(parseChatMarkdown(exported.replace(url, "https://user@example.com/")).chat)
+        assertNull(parseChatMarkdown(exported.replace("sources=0", "sources=1")).chat)
+    }
+
+    @Test
     fun roundTripsBodiesThatLookLikeChatFraming() {
         val userBody = "Zażółć 😀\n\n## You\n\nnot a new turn\n$CHAT_MARKDOWN_MESSAGE_END"
         val assistantBody = "Answer with trailing newline\n"
