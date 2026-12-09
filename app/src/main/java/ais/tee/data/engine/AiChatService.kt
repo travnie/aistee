@@ -16,6 +16,8 @@ import ais.tee.data.model.ClientToolCallingStrategy
 import ais.tee.data.model.MAX_NATIVE_TOOL_ROUNDS
 import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.OpenAiCitation
+import ais.tee.data.model.MAX_OPENAI_CITATIONS
+import ais.tee.data.model.safeOpenAiCitationUrl
 import ais.tee.data.model.supportsOpenAiWebSearch
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
@@ -248,13 +250,6 @@ internal fun oneShotOpenAiBody(body: RequestBody): RequestBody = object : Reques
     override fun contentLength() = body.contentLength()
     override fun isOneShot() = true
     override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
-}
-
-internal fun safeOpenAiCitationUrl(raw: String): String? {
-    if (raw.length !in 1..4096 || raw.any { it.isWhitespace() || it.isISOControl() }) return null
-    val url = raw.toHttpUrlOrNull() ?: return null
-    if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-    return url.toString()
 }
 
 class AiChatService(
@@ -2488,14 +2483,15 @@ class AiChatService(
                         if (start < 0 || end < start || end >= textLength) return@mapNotNull null
                         val title = annotation.string("title")?.takeIf { it.length in 1..512 && it.isNotBlank() }
                             ?: return@mapNotNull null
-                        val url = annotation.string("url")?.let(::safeOpenAiCitationUrl)
+                        val url = annotation.string("url")?.let(::safeOpenAiCitationUrl)?.toHttpUrlOrNull()
                             ?: return@mapNotNull null
-                        OpenAiCitation(start, end, title, url, blockIndex,
+                        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return@mapNotNull null
+                        OpenAiCitation(start, end, title, url.toString(), blockIndex,
                             blockOffset + blockText.offsetByCodePoints(0, end + 1))
                     }
             }
             .distinct()
-            .take(64)
+            .take(MAX_OPENAI_CITATIONS)
             .toList()
     }
 

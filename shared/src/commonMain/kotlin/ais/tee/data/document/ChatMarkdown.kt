@@ -53,19 +53,55 @@ private val LIST_NUMBER = Regex("^\\s*(\\d{1,9})")
  * taken out before parsing so Markdown emphasis and escapes cannot break it; in code and tables it
  * stays as written.
  */
-fun parseChatMarkdown(text: String): List<ChatMarkdownBlock>? {
+fun parseChatMarkdown(text: String): List<ChatMarkdownBlock>? = parseChatMarkdown(text, emptyList())
+
+/** Source links use original UTF-16 offsets; attach to the enclosing top-level block. */
+fun parseChatMarkdown(text: String, sourceLinks: List<Pair<Int, String>>): List<ChatMarkdownBlock>? {
     if (text.length > MAX_CHAT_MARKDOWN_CHARS) return null
     val math = runCatching { extractChatMath(text) }.getOrElse { ChatMathExtraction(text, emptyList()) }
     val root = runCatching {
         MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(math.text as CharSequence)
     }.getOrNull() ?: return null
-    return runCatching { ChatMarkdownReader(math.text, math).blocks(root.children, depth = 0) }.getOrNull()
+    return runCatching {
+        val reader = ChatMarkdownReader(math.text, math)
+        if (sourceLinks.isEmpty()) reader.blocks(root.children, depth = 0)
+        else reader.blocksWithSourceLinks(root.children, sourceLinks)
+    }.getOrNull()
 }
 
 private class ChatMarkdownReader(private val source: String, private val math: ChatMathExtraction) {
     /** Literal source, with any math put back as written. */
     private fun ASTNode.text(): String = math.restore(raw())
     private fun ASTNode.raw(): String = source.substring(startOffset, endOffset)
+
+    fun blocksWithSourceLinks(nodes: List<ASTNode>, links: List<Pair<Int, String>>): List<ChatMarkdownBlock> {
+        val result = mutableListOf<ChatMarkdownBlock>()
+        var previousEnd = 0
+        var originalEnd = 0
+        var next = 0
+        fun appendSources(until: Int) {
+            val markers = mutableListOf<ChatMarkdownSpan>()
+            while (next < links.size && links[next].first <= until) {
+                markers += ChatMarkdownSpan(" [${next + 1}]", bold = true, link = links[next].second)
+                next++
+            }
+            if (markers.isEmpty()) return
+            when (val last = result.lastOrNull()) {
+                is ChatMarkdownBlock.Paragraph -> result[result.lastIndex] = last.copy(spans = last.spans + markers)
+                is ChatMarkdownBlock.Heading -> result[result.lastIndex] = last.copy(spans = last.spans + markers)
+                else -> result += ChatMarkdownBlock.Paragraph(markers)
+            }
+        }
+        nodes.forEach { node ->
+            // Math placeholders can change source length. Restore each disjoint range once.
+            originalEnd += math.restore(source.substring(previousEnd, node.endOffset)).length
+            previousEnd = node.endOffset
+            result += blocks(listOf(node), depth = 0)
+            appendSources(originalEnd)
+        }
+        appendSources(Int.MAX_VALUE)
+        return result
+    }
 
     fun blocks(nodes: List<ASTNode>, depth: Int): List<ChatMarkdownBlock> {
         if (depth > MAX_BLOCK_DEPTH) {

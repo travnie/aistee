@@ -38,18 +38,30 @@ fun renderChatMarkdown(
         val message = messages[index]
         if (message.sender != CHAT_ROLE_USER && message.sender != CHAT_ROLE_ASSISTANT) continue
 
-        val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes) ?: return null
+        val sources = message.markdownCitationFooter()
+        val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes, sources) ?: return null
         if (!output.append(frameStart)) return null
         if (!output.append("## ${message.markdownHeading()}\n\n")) return null
-        if (!output.append(message.text)) return null
+        if (!output.append(message.text) || !output.append(sources)) return null
         if (!output.append("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) return null
     }
 
     return output.toString()
 }
 
-private fun ModelChatMessage.markdownFrameStart(maxBodyUtf8Bytes: Int): String? {
-    val bodyUtf8Bytes = utf8ByteCountAtMost(text, maxBodyUtf8Bytes) ?: return null
+private fun ModelChatMessage.markdownCitationFooter(): String {
+    if (provider != AiProvider.CHATGPT || !isCompletedAssistantResponse()) return ""
+    val links = openAiCitationLinks(text, openAiCitations).map { it.second }.distinct()
+    if (links.isEmpty()) return ""
+    // Portable Markdown includes visible source URLs; re-import retains them as answer text.
+    return links.mapIndexed { index, url -> "[Source ${index + 1}](<$url>)" }
+        .joinToString(" · ", prefix = "\n\nSources: ")
+}
+
+private fun ModelChatMessage.markdownFrameStart(maxBodyUtf8Bytes: Int, sources: String): String? {
+    val textBytes = utf8ByteCountAtMost(text, maxBodyUtf8Bytes) ?: return null
+    val sourceBytes = utf8ByteCountAtMost(sources, maxBodyUtf8Bytes - textBytes) ?: return null
+    val bodyUtf8Bytes = textBytes + sourceBytes
     return "$CHAT_MARKDOWN_MESSAGE_PREFIX$sender$CHAT_MARKDOWN_MESSAGE_BYTES$bodyUtf8Bytes" +
         "$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n"
 }

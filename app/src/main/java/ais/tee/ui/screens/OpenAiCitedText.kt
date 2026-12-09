@@ -1,6 +1,6 @@
 package ais.tee.ui.screens
 
-import ais.tee.data.engine.safeOpenAiCitationUrl
+import ais.tee.data.model.openAiCitationLinks
 import ais.tee.data.model.OpenAiCitation
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -18,14 +18,7 @@ internal fun openAiCitedText(
     citations: List<OpenAiCitation>,
     linkColor: Color,
 ): AnnotatedString? {
-    val valid = citations.asSequence().take(64).mapNotNull { citation ->
-        val end = citation.absoluteEndIndex
-        if (end !in 1..text.length || (end < text.length && text[end].isLowSurrogate())) {
-            return@mapNotNull null
-        }
-        val url = safeOpenAiCitationUrl(citation.url) ?: return@mapNotNull null
-        end to url
-    }.distinct().sortedBy { it.first }.toList()
+    val valid = openAiCitationLinks(text, citations)
     if (valid.isEmpty()) return null
     val style = TextLinkStyles(style = SpanStyle(
         color = linkColor,

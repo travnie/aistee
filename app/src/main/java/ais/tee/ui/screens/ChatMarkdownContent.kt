@@ -79,11 +79,14 @@ internal fun chatMarkdownCacheKey(messageId: String, text: String): String =
 
 /** Parses and converts math off the main thread; null until parsed or when the text should stay plain. */
 @Composable
-internal fun rememberChatMarkdown(messageId: String, text: String): ChatMarkdownRender? {
-    val key = remember(messageId, text) { chatMarkdownCacheKey(messageId, text) }
+internal fun rememberChatMarkdown(messageId: String, text: String, sourceLinks: List<Pair<Int, String>> = emptyList()): ChatMarkdownRender? {
+    val key = remember(messageId, text, sourceLinks) {
+        if (sourceLinks.isEmpty()) chatMarkdownCacheKey(messageId, text)
+        else "${chatMarkdownCacheKey(messageId, text)}:${sourceLinks.hashCode()}"
+    }
     val render by produceState(initialValue = chatMarkdownCache.get(key), key) {
         if (value == null) {
-            value = withContext(Dispatchers.Default) { parseChatMarkdown(text)?.let(::prepareChatMarkdown) }
+            value = withContext(Dispatchers.Default) { parseChatMarkdown(text, sourceLinks)?.let(::prepareChatMarkdown) }
                 ?.also { parsed -> chatMarkdownCache.put(key, parsed) }
         }
     }

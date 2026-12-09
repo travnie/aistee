@@ -12,6 +12,7 @@ import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.MAX_NATIVE_STAR_NOTE_CHARS
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.openAiCitationLinks
 import ais.tee.data.model.NATIVE_CHAT_WELCOME_MESSAGE_ID
 import ais.tee.data.model.NativeChatConversation
 import ais.tee.data.model.NativeChatTimelineMarker
@@ -2034,8 +2035,13 @@ fun ChatMessageItem(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 }
+                val sourceLinks = remember(message.text, message.openAiCitations, message.provider, message.sender, message.isError, message.isPartial, message.isSimulated) {
+                    if (message.provider == AiProvider.CHATGPT && message.isCompletedAssistantResponse()) {
+                        openAiCitationLinks(message.text, message.openAiCitations)
+                    } else emptyList()
+                }
                 val markdownBlocks = if (shouldRenderChatMarkdown(message)) {
-                    rememberChatMarkdown(message.id, message.text)
+                    rememberChatMarkdown(message.id, message.text, sourceLinks)
                 } else {
                     null
                 }
@@ -2068,20 +2074,20 @@ fun ChatMessageItem(
                 // Expanded prompts can span screens, so the collapse control sits above the text.
                 if (isUser && isExpanded) promptActions()
                 SelectionContainer {
-                    val citationText = remember(message.text, message.openAiCitations, textColor) {
-                        if (!isUser && message.provider == AiProvider.CHATGPT && message.isCompletedAssistantResponse()) {
+                    val citationText = if (markdownBlocks == null && sourceLinks.isNotEmpty()) {
+                        remember(message.text, message.openAiCitations, textColor) {
                             openAiCitedText(message.text, message.openAiCitations, textColor)
-                        } else null
-                    }
-                    if (citationText != null) {
-                        Text(citationText, style = MaterialTheme.typography.bodyMedium, color = textColor, lineHeight = 21.sp)
-                    } else if (markdownBlocks != null) {
+                        }
+                    } else null
+                    if (markdownBlocks != null) {
                         ChatMarkdownContent(
                             markdown = markdownBlocks,
                             color = textColor,
                             // Same sensitive-clip copy as the message action, for one code or math block.
                             onCopySource = onCopyText,
                         )
+                    } else if (citationText != null) {
+                        Text(citationText, style = MaterialTheme.typography.bodyMedium, color = textColor, lineHeight = 21.sp)
                     } else {
                         // Screen readers get the same preview as the eye while collapsed, not the full prompt.
                         val previewSemantics = if (collapseLongText && overflowsPreview) {
