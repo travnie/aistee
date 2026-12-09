@@ -1,16 +1,17 @@
 # Implemented · Aistee
 
-Delivered feature index, reviewed **29 November 2026** against the documented main-branch behavior. This is not a second API specification: see [provider runtime](provider-runtime.md), [skills runtime](skills-runtime.md), [design](DESIGN.md) and [Android performance](android-performance.md) for maintained details. Future work is in [product ideas](product-ideas.md).
+Delivered feature index, reviewed **9 December 2026** against the documented main-branch behavior. This is not a second API specification: see [provider runtime](provider-runtime.md), [skills runtime](skills-runtime.md), [design](DESIGN.md) and [Android performance](android-performance.md) for maintained details. Future work is in [product ideas](product-ideas.md).
 
 ## 🌐 Web and native provider runtime
 
 - Local AI brand marks: 24 theme-tinted vector assets from pinned Lobe Icons, shared provider/model-family mapping, generic fallback. Native provider chips, model picker and response headers; Web toolbar and drawer. Unknown model IDs do not imply provider identity or capabilities. Character.AI retains the site favicon/generic fallback.
-- Provider-owned WebView chat sessions with favorites, last-selected provider, static provider tweaks, bounded renderer pool, selective activity tracking, safe renderer restart and LRU eviction.
+- Provider-owned WebView chat sessions with favorites, last-selected provider, static provider tweaks, bounded renderer pool, selective activity tracking, safe renderer restart and LRU eviction. Routine generation probes use one DOM scan, one in-flight request per renderer, expiring tickets and document-revision guards.
 - Google AI Studio entry next to Gemini Chat. Local encrypted drafts with versions, Prompt Vault preview/copy and Studio instruction copy for manual paste. Browser-owned sign-in and editor. First Google sign-in on device unverified.
 - Direct Gemini, OpenAI and Claude streaming with provider-scoped history; compatible gateway catalogs and cancellable requests.
 - Custom OpenAI-compatible endpoint as its own explicit provider: HTTPS base URL, optional key and fallback model stored with the API keys (encrypted, never logged), live `/models` catalog, no redirects, outside the default All Models compare. Local servers (Ollama, LM Studio, llama.cpp) serve cleartext by default and need HTTPS in front (tunnel or proxy); cleartext is not allowed.
 - Explicit **Sign in with ChatGPT** plan route on Android: Custom Tab authorization with callback, protected credentials, refresh/sign-out, account-specific model inventory, and chat/account binding. It never silently falls back to metered API keys.
 - Shared provider capability/tool contract, bounded direct-provider tool loops, Gemini thought signatures, OpenAI `store=false` encrypted reasoning, Claude model-aware effort/thinking and resolved metadata, routed OpenRouter model and provider usage reporting.
+- Bounded native replay scans newest first, retains complete visible turn groups and validates opaque replay only for retained groups. Explicit Gemini/Claude draft input-budget checks include assembled history, instructions and enabled native tools; Gemini exact, Claude estimated. Local Project Library source chips preserve provenance on staged and sent user turns, not provider answer citations.
 - Provider-aware Prompt Studio effective instruction/state preview. Claude Code official-app handoff is an **external** route, not an Android execution runtime.
 
 ## 🗂️ Workspace and tools

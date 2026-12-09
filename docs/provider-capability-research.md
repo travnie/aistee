@@ -2,6 +2,14 @@
 
 This note turns current provider and platform documentation into *candidate* Aistee work. The maintained product backlog is [product-ideas.md](product-ideas.md); existing transport and state rules are in [provider-runtime.md](provider-runtime.md). It does not claim that an account-backed WebView exposes an API feature or that ordinary subscription access automatically includes API usage. The OpenAI subscription-backed runtime update was checked against `main` at `3754a55` on 30 September 2026; older provider/APK findings below retain their original research context.
 
+## December 9 verification
+
+- Claude Code mobile: official Claude app is a client for cloud sessions and Remote Control, not an on-device code runtime. Keep external handoff. [Mobile docs](https://code.claude.com/docs/en/mobile).
+- Claude token counting: structured Messages inputs, including system prompts, tools and documents; estimate, not billed usage. Existing native and Arena checks stay explicit. [Token counting](https://platform.claude.com/docs/en/build-with-claude/token-counting).
+- OpenAI Responses Web Search: `web_search` request tool, `web_search_call` output items and `url_citation` annotations; prominent clickable inline citations required. Keep API-key and plan capability gates separate. [Output and citations](https://developers.openai.com/api/docs/guides/tools-web-search#output-and-citations).
+- MCP 2026-07-28 refresh: refresh tokens are optional and not guaranteed by the authorization server; advertise `refresh_token` grant type when desired, request `offline_access` only when advertised, keep refresh tokens confidential. No automatic replay of approved tools after auth failure. [Refresh tokens](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/index#refresh-tokens).
+- Web lifecycle: `visibilitychange` reports document visibility, not provider generation completion. Do not replace guarded Android renderer/activity tracking with it. [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Document/visibilitychange_event).
+
 ## September candidate ranking
 
 Current implementation order: [Provider workflows](product-ideas.md#provider-workflows).
