@@ -19,7 +19,7 @@ fun safeOpenAiCitationUrl(raw: String): String? {
     val port = authority.substringAfter(':', "")
     if (host.length !in 1..253 || !host.split('.').all(WEB_HOST::matches)) return null
     if (':' in authority && (port.isEmpty() || !port.all { it in '0'..'9' } ||
-            port.toIntOrNull() !in 1..65535)) return null
+            (port.toIntOrNull() ?: 0) !in 1..65535)) return null
     if (BAD_PERCENT_ESCAPE.containsMatchIn(raw)) return null
     return raw
 }

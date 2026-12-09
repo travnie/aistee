@@ -1,5 +1,7 @@
 package ais.tee.data.model
 
+import ais.tee.data.document.danglingChatFence
+
 internal const val CHAT_MARKDOWN_TITLE = "Aistee chat"
 internal const val CHAT_MARKDOWN_VERSION = 1
 internal const val CHAT_MARKDOWN_VERSION_MARKER = "<!-- llmbench-chat:v1 -->"
@@ -38,24 +40,27 @@ fun renderChatMarkdown(
         val message = messages[index]
         if (message.sender != CHAT_ROLE_USER && message.sender != CHAT_ROLE_ASSISTANT) continue
 
-        val sources = message.markdownCitationFooter()
+        val sources = message.markdownCitationPrefix()
         val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes, sources) ?: return null
         if (!output.append(frameStart)) return null
         if (!output.append("## ${message.markdownHeading()}\n\n")) return null
-        if (!output.append(message.text) || !output.append(sources)) return null
+        if (!output.append(sources) || !output.append(message.text)) return null
+        // Structural repair outside the counted body. The imported turn retains the original fence.
+        val closingFence = danglingChatFence(message.text)
+        if (closingFence != null && !output.append("\n$closingFence")) return null
         if (!output.append("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) return null
     }
 
     return output.toString()
 }
 
-private fun ModelChatMessage.markdownCitationFooter(): String {
+private fun ModelChatMessage.markdownCitationPrefix(): String {
     if (provider != AiProvider.CHATGPT || !isCompletedAssistantResponse()) return ""
     val links = openAiCitationLinks(text, openAiCitations).map { it.second }.distinct()
     if (links.isEmpty()) return ""
-    // Portable Markdown includes visible source URLs; re-import retains them as answer text.
-    return links.mapIndexed { index, url -> "[Source ${index + 1}](<$url>)" }
-        .joinToString(" · ", prefix = "\n\nSources: ")
+    // Before arbitrary answer Markdown, so even an unclosed block cannot swallow its links.
+    return links.mapIndexed { index, url -> "[Source ${index + 1}](<${url.replace("&", "&amp;")}>)" }
+        .joinToString(" · ", prefix = "Sources: ", postfix = "\n\n")
 }
 
 private fun ModelChatMessage.markdownFrameStart(maxBodyUtf8Bytes: Int, sources: String): String? {

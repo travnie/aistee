@@ -319,7 +319,7 @@ private class ChatMarkdownReader(private val source: String, private val math: C
             MarkdownElementTypes.FULL_REFERENCE_LINK,
             MarkdownElementTypes.SHORT_REFERENCE_LINK -> {
                 val destination = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
-                    ?.text()?.trim()?.removeSurrounding("<", ">")
+                    ?.text()?.trim()?.removeSurrounding("<", ">")?.replace("&amp;", "&")
                 val label = node.children.firstOrNull {
                     it.type == MarkdownElementTypes.LINK_TEXT || it.type == MarkdownElementTypes.LINK_LABEL
                 }
@@ -365,6 +365,19 @@ private class ChatMarkdownReader(private val source: String, private val math: C
             MarkdownElementTypes.ATX_6 to 6,
         )
     }
+}
+
+/** Closing delimiter for a dangling top-level code fence; used only outside export frames. */
+internal fun danglingChatFence(text: String): String? {
+    if ("```" !in text && "~~~" !in text) return null
+    val root = runCatching {
+        MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(text as CharSequence)
+    }.getOrNull() ?: return null
+    val fence = root.children.lastOrNull { it.type == MarkdownElementTypes.CODE_FENCE } ?: return null
+    if (fence.children.any { it.type == MarkdownTokenTypes.CODE_FENCE_END }) return null
+    val opening = fence.children.firstOrNull { it.type == MarkdownTokenTypes.CODE_FENCE_START } ?: return null
+    val marker = text.substring(opening.startOffset, opening.endOffset).trimStart()
+    return marker.takeWhile { it == marker.firstOrNull() }.takeIf { it.length >= 3 && (it[0] == '`' || it[0] == '~') }
 }
 
 private fun isWebLink(value: String): Boolean {

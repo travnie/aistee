@@ -1,5 +1,7 @@
 package ais.tee.data.model
 
+import ais.tee.data.document.danglingChatFence
+
 /** One user-visible turn recovered from a canonical Aistee chat Markdown export. */
 data class ImportedChatMarkdownTurn(
     val role: String,
@@ -74,7 +76,10 @@ private class ChatMarkdownParser(
         val heading = parseHeading() ?: return null
         val body = parseBody(metadata.bodyUtf8Bytes) ?: return null
         if (!consume("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) {
-            return fail("Chat message framing does not match its declared body length.")
+            val closingFence = danglingChatFence(body)
+            if (closingFence == null || !consume("\n$closingFence\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) {
+                return fail("Chat message framing does not match its declared body length.")
+            }
         }
         return ImportedChatMarkdownTurn(
             role = metadata.role,
