@@ -2078,8 +2078,11 @@ fun ChatMessageItem(
                         remember(message.text, message.openAiCitations, textColor) {
                             openAiCitedText(message.text, message.openAiCitations, textColor)
                         }
-                    } else if (message.isImported && !isUser && !message.isError && !message.isPartial) {
-                        remember(message.text, textColor) { importedOpenAiCitedText(message.text, textColor) }
+                    } else if (message.isImported && !isUser && !message.isError && !message.isPartial &&
+                        message.importedSourceUrls.isNotEmpty()) {
+                        remember(message.text, message.importedSourceUrls, textColor) {
+                            importedOpenAiCitedText(message.text, message.importedSourceUrls, textColor)
+                        }
                     } else null
                     if (markdownBlocks != null) {
                         ChatMarkdownContent(

@@ -2,7 +2,8 @@ package ais.tee.ui.screens
 
 import ais.tee.data.model.openAiCitationLinks
 import ais.tee.data.model.OpenAiCitation
-import ais.tee.data.model.readExportedCitationSources
+import ais.tee.data.model.validatedImportedSourceUrls
+import ais.tee.data.model.openAiCitationAuthority
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -38,19 +39,22 @@ internal fun openAiCitedText(
 }
 
 /** Keep imported body literal, but recover the export's explicitly framed source links. */
-internal fun importedOpenAiCitedText(text: String, linkColor: Color): AnnotatedString? {
-    val sources = readExportedCitationSources(text) ?: return null
+internal fun importedOpenAiCitedText(text: String, sourceUrls: List<String>, linkColor: Color): AnnotatedString? {
+    val sources = validatedImportedSourceUrls(sourceUrls)
+    if (sources.isEmpty()) return null
     val style = TextLinkStyles(style = SpanStyle(
         color = linkColor,
         fontWeight = FontWeight.Bold,
         textDecoration = TextDecoration.Underline,
     ))
     return buildAnnotatedString {
-        append("Sources:")
-        sources.urls.forEachIndexed { index, url ->
-            withLink(LinkAnnotation.Url(url, style)) { append(" [${index + 1}]") }
+        append("Imported sources:")
+        sources.forEachIndexed { index, url ->
+            val authority = openAiCitationAuthority(url) ?: return@forEachIndexed
+            append("\n")
+            withLink(LinkAnnotation.Url(url, style)) { append("[${index + 1}] $authority") }
         }
         append("\n\n")
-        append(text.substring(sources.bodyStart))
+        append(text)
     }
 }

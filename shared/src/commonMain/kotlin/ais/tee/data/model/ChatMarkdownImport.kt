@@ -4,7 +4,8 @@ package ais.tee.data.model
 data class ImportedChatMarkdownTurn(
     val role: String,
     val displayHeading: String,
-    val text: String
+    val text: String,
+    val sourceUrls: List<String> = emptyList(),
 ) {
     /** Imported chat text is user content and must not leak through incidental stringification. */
     override fun toString(): String =
@@ -39,16 +40,19 @@ data class ChatMarkdownImportResult(
  * inside a body is preserved as content instead of being interpreted structurally.
  */
 fun parseChatMarkdown(source: String): ChatMarkdownImportResult {
-    val prefix = "# $CHAT_MARKDOWN_TITLE\n\n$CHAT_MARKDOWN_VERSION_MARKER\n\n"
-    if (!source.startsWith(prefix)) {
-        return invalidChatMarkdown("Not a canonical Aistee chat v$CHAT_MARKDOWN_VERSION export.")
+    val v1 = "# $CHAT_MARKDOWN_TITLE\n\n$CHAT_MARKDOWN_VERSION_MARKER\n\n"
+    val v2 = "# $CHAT_MARKDOWN_TITLE\n\n$CHAT_MARKDOWN_CITED_MARKER\n\n"
+    return when {
+        source.startsWith(v1) -> ChatMarkdownParser(source, v1.length, CHAT_MARKDOWN_VERSION).parse()
+        source.startsWith(v2) -> ChatMarkdownParser(source, v2.length, CHAT_MARKDOWN_CITED_VERSION).parse()
+        else -> invalidChatMarkdown("Not a canonical Aistee chat export.")
     }
-    return ChatMarkdownParser(source, prefix.length).parse()
 }
 
 private class ChatMarkdownParser(
     private val source: String,
-    startIndex: Int
+    startIndex: Int,
+    private val version: Int,
 ) {
     private var index = startIndex
     private var error: String? = null
@@ -64,7 +68,7 @@ private class ChatMarkdownParser(
             return invalidChatMarkdown("Chat export must start with a user turn.")
         }
         return ChatMarkdownImportResult(
-            chat = ImportedChatMarkdown(CHAT_MARKDOWN_VERSION, turns),
+            chat = ImportedChatMarkdown(version, turns),
             error = null
         )
     }
@@ -72,19 +76,26 @@ private class ChatMarkdownParser(
     private fun parseTurn(): ImportedChatMarkdownTurn? {
         val metadata = parseMetadata() ?: return null
         val heading = parseHeading() ?: return null
+        val sources = parseSources(metadata) ?: return null
         val body = parseBody(metadata.bodyUtf8Bytes) ?: return null
+        if (metadata.closeUtf8Bytes > 0) {
+            val closer = parseBody(metadata.closeUtf8Bytes) ?: return null
+            if (sources.isEmpty() || !validExportFenceCloser(closer)) return fail("Invalid exported fence repair.")
+        }
         if (!consume("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) {
             return fail("Chat message framing does not match its declared body length.")
         }
         return ImportedChatMarkdownTurn(
             role = metadata.role,
             displayHeading = heading,
-            text = body
+            text = body,
+            sourceUrls = sources,
         )
     }
 
     private fun parseMetadata(): ChatFrameMetadata? {
-        if (!consume(CHAT_MARKDOWN_MESSAGE_PREFIX)) {
+        val prefix = if (version == CHAT_MARKDOWN_CITED_VERSION) CHAT_MARKDOWN_CITED_MESSAGE_PREFIX else CHAT_MARKDOWN_MESSAGE_PREFIX
+        if (!consume(prefix)) {
             return fail("Expected a framed chat message.")
         }
         val role = readUntil(CHAT_MARKDOWN_MESSAGE_BYTES)
@@ -92,11 +103,25 @@ private class ChatMarkdownParser(
         if (role != CHAT_ROLE_USER && role != CHAT_ROLE_ASSISTANT) {
             return fail("Unsupported chat message role.")
         }
-        val byteText = readUntil("$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n")
-            ?: return fail("Malformed chat message length metadata.")
-        val bodyUtf8Bytes = byteText.toIntOrNull()?.takeIf { it >= 0 }
+        val cited = version == CHAT_MARKDOWN_CITED_VERSION
+        val bodyDelimiter = if (cited) CHAT_MARKDOWN_SOURCE_BYTES else "$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n"
+        val bodyUtf8Bytes = readUntil(bodyDelimiter)?.toIntOrNull()?.takeIf { it >= 0 }
             ?: return fail("Invalid chat message body length.")
-        return ChatFrameMetadata(role, bodyUtf8Bytes)
+        if (!cited) return ChatFrameMetadata(role, bodyUtf8Bytes)
+        val sourceBytes = readUntil(CHAT_MARKDOWN_CLOSE_BYTES)?.toIntOrNull()?.takeIf { it in 0..MAX_EXPORT_SOURCE_BYTES }
+            ?: return fail("Invalid chat source length.")
+        val closeBytes = readUntil("$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n")?.toIntOrNull()?.takeIf { it in 0..MAX_EXPORT_CLOSE_BYTES }
+            ?: return fail("Invalid chat fence repair length.")
+        if (role != CHAT_ROLE_ASSISTANT && (sourceBytes != 0 || closeBytes != 0)) {
+            return fail("Only assistant turns can contain exported sources.")
+        }
+        return ChatFrameMetadata(role, bodyUtf8Bytes, sourceBytes, closeBytes)
+    }
+
+    private fun parseSources(metadata: ChatFrameMetadata): List<String>? {
+        if (metadata.sourceUtf8Bytes == 0) return emptyList()
+        val header = parseBody(metadata.sourceUtf8Bytes) ?: return null
+        return readExportedCitationSources(header) ?: fail("Invalid exported source section.")
     }
 
     private fun parseHeading(): String? {
@@ -134,7 +159,9 @@ private class ChatMarkdownParser(
 
 private data class ChatFrameMetadata(
     val role: String,
-    val bodyUtf8Bytes: Int
+    val bodyUtf8Bytes: Int,
+    val sourceUtf8Bytes: Int = 0,
+    val closeUtf8Bytes: Int = 0,
 )
 
 private fun String.endIndexAfterUtf8Bytes(startIndex: Int, byteCount: Int): Int? {
@@ -155,3 +182,7 @@ private fun invalidChatMarkdown(message: String): ChatMarkdownImportResult = Cha
     chat = null,
     error = message
 )
+
+private fun validExportFenceCloser(value: String): Boolean =
+    value.length >= 4 && value[0] == '\n' && value[1] in "`~" &&
+        (1 until value.length).all { value[it] == value[1] }

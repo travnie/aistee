@@ -519,6 +519,8 @@ data class ModelChatMessage(
     @Transient val providerReplayState: String? = null,
     /** [customEndpointTag] of the custom endpoint that produced this reply; null for every other reply. */
     val endpointTag: String? = null,
+    /** Untrusted links from an explicit Markdown v2 source frame. Display/export only, never replay. */
+    val importedSourceUrls: List<String> = emptyList(),
 ) {
     /** User text, identifiers, profile notes and opaque replay state are sensitive debug payloads. */
     override fun toString(): String =

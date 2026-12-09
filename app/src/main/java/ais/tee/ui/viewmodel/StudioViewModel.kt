@@ -1493,6 +1493,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 text = turn.text,
                 timestamp = now + index,
                 isImported = true,
+                importedSourceUrls = turn.sourceUrls,
             )
         }
         val firstUser = messages.firstOrNull { it.sender == CHAT_ROLE_USER } ?: return false

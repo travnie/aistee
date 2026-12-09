@@ -10,10 +10,8 @@ internal fun exportedCitationPrefix(urls: List<String>): String =
         "[Source ${index + 1}](<${url.replace("&", "&amp;")}>)"
     }.joinToString(SOURCES_SEPARATOR, prefix = SOURCES_PREFIX, postfix = SOURCES_END)
 
-data class ExportedCitationSources(val urls: List<String>, val bodyStart: Int)
-
-/** Recognize only the bounded source header emitted by the exporter. All destinations untrusted. */
-fun readExportedCitationSources(text: String): ExportedCitationSources? {
+/** Parse a separately framed source section, never the answer body. */
+internal fun readExportedCitationSources(text: String): List<String>? {
     if (!text.startsWith(SOURCES_PREFIX)) return null
     val urls = mutableListOf<String>()
     var offset = SOURCES_PREFIX.length
@@ -27,7 +25,7 @@ fun readExportedCitationSources(text: String): ExportedCitationSources? {
         urls += url
         offset = end + 2
         if (text.startsWith(SOURCES_END, offset)) {
-            return ExportedCitationSources(urls.toList(), offset + SOURCES_END.length)
+            return urls.toList().takeIf { offset + SOURCES_END.length == text.length }
         }
         if (!text.startsWith(SOURCES_SEPARATOR, offset)) return null
         offset += SOURCES_SEPARATOR.length

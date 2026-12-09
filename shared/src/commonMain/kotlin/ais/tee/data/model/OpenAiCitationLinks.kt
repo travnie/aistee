@@ -1,7 +1,7 @@
 package ais.tee.data.model
 
 const val MAX_OPENAI_CITATIONS = 64
-private val WEB_HOST = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+private val WEB_HOST = Regex("[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?")
 private val IPV6_GROUP = Regex("[0-9A-Fa-f]{1,4}")
 private val BAD_PERCENT_ESCAPE = Regex("%(?![0-9A-Fa-f]{2})")
 
@@ -60,3 +60,7 @@ fun openAiCitationLinks(text: String, citations: List<OpenAiCitation>): List<Pai
         val url = safeOpenAiCitationUrl(citation.url) ?: return@mapNotNull null
         end to url
     }.distinct().take(MAX_OPENAI_CITATIONS).sortedBy { it.first }.toList()
+
+/** Validate persisted imported sources again at every display/export boundary. */
+fun validatedImportedSourceUrls(urls: List<String>): List<String> =
+    urls.asSequence().mapNotNull(::safeOpenAiCitationUrl).distinct().take(MAX_OPENAI_CITATIONS).toList()
