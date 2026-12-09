@@ -143,7 +143,8 @@ private data class NativeChatSendPlan(
 internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
     state.selectedChatProvider == AiProvider.CHATGPT &&
         state.chatGptPlanClientId == null && state.apiKeyConfig.openAiKey.isNotBlank() &&
-        supportsOpenAiWebSearch(state.selectedChatModel)
+        supportsOpenAiWebSearch(state.selectedChatModel) &&
+        knownChatContextWindowTokens(AiProvider.CHATGPT, state.selectedChatModel) != null
 
 data class PendingChatContextWarning(
     val warning: ChatContextWarning,
@@ -2506,7 +2507,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * "Send anyway"), a request that does not fit the model's known context window is held back
      * as [StudioUiState.pendingChatContextWarning] instead of being sent or queued.
      */
-    fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false, useOpenAiWebSearch: Boolean = false): Boolean {
+    fun sendWebSearchMessage(prompt: String): Boolean =
+        sendChatMessage(prompt, useOpenAiWebSearch = true)
+
+    fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false): Boolean =
+        sendChatMessage(prompt, ignoreContextBudget, useOpenAiWebSearch = false)
+
+    private fun webSearchRouteMatches(origin: StudioUiState, current: StudioUiState): Boolean =
+        openAiWebSearchEligible(current) && networkAvailability.isOnline.value &&
+            !(nativeMcpSessionDelegate.isInitialized() && nativeMcpChatSession.armedSelection() != null) &&
+            origin.includeSystemProfileInChat == current.includeSystemProfileInChat &&
+            (!origin.includeSystemProfileInChat || origin.renderedInstructions == current.renderedInstructions) &&
+            origin.chatMessages == current.chatMessages &&
+            origin.nativeChat.activeConversation?.projectId == current.nativeChat.activeConversation?.projectId
+
+    private suspend fun prepareWebSearchContext(state: StudioUiState, prompt: String): NativeChatPromptContext? {
+        val context = NativeChatPromptContext(
+            state.renderedInstructions.takeIf { state.includeSystemProfileInChat && it.isNotBlank() },
+            state.mergedProfile.takeIf { state.includeSystemProfileInChat },
+        )
+        if (nativeChatContextWarning(state, prompt, context.systemPrompt) != null) {
+            showSnackbar("Web Search context exceeds the budget. Shorten it or start a new chat, then send again.")
+            return null
+        }
+        return context
+    }
+
+    private fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false, useOpenAiWebSearch: Boolean): Boolean {
         val trimmed = prompt.trim()
         val initialState = _uiState.value
         if (!initialState.isNativeConversationStoreReady) {
@@ -2515,8 +2542,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (trimmed.isBlank() || initialState.isChatGenerating) return false
         val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
-        if (useOpenAiWebSearch && (!openAiWebSearchEligible(initialState) ||
-                mcpSelection != null || !networkAvailability.isOnline.value || ignoreContextBudget)) {
+        if (useOpenAiWebSearch && !webSearchRouteMatches(initialState, initialState)) {
             showSnackbar("Web Search needs a supported OpenAI API-key model, an online connection and no MCP selection.")
             return false
         }
@@ -2589,21 +2615,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         chatGenerationJob = viewModelScope.launch {
             try {
-                val promptContext = if (useOpenAiWebSearch) {
-                    NativeChatPromptContext(
-                        initialState.renderedInstructions.takeIf { initialState.includeSystemProfileInChat && it.isNotBlank() },
-                        initialState.mergedProfile.takeIf { initialState.includeSystemProfileInChat },
-                    )
-                } else prepareNativeChatPromptContext(_uiState.value) ?: return@launch
+                val promptContext = (if (useOpenAiWebSearch) prepareWebSearchContext(initialState, trimmed)
+                    else prepareNativeChatPromptContext(_uiState.value)) ?: return@launch
 
                 currentCoroutineContext().ensureActive()
                 if (generationId != activeChatGenerationId.get()) return@launch
-                if (useOpenAiWebSearch) {
-                    if (nativeChatContextWarning(initialState, trimmed, promptContext.systemPrompt) != null) {
-                        showSnackbar("Web Search context exceeds the budget. Shorten it or start a new chat, then send again.")
-                        return@launch
-                    }
-                } else if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
+                if (!useOpenAiWebSearch && !ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
                         mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val toolOrigin = _uiState.value
@@ -2637,8 +2654,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     showSnackbar("Chat or route changed. Send again.")
                     return@launch
                 }
-                if (useOpenAiWebSearch && (!networkAvailability.isOnline.value ||
-                        (nativeMcpSessionDelegate.isInitialized() && nativeMcpChatSession.armedSelection() != null))) {
+                if (useOpenAiWebSearch && !webSearchRouteMatches(initialState, preparedTarget)) {
                     showSnackbar("Web Search route changed. Send again.")
                     return@launch
                 }

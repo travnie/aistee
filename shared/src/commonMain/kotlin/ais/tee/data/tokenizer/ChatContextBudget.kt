@@ -18,6 +18,10 @@ private val knownContextWindows: Map<AiProvider, Map<String, ModelContextLimits>
         "gpt-5.6-terra" to gpt56Limits,
         "gpt-5.6-luna" to gpt56Limits,
         "gpt-5.5" to ModelContextLimits(1_050_000),
+        "gpt-6.2-sol" to gpt56Limits,
+        "gpt-6.2-astra" to gpt56Limits,
+        "gpt-6.1-terra" to gpt56Limits,
+        "gpt-6-luna" to gpt56Limits,
     ),
     AiProvider.CLAUDE to mapOf(
         "claude-sonnet-5" to ModelContextLimits(1_000_000),

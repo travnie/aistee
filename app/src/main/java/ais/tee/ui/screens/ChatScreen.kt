@@ -886,7 +886,7 @@ private fun NativeChatDetailPane(
                                             enabled = promptInput.isNotBlank() && !uiState.isChatGenerating,
                                             onClick = {
                                                 showChatActionsMenu = false
-                                                viewModel.sendChatMessage(promptInput, useOpenAiWebSearch = true)
+                                                viewModel.sendWebSearchMessage(promptInput)
                                             },
                                             modifier = Modifier.testTag("btn_send_web_search"),
                                         )

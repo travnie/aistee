@@ -11,6 +11,7 @@ import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.normalizeApiProcessingMode
 import ais.tee.data.model.runtimeCapabilities
+import ais.tee.data.model.supportsOpenAiWebSearch
 import ais.tee.data.model.Profile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -62,7 +63,8 @@ internal data class NativeChatSendRequest(
         require(!useOpenAiWebSearch || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
                 chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
-                !allowSingleProviderSimulationFallback && tools.isEmpty() && openAiToolRequestScope == null
+                !allowSingleProviderSimulationFallback && tools.isEmpty() && openAiToolRequestScope == null &&
+                supportsOpenAiWebSearch(selectedModel)
             )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
     }
     init {
