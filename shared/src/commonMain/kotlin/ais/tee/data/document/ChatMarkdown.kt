@@ -2,6 +2,7 @@ package ais.tee.data.document
 
 import ais.tee.data.model.safeOpenAiCitationUrl
 import ais.tee.data.model.MAX_OPENAI_CITATIONS
+import ais.tee.data.model.validCitationEnd
 import org.intellij.markdown.IElementType
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
@@ -67,7 +68,7 @@ fun parseChatMarkdown(text: String, sourceLinks: List<Pair<Int, String>>): List<
     return runCatching {
         val reader = ChatMarkdownReader(math.text, math)
         val links = sourceLinks.asSequence().filter { (end, url) ->
-            end in 1..text.length && safeOpenAiCitationUrl(url) != null
+            validCitationEnd(text, end) && safeOpenAiCitationUrl(url) != null
         }.distinct().take(MAX_OPENAI_CITATIONS).sortedBy { it.first }.toList()
         if (links.isEmpty()) reader.blocks(root.children, depth = 0)
         else reader.blocksWithSourceLinks(root.children, links)
@@ -79,47 +80,55 @@ private class ChatMarkdownReader(private val source: String, private val math: C
     private fun ASTNode.text(): String = math.restore(raw())
     private fun ASTNode.raw(): String = source.substring(startOffset, endOffset)
 
+    private data class SourceBlock(
+        val start: Int,
+        val original: String,
+        val rendered: List<ChatMarkdownBlock>,
+    )
+
     fun blocksWithSourceLinks(nodes: List<ASTNode>, links: List<Pair<Int, String>>): List<ChatMarkdownBlock> {
-        val result = mutableListOf<ChatMarkdownBlock>()
         var previousEnd = 0
         var originalEnd = 0
-        var next = 0
-        nodes.forEach { node ->
+        val blocks = nodes.mapNotNull { node ->
             val start = originalEnd + math.restore(source.substring(previousEnd, node.startOffset)).length
             val original = math.restore(node.raw())
             originalEnd = start + original.length
             previousEnd = node.endOffset
             val rendered = blocks(listOf(node), depth = 0)
-            val markers = mutableListOf<Pair<Int, ChatMarkdownSpan>>()
-            while (next < links.size && links[next].first <= originalEnd) {
-                markers += (links[next].first - start) to ChatMarkdownSpan(
-                    " [${next + 1}]", bold = true, link = links[next].second,
-                )
-                next++
-            }
-            if (markers.isEmpty()) {
-                result += rendered
-            } else {
-                val single = rendered.singleOrNull()
-                // Exact insertion only when visible spans map directly onto the raw text.
-                // Otherwise keep markers beside the entire cited block, not a guessed sentence.
-                when (single) {
-                    is ChatMarkdownBlock.Paragraph -> result += single.copy(spans = citeSpans(single.spans, original, markers))
-                    is ChatMarkdownBlock.Heading -> result += single.copy(spans = citeSpans(single.spans, original, markers))
-                    else -> {
-                        result += rendered
-                        result += ChatMarkdownBlock.Paragraph(listOf(ChatMarkdownSpan("Sources:")) + markers.map { it.second })
+            rendered.takeIf { it.isNotEmpty() }?.let { SourceBlock(start, original, it) }
+        }
+        var next = 0
+        return buildList {
+            blocks.forEachIndexed { index, block ->
+                // Whitespace and hidden nodes belong to the preceding visible block.
+                val boundary = blocks.getOrNull(index + 1)?.start ?: Int.MAX_VALUE
+                val markers = mutableListOf<Pair<Int, ChatMarkdownSpan>>()
+                while (next < links.size && links[next].first <= boundary) {
+                    markers += (links[next].first - block.start) to ChatMarkdownSpan(
+                        " [${next + 1}]", bold = true, link = links[next].second,
+                    )
+                    next++
+                }
+                if (markers.isEmpty()) {
+                    addAll(block.rendered)
+                } else {
+                    when (val single = block.rendered.singleOrNull()) {
+                        is ChatMarkdownBlock.Paragraph -> add(single.copy(spans = citeSpans(single.spans, block.original, markers)))
+                        is ChatMarkdownBlock.Heading -> add(single.copy(spans = citeSpans(single.spans, block.original, markers)))
+                        else -> {
+                            addAll(block.rendered)
+                            add(ChatMarkdownBlock.Paragraph(listOf(ChatMarkdownSpan("Sources:")) + markers.map { it.second }))
+                        }
                     }
                 }
             }
+            if (next < links.size) {
+                add(ChatMarkdownBlock.Paragraph(listOf(ChatMarkdownSpan("Sources:")) +
+                    links.drop(next).mapIndexed { index, link ->
+                        ChatMarkdownSpan(" [${next + index + 1}]", bold = true, link = link.second)
+                    }))
+            }
         }
-        if (next < links.size) {
-            result += ChatMarkdownBlock.Paragraph(listOf(ChatMarkdownSpan("Sources:")) +
-                links.drop(next).mapIndexed { index, link ->
-                    ChatMarkdownSpan(" [${next + index + 1}]", bold = true, link = link.second)
-                })
-        }
-        return result
     }
 
     private fun citeSpans(
@@ -319,7 +328,7 @@ private class ChatMarkdownReader(private val source: String, private val math: C
             MarkdownElementTypes.FULL_REFERENCE_LINK,
             MarkdownElementTypes.SHORT_REFERENCE_LINK -> {
                 val destination = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
-                    ?.text()?.trim()?.removeSurrounding("<", ">")?.replace("&amp;", "&")
+                    ?.text()?.trim()?.removeSurrounding("<", ">")
                 val label = node.children.firstOrNull {
                     it.type == MarkdownElementTypes.LINK_TEXT || it.type == MarkdownElementTypes.LINK_LABEL
                 }
@@ -369,7 +378,7 @@ private class ChatMarkdownReader(private val source: String, private val math: C
 
 /** Closing delimiter for a dangling top-level code fence; used only outside export frames. */
 internal fun danglingChatFence(text: String): String? {
-    if ("```" !in text && "~~~" !in text) return null
+    if (text.length > MAX_CHAT_MARKDOWN_CHARS || ("```" !in text && "~~~" !in text)) return null
     val root = runCatching {
         MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(text as CharSequence)
     }.getOrNull() ?: return null

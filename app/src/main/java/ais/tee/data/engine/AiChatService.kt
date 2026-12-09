@@ -18,6 +18,7 @@ import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.OpenAiCitation
 import ais.tee.data.model.MAX_OPENAI_CITATIONS
 import ais.tee.data.model.safeOpenAiCitationUrl
+import ais.tee.data.model.openAiCitationAuthority
 import ais.tee.data.model.supportsOpenAiWebSearch
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
@@ -2483,16 +2484,23 @@ class AiChatService(
                         if (start < 0 || end < start || end >= textLength) return@mapNotNull null
                         val title = annotation.string("title")?.takeIf { it.length in 1..512 && it.isNotBlank() }
                             ?: return@mapNotNull null
-                        val url = annotation.string("url")?.let(::safeOpenAiCitationUrl)?.toHttpUrlOrNull()
+                        val url = annotation.string("url")?.let(::normalizeOpenAiCitationUrl)
                             ?: return@mapNotNull null
-                        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return@mapNotNull null
-                        OpenAiCitation(start, end, title, url.toString(), blockIndex,
+                        OpenAiCitation(start, end, title, url, blockIndex,
                             blockOffset + blockText.offsetByCodePoints(0, end + 1))
                     }
             }
             .distinct()
             .take(MAX_OPENAI_CITATIONS)
             .toList()
+    }
+
+    internal fun normalizeOpenAiCitationUrl(raw: String): String? {
+        openAiCitationAuthority(raw) ?: return null
+        val encoded = raw.replace(Regex("%(?![0-9A-Fa-f]{2})"), "%25")
+        val url = encoded.toHttpUrlOrNull() ?: return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+        return safeOpenAiCitationUrl(url.toString())
     }
 
     internal fun applyClaudeReplayEvent(
