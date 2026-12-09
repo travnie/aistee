@@ -22709,3 +22709,9 @@ SPLais/tee/data/model/OpenAiCitation$$serializer;->getDescriptor()Lkotlinx/seria
 SPLais/tee/data/model/ProviderRuntimeCapabilitiesKt;-><clinit>()V
 SPLais/tee/data/model/ModelChatMessage;->getOpenAiCitations()Ljava/util/List;
 SPLais/tee/ui/viewmodel/StudioViewModelKt;->openAiWebSearchEligible(Lais/tee/ui/viewmodel/StudioUiState;)Z
+SPLais/tee/data/document/ChatMarkdownKt;->parseChatMarkdown(Ljava/lang/String;Ljava/util/List;)Ljava/util/List;
+SPLais/tee/data/model/ModelChatMessage;->isImported()Z
+SPLais/tee/ui/screens/ChatMarkdownContentKt;->rememberChatMarkdown(Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Landroidx/compose/runtime/Composer;II)Lais/tee/ui/screens/ChatMarkdownRender;
+SPLais/tee/ui/screens/MarkdownRenderKey;-><init>(Ljava/lang/String;Ljava/util/List;)V
+SPLais/tee/ui/screens/MarkdownRenderKey;->equals(Ljava/lang/Object;)Z
+SPLais/tee/ui/screens/MarkdownRenderKey;->hashCode()I
