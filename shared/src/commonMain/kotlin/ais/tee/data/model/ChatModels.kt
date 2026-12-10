@@ -48,6 +48,15 @@ enum class WebAiService(
         brandHexColor = 0xFF0EA5E9,
         browserOnly = true,
     ),
+    ANTIGRAVITY(
+        id = "google-antigravity",
+        displayName = "Google Antigravity",
+        shortName = "Antigravity",
+        url = "https://antigravity.google.com/",
+        description = "Google Antigravity remote sessions · opens in browser",
+        brandHexColor = 0xFF0EA5E9,
+        browserOnly = true,
+    ),
     DEEPSEEK(
         id = "deepseek",
         displayName = "DeepSeek Chat",
@@ -136,6 +145,7 @@ enum class WebAiService(
             CHATGPT,
             GEMINI,
             AI_STUDIO,
+            ANTIGRAVITY,
             DEEPSEEK,
             KIMI,
             VIBE,
