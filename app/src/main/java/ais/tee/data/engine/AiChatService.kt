@@ -15,6 +15,11 @@ import ais.tee.data.model.hasKeyFor
 import ais.tee.data.model.ClientToolCallingStrategy
 import ais.tee.data.model.MAX_NATIVE_TOOL_ROUNDS
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.OpenAiCitation
+import ais.tee.data.model.MAX_OPENAI_CITATIONS
+import ais.tee.data.model.safeOpenAiCitationUrl
+import ais.tee.data.model.openAiCitationAuthority
+import ais.tee.data.model.supportsOpenAiWebSearch
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
@@ -42,6 +47,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Call
 import okhttp3.Callback
@@ -49,6 +55,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okio.BufferedSource
 import java.io.IOException
 import java.security.MessageDigest
@@ -237,6 +245,14 @@ internal fun buildScopedOpenAiHttpClient(base: OkHttpClient): OkHttpClient = bas
     .followSslRedirects(false)
     .build()
 
+/** One-shot even for HTTP 503 Retry-After: 0. No second paid POST without consent. */
+internal fun oneShotOpenAiBody(body: RequestBody): RequestBody = object : RequestBody() {
+    override fun contentType() = body.contentType()
+    override fun contentLength() = body.contentLength()
+    override fun isOneShot() = true
+    override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+}
+
 class AiChatService(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -254,7 +270,8 @@ class AiChatService(
     private data class OpenAiGenerationResult(
         val text: String,
         val replayState: String?,
-        val usage: ProviderUsage?
+        val usage: ProviderUsage?,
+        val citations: List<OpenAiCitation> = emptyList(),
     )
 
     private data class ClaudeGenerationResult(
@@ -303,6 +320,11 @@ class AiChatService(
     }
     private val scopedOpenAiFlexHttpClient by lazy {
         buildScopedOpenAiHttpClient(openAiFlexHttpClient)
+    }
+    private val scopedOpenAiStreamingHttpClient by lazy {
+        buildScopedOpenAiHttpClient(streamingHttpClient).newBuilder()
+            .callTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+            .build()
     }
     private val claudeMetadataHttpClient: OkHttpClient = buildClaudeMetadataHttpClient(httpClient)
     // Lazy: this service is built at app start; most installs never configure a custom endpoint.
@@ -1138,7 +1160,13 @@ class AiChatService(
         apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
         chatGptPlan: ChatGptPlanAuth? = null,
         openAiToolRequestScope: NativeToolRequestScope? = null,
+        useOpenAiWebSearch: Boolean = false,
     ): ModelChatMessage = withContext(Dispatchers.IO) {
+        require(!useOpenAiWebSearch || (
+            provider == AiProvider.CHATGPT && chatGptPlan == null &&
+                apiKeys.openAiKey.isNotBlank() && tools.isEmpty() &&
+                openAiToolRequestScope == null && !allowSimulationFallback
+            )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
         require(tools.isEmpty() || executeTool != null) {
             "A tool executor is required when client tools are offered"
         }
@@ -1172,6 +1200,7 @@ class AiChatService(
         var resolvedModel = effectiveModel
         var providerReplayState: String? = null
         var providerUsage: ProviderUsage? = null
+        var providerCitations: List<OpenAiCitation> = emptyList()
         var isPartial = false
 
         val (key, isKeyProvided) = when (provider) {
@@ -1218,6 +1247,17 @@ class AiChatService(
                     }
                     AiProvider.CHATGPT -> {
                         val result = when {
+                            useOpenAiWebSearch -> if (onTextDelta != null) {
+                                callOpenAiStreamApi(
+                                    prompt, effectiveModel, key, systemInstruction, conversationHistory.map { it.copy(providerReplayState = null) },
+                                    onTextDelta, apiProcessingMode, useWebSearch = true,
+                                )
+                            } else {
+                                callOpenAiApi(
+                                    prompt, effectiveModel, key, systemInstruction, conversationHistory.map { it.copy(providerReplayState = null) },
+                                    apiProcessingMode, useWebSearch = true,
+                                )
+                            }
                             tools.isNotEmpty() -> callOpenAiToolApi(
                                 prompt = prompt,
                                 model = effectiveModel,
@@ -1238,8 +1278,9 @@ class AiChatService(
                                 apiProcessingMode
                             )
                         }
-                        providerReplayState = if (openAiToolRequestScope == null) result.replayState else null
+                        providerReplayState = if (openAiToolRequestScope == null && !useOpenAiWebSearch) result.replayState else null
                         providerUsage = result.usage
+                        providerCitations = result.citations
                         result.text
                     }
                     AiProvider.CLAUDE -> {
@@ -1313,7 +1354,8 @@ class AiChatService(
                         usage = providerUsage,
                         activeProfileNotes = activeNotes,
                         providerReplayState = providerReplayState,
-                        endpointTag = customEndpointTag
+                        endpointTag = customEndpointTag,
+                        openAiCitations = providerCitations,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1332,7 +1374,7 @@ class AiChatService(
                         isError = true,
                         isSimulated = false,
                         latencyMs = latency,
-                        activeProfileNotes = listOf("API Request Failed - Simulation disabled for All Models")
+                        activeProfileNotes = listOf("API Request Failed - Simulation disabled")
                     )
                 }
                 return@withContext ModelChatMessage(
@@ -1565,10 +1607,14 @@ class AiChatService(
         input: JsonArray,
         apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
         executionSource: ProviderExecutionSource = ProviderExecutionSource.API_KEY,
+        useWebSearch: Boolean = false,
     ): JsonObject = buildJsonObject {
         val routeCapabilities = executionSource.openAiResponsesRouteCapabilities()
         require(routeCapabilities.available) {
             "Selected execution source is not a direct OpenAI Responses route"
+        }
+        require(!useWebSearch || (routeCapabilities.permitsWebSearch && supportsOpenAiWebSearch(model))) {
+            "Selected execution source does not permit OpenAI Web Search"
         }
         put(JSON_MODEL_KEY, model)
         put(JSON_INPUT_KEY, input)
@@ -1587,6 +1633,11 @@ class AiChatService(
         if (stream || routeCapabilities.requiresStreaming) put(JSON_STREAM_KEY, true)
         if (!systemInstruction.isNullOrBlank()) {
             put(JSON_INSTRUCTIONS_KEY, systemInstruction)
+        }
+        if (useWebSearch) {
+            putJsonArray("tools") {
+                addJsonObject { put("type", "web_search") }
+            }
         }
     }
 
@@ -1791,6 +1842,7 @@ class AiChatService(
         systemInstruction: String?,
         conversationHistory: List<ModelChatMessage>,
         apiProcessingMode: ApiProcessingMode,
+        useWebSearch: Boolean = false,
     ): OpenAiGenerationResult {
         val url = "https://api.openai.com/v1/responses"
         val input = buildOpenAiResponseInput(
@@ -1805,6 +1857,7 @@ class AiChatService(
             systemInstruction = systemInstruction,
             input = input,
             apiProcessingMode = apiProcessingMode,
+            useWebSearch = useWebSearch,
         )
 
         val body = requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
@@ -1812,13 +1865,18 @@ class AiChatService(
             .url(url)
             .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
             .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-            .post(body)
+            .post(if (useWebSearch) oneShotOpenAiBody(body) else body)
             .build()
 
         val responseBody = executeCancellableJson(
             request,
             "Empty response from OpenAI server",
-            client = if (apiProcessingMode == ApiProcessingMode.FLEX) openAiFlexHttpClient else httpClient,
+            client = when {
+                useWebSearch && apiProcessingMode == ApiProcessingMode.FLEX -> scopedOpenAiFlexHttpClient
+                useWebSearch -> scopedOpenAiHttpClient
+                apiProcessingMode == ApiProcessingMode.FLEX -> openAiFlexHttpClient
+                else -> httpClient
+            },
         )
         val parsed = json.parseToJsonElement(responseBody).jsonObject
         ensureOpenAiBufferedResponseCompleted(parsed)
@@ -1826,7 +1884,8 @@ class AiChatService(
             text = extractOpenAiResponseText(parsed)
                 ?: "Received empty message content from OpenAI.",
             replayState = extractOpenAiReplayState(parsed),
-            usage = extractOpenAiUsage(parsed)
+            usage = extractOpenAiUsage(parsed),
+            citations = if (useWebSearch) extractOpenAiCitations(parsed) else emptyList(),
         )
     }
 
@@ -2399,6 +2458,51 @@ class AiChatService(
             .joinToString(separator = "")
             .takeIf { it.isNotEmpty() }
 
+    internal fun extractOpenAiCitations(response: JsonObject): List<OpenAiCitation> {
+        fun JsonObject.string(key: String): String? =
+            (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+        var textOffset = 0
+        return (response[JSON_OUTPUT_KEY] as? JsonArray).orEmpty().asSequence()
+            .mapNotNull { it as? JsonObject }
+            .filter { it.string(STREAM_TYPE_KEY) == STREAM_MESSAGE_KEY }
+            .flatMap { (it[JSON_CONTENT_KEY] as? JsonArray).orEmpty().asSequence() }
+            .mapNotNull { it as? JsonObject }
+            .filter { it.string(STREAM_TYPE_KEY) == OPENAI_OUTPUT_TEXT }
+            .withIndex()
+            .flatMap { (blockIndex, block) ->
+                val blockText = block.string(JSON_TEXT_KEY).orEmpty()
+                val blockOffset = textOffset
+                textOffset += blockText.length
+                val textLength = blockText.codePointCount(0, blockText.length)
+                (block["annotations"] as? JsonArray).orEmpty().asSequence()
+                    .mapNotNull { it as? JsonObject }
+                    .mapNotNull { annotation ->
+                        if (annotation.string(STREAM_TYPE_KEY) != "url_citation") return@mapNotNull null
+                        val start = (annotation["start_index"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                        val end = (annotation["end_index"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                        // Responses defines end_index as the last cited character (inclusive).
+                        if (start < 0 || end < start || end >= textLength) return@mapNotNull null
+                        val title = annotation.string("title")?.takeIf { it.length in 1..512 && it.isNotBlank() }
+                            ?: return@mapNotNull null
+                        val url = annotation.string("url")?.let(::normalizeOpenAiCitationUrl)
+                            ?: return@mapNotNull null
+                        OpenAiCitation(start, end, title, url, blockIndex,
+                            blockOffset + blockText.offsetByCodePoints(0, end + 1))
+                    }
+            }
+            .distinct()
+            .take(MAX_OPENAI_CITATIONS)
+            .toList()
+    }
+
+    internal fun normalizeOpenAiCitationUrl(raw: String): String? {
+        openAiCitationAuthority(raw) ?: return null
+        val encoded = raw.replace(Regex("%(?![0-9A-Fa-f]{2})"), "%25")
+        val url = encoded.toHttpUrlOrNull() ?: return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+        return safeOpenAiCitationUrl(url.toString())
+    }
+
     internal fun applyClaudeReplayEvent(
         blocks: MutableMap<Int, JsonObject>,
         event: JsonObject
@@ -2641,6 +2745,7 @@ class AiChatService(
         apiProcessingMode: ApiProcessingMode,
         executionSource: ProviderExecutionSource = ProviderExecutionSource.API_KEY,
         replayScope: String? = null,
+        useWebSearch: Boolean = false,
     ): OpenAiGenerationResult {
         val input = buildOpenAiResponseInput(
             prompt = prompt,
@@ -2656,29 +2761,40 @@ class AiChatService(
             input = input,
             apiProcessingMode = apiProcessingMode,
             executionSource = executionSource,
+            useWebSearch = useWebSearch,
         )
         val request = Request.Builder()
             .url(OPENAI_RESPONSES_API_URL)
             .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
             .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-            .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+            .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
+                .let { if (useWebSearch) oneShotOpenAiBody(it) else it })
             .build()
         var replayState: String? = null
         var usage: ProviderUsage? = null
+        var citations: List<OpenAiCitation> = emptyList()
+        var citationText: String? = null
         val text = executeSse(
             request = request,
             extractText = ::extractOpenAiStreamText,
             isComplete = ::isOpenAiStreamComplete,
             onTextDelta = onTextDelta,
+            client = if (useWebSearch) scopedOpenAiStreamingHttpClient else streamingHttpClient,
             onEvent = { event ->
                 extractOpenAiCompletedReplayState(event)?.let { replayState = scopeOpenAiReplayState(it, replayScope) }
                 usage = mergeProviderUsage(usage, extractOpenAiCompletedUsage(event))
+                if (useWebSearch && event[STREAM_TYPE_KEY]?.jsonPrimitive?.contentOrNull == OPENAI_RESPONSE_COMPLETED) {
+                    val completed = event[STREAM_RESPONSE_KEY] as? JsonObject
+                    citationText = completed?.let(::extractOpenAiResponseText)
+                    citations = completed?.let(::extractOpenAiCitations).orEmpty()
+                }
             }
         )
         return OpenAiGenerationResult(
             text = text.ifEmpty { "Received empty message content from OpenAI." },
             replayState = replayState,
-            usage = usage
+            usage = usage,
+            citations = if (citationText == text) citations else emptyList(),
         )
     }
 

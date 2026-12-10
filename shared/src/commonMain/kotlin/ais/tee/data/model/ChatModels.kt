@@ -525,9 +525,13 @@ data class ModelChatMessage(
     val toolReceipts: List<NativeToolReceipt> = emptyList(),
     /** Cards from skills the model called for this reply; shown only to the user. */
     val skillCards: List<ActiveSkillCard> = emptyList(),
+    /** OpenAI Responses URL citations. URLs are validated before storage and again before rendering. */
+    val openAiCitations: List<OpenAiCitation> = emptyList(),
     @Transient val providerReplayState: String? = null,
     /** [customEndpointTag] of the custom endpoint that produced this reply; null for every other reply. */
     val endpointTag: String? = null,
+    /** Untrusted links from an explicit Markdown v2 source frame. Display/export only, never replay. */
+    val importedSourceUrls: List<String> = emptyList(),
 ) {
     /** User text, identifiers, profile notes and opaque replay state are sensitive debug payloads. */
     override fun toString(): String =
@@ -537,3 +541,14 @@ data class ModelChatMessage(
             "skillCards=${skillCards.size}, providerReplayState=<redacted>, " +
             "isError=$isError, isSimulated=$isSimulated, isPartial=$isPartial, isImported=$isImported, isQueued=$isQueued)"
 }
+
+@Serializable
+data class OpenAiCitation(
+    val startIndex: Int,
+    val endIndex: Int,
+    val title: String,
+    val url: String,
+    val textBlockIndex: Int = 0,
+    /** UTF-16 insertion point in the concatenated visible response. */
+    val absoluteEndIndex: Int = -1,
+)
