@@ -2,6 +2,7 @@ package ais.tee.data.engine
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -51,7 +52,7 @@ object AgentClientProtocol {
     }
 
     fun newSession(id: Long, cwd: String): String {
-        require(cwd.isNotBlank() && cwd.length <= 4096 && '\u0000' !in cwd)
+        require(cwd.length <= 4096 && cwd.none { it.isISOControl() } && isAbsolutePath(cwd))
         return request(id, "session/new", buildJsonObject {
             put("cwd", cwd)
             put("mcpServers", JsonArray(emptyList()))
@@ -86,6 +87,19 @@ object AgentClientProtocol {
             put("id", request.id)
             put("result", buildJsonObject {
                 put("outcome", buildJsonObject { put("outcome", "cancelled") })
+            })
+        }.toString()
+    }
+
+    /** No advertised filesystem or terminal support. Reply without executing. */
+    fun rejectUnsupportedRequest(request: AcpSessionEvent.ServerRequest): String {
+        require(request.method != "session/request_permission" && validRpcId(request.id))
+        return buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", request.id)
+            put("error", buildJsonObject {
+                put("code", -32601)
+                put("message", "Method not supported")
             })
         }.toString()
     }
@@ -127,7 +141,7 @@ object AgentClientProtocol {
             }
             "tool_call", "tool_call_update" -> {
                 val id = update.string("toolCallId")?.takeIf(::validId) ?: return AcpSessionEvent.Ignored
-                AcpSessionEvent.ToolUpdate(id, update.string("title")?.take(512), update.string("status")?.take(64))
+                AcpSessionEvent.ToolUpdate(id, update.string("title")?.bounded(512), update.string("status")?.bounded(64))
             }
             else -> AcpSessionEvent.Ignored
         }
@@ -137,7 +151,19 @@ object AgentClientProtocol {
         id.isNotBlank() && id.length <= MAX_ID_CHARS && id.none { it.isISOControl() }
 
     private fun validRpcId(id: JsonPrimitive): Boolean =
-        if (id.isString) validId(id.content) else id.longOrNull != null
+        id == JsonNull || if (id.isString) id.content.length <= MAX_ID_CHARS else id.longOrNull != null
+
+    // Lexical check only; the host must resolve and authorize its own workspace.
+    private fun isAbsolutePath(path: String): Boolean =
+        path.startsWith("/") || path.startsWith("\\\\") ||
+            (path.length >= 3 && (path[0] in 'A'..'Z' || path[0] in 'a'..'z') &&
+                path[1] == ':' && (path[2] == '/' || path[2] == '\\'))
+
+    private fun String.bounded(max: Int): String {
+        if (length <= max) return this
+        val end = if (this[max - 1] in '\uD800'..'\uDBFF') max - 1 else max
+        return substring(0, end)
+    }
 
     private fun JsonObject.string(key: String): String? =
         (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull

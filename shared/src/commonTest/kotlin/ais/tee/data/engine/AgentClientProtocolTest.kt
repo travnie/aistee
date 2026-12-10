@@ -1,6 +1,7 @@
 package ais.tee.data.engine
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -22,6 +23,13 @@ class AgentClientProtocolTest {
         AgentClientProtocol.verifyInitialization("""{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}""", 0)
         assertFailsWith<IllegalArgumentException> {
             AgentClientProtocol.verifyInitialization("""{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":2}}""", 0)
+        }
+        listOf("workspace", "C:workspace", "1:/workspace", "").forEach { path ->
+            assertFailsWith<IllegalArgumentException> { AgentClientProtocol.newSession(1, path) }
+        }
+        listOf("C:\\workspace", "D:/workspace", "\\\\server\\share").forEach { path ->
+            assertEquals(path, payload(AgentClientProtocol.newSession(1, path))["params"]!!
+                .jsonObject["cwd"]?.jsonPrimitive?.content)
         }
         val start = payload(AgentClientProtocol.newSession(1, "/workspace"))
         assertEquals("session/new", start["method"]?.jsonPrimitive?.content)
@@ -59,6 +67,14 @@ class AgentClientProtocolTest {
     }
 
     @Test
+    fun toolTitleDoesNotSplitSurrogatePairs() {
+        val title = "x".repeat(511) + "\uD83D\uDE00"
+        val frame = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-a","update":{"sessionUpdate":"tool_call","toolCallId":"tool-a","title":"$title"}}}"""
+        assertEquals(AcpSessionEvent.ToolUpdate("tool-a", "x".repeat(511), null),
+            AgentClientProtocol.event(frame, "session-a", 2))
+    }
+
+    @Test
     fun permissionRequestsRequireExplicitCancellationAndAreNotText() {
         val request = """{"jsonrpc":"2.0","id":"approval-a","method":"session/request_permission","params":{"sessionId":"session-a","toolCall":{"toolCallId":"tool-a"},"options":[]}}"""
         val event = AgentClientProtocol.event(request, "session-a", 2) as AcpSessionEvent.ServerRequest
@@ -67,6 +83,14 @@ class AgentClientProtocolTest {
         assertEquals("cancelled", cancellation["result"]!!.jsonObject["outcome"]!!
             .jsonObject["outcome"]?.jsonPrimitive?.content)
         assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(request, "session-b", 2))
+        val nullId = AgentClientProtocol.event(request.replace("\"approval-a\"", "null"), "session-a", 2)
+            as AcpSessionEvent.ServerRequest
+        assertEquals(JsonNull, payload(AgentClientProtocol.cancelPermission(nullId))["id"])
+        val unsupported = event.copy(method = "fs/read_text_file")
+        val error = payload(AgentClientProtocol.rejectUnsupportedRequest(unsupported))
+        assertEquals("approval-a", error["id"]?.jsonPrimitive?.content)
+        assertEquals("-32601", error["error"]!!.jsonObject["code"]?.jsonPrimitive?.content)
+        assertFailsWith<IllegalArgumentException> { AgentClientProtocol.rejectUnsupportedRequest(event) }
         assertFailsWith<IllegalArgumentException> {
             AgentClientProtocol.cancelPermission(event.copy(method = "fs/read_text_file"))
         }
@@ -84,6 +108,11 @@ class AgentClientProtocolTest {
             AgentClientProtocol.event(response.replace("end_turn", "max_tokens"), "session-a", 2))
         assertEquals(AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED),
             AgentClientProtocol.event(response.replace("end_turn", "unknown"), "session-a", 2))
-        assertFailsWith<IllegalArgumentException> { AgentClientProtocol.event("x".repeat(262_145), "session-a", 2) }
+        val failure = """{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"boom"}}"""
+        assertEquals(AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED),
+            AgentClientProtocol.event(failure, "session-a", 2))
+        assertEquals("ACP frame too large", assertFailsWith<IllegalArgumentException> {
+            AgentClientProtocol.event("x".repeat(262_145), "session-a", 2)
+        }.message)
     }
 }
