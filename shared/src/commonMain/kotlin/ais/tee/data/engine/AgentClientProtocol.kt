@@ -15,6 +15,10 @@ sealed interface AcpSessionEvent {
     data class AgentText(val delta: String) : AcpSessionEvent
     data class ToolUpdate(val id: String, val title: String?, val status: String?) : AcpSessionEvent
     data class ServerRequest(val id: JsonPrimitive, val method: String, val params: JsonObject) : AcpSessionEvent
+    // Host sends this protocol-level denial; never display it as a permission prompt.
+    data class ReplyRequired(val frame: String) : AcpSessionEvent {
+        override fun toString(): String = "ReplyRequired(<redacted>)"
+    }
     data class TurnFinished(val outcome: AcpTurnOutcome, val error: AcpRpcError? = null) : AcpSessionEvent
     data object Ignored : AcpSessionEvent
 }
@@ -22,7 +26,7 @@ sealed interface AcpSessionEvent {
 enum class AcpTurnOutcome { COMPLETED, LIMIT_REACHED, REFUSED, CANCELLED, FAILED }
 
 /** Provider message is untrusted UI detail, never a log or exception message. */
-data class AcpRpcError(val code: Long?, val providerMessage: String?) {
+data class AcpRpcError(val code: Long, val providerMessage: String) {
     override fun toString(): String = "AcpRpcError(code=$code)"
 }
 
@@ -31,7 +35,7 @@ class AcpRpcException(val error: AcpRpcError) :
 
 /**
  * ACP v1 framing. No process, credentials, permissions or transport ownership.
- * Host serializes prompts per session; updates have no turn ID in v1.
+ * Host routes frames to their owning session and serializes prompts; updates have no turn ID in v1.
  */
 object AgentClientProtocol {
     private const val MAX_FRAME_CHARS = 256 * 1024
@@ -90,27 +94,33 @@ object AgentClientProtocol {
     /** Cancel permission requests; no allow/approve path in this proof. */
     fun cancelPermission(request: AcpSessionEvent.ServerRequest): String {
         require(request.method == "session/request_permission" && validRpcId(request.id))
-        return buildJsonObject {
+        return permissionCancellation(request.id)
+    }
+
+    private fun permissionCancellation(id: JsonPrimitive): String =
+        buildJsonObject {
             put("jsonrpc", "2.0")
-            put("id", request.id)
+            put("id", id)
             put("result", buildJsonObject {
                 put("outcome", buildJsonObject { put("outcome", "cancelled") })
             })
         }.toString()
-    }
 
     /** No advertised filesystem or terminal support. Reply without executing. */
     fun rejectUnsupportedRequest(request: AcpSessionEvent.ServerRequest): String {
         require(request.method != "session/request_permission" && validRpcId(request.id))
-        return buildJsonObject {
+        return unsupportedReply(request.id)
+    }
+
+    private fun unsupportedReply(id: JsonPrimitive): String =
+        buildJsonObject {
             put("jsonrpc", "2.0")
-            put("id", request.id)
+            put("id", id)
             put("error", buildJsonObject {
                 put("code", -32601)
                 put("message", "Method not supported")
             })
         }.toString()
-    }
 
     fun event(frame: String, sessionId: String, promptId: Long): AcpSessionEvent {
         require(validId(sessionId) && promptId >= 0)
@@ -120,7 +130,8 @@ object AgentClientProtocol {
             if ("method" in root) return AcpSessionEvent.Ignored
             if (!matchesId(root, promptId)) return AcpSessionEvent.Ignored
             if ("error" in root) {
-                val error = (root["error"] as? JsonObject)?.rpcError()
+                if ("result" in root) return AcpSessionEvent.Ignored
+                val error = (root["error"] as? JsonObject)?.rpcError() ?: return AcpSessionEvent.Ignored
                 return AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED, error)
             }
             val result = root["result"] as? JsonObject ?: return AcpSessionEvent.Ignored
@@ -139,9 +150,11 @@ object AgentClientProtocol {
             if (!validRpcId(id)) return AcpSessionEvent.Ignored
             val requestSessionId = params?.string("sessionId")
             if (method == "session/request_permission") {
-                if (requestSessionId != sessionId) return AcpSessionEvent.Ignored
+                if (requestSessionId != sessionId) {
+                    return AcpSessionEvent.ReplyRequired(permissionCancellation(id))
+                }
             } else if (params != null && "sessionId" in params && requestSessionId != sessionId) {
-                return AcpSessionEvent.Ignored
+                return AcpSessionEvent.ReplyRequired(unsupportedReply(id))
             }
             // Unscoped extension requests still need a method-not-found reply.
             return AcpSessionEvent.ServerRequest(id, method, params ?: buildJsonObject {})
@@ -184,9 +197,10 @@ object AgentClientProtocol {
         return substring(0, end)
     }
 
-    private fun JsonObject.rpcError(): AcpRpcError {
-        val code = (get("code") as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-        return AcpRpcError(code, string("message")?.bounded(1024))
+    private fun JsonObject.rpcError(): AcpRpcError? {
+        val code = (get("code") as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return null
+        val message = string("message") ?: return null
+        return AcpRpcError(code, message.bounded(1024))
     }
 
     private fun JsonObject.string(key: String): String? =
@@ -210,8 +224,10 @@ object AgentClientProtocol {
         val root = parse(frame)
         require(matchesId(root, id) && "method" !in root) { "Unexpected ACP reply" }
         if ("error" in root) {
-            val error = root["error"] as? JsonObject ?: throw IllegalArgumentException("Invalid ACP error")
-            throw AcpRpcException(error.rpcError())
+            require("result" !in root) { "Invalid ACP reply" }
+            val error = (root["error"] as? JsonObject)?.rpcError()
+                ?: throw IllegalArgumentException("Invalid ACP error")
+            throw AcpRpcException(error)
         }
         return root["result"] as? JsonObject ?: throw IllegalArgumentException("Missing ACP result")
     }

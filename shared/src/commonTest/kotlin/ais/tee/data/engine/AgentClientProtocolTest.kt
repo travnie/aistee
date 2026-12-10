@@ -82,7 +82,8 @@ class AgentClientProtocolTest {
         assertEquals("approval-a", cancellation["id"]?.jsonPrimitive?.content)
         assertEquals("cancelled", cancellation["result"]!!.jsonObject["outcome"]!!
             .jsonObject["outcome"]?.jsonPrimitive?.content)
-        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(request, "session-b", 2))
+        val wrongSession = AgentClientProtocol.event(request, "session-b", 2) as AcpSessionEvent.ReplyRequired
+        assertEquals(cancellation, payload(wrongSession.frame))
         val nullId = AgentClientProtocol.event(request.replace("\"approval-a\"", "null"), "session-a", 2)
             as AcpSessionEvent.ServerRequest
         assertEquals(JsonNull, payload(AgentClientProtocol.cancelPermission(nullId))["id"])
@@ -107,12 +108,18 @@ class AgentClientProtocolTest {
         val withoutParams = AgentClientProtocol.event(missingParams, "session-a", 2)
             as AcpSessionEvent.ServerRequest
         assertEquals("10", payload(AgentClientProtocol.rejectUnsupportedRequest(withoutParams))["id"]?.jsonPrimitive?.content)
-        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(
-            request.replace("_extension", "session/request_permission"), "session-a", 2))
+        val unscopedPermission = AgentClientProtocol.event(
+            request.replace("_extension", "session/request_permission"), "session-a", 2) as AcpSessionEvent.ReplyRequired
+        val cancellation = payload(unscopedPermission.frame)
+        assertEquals("9", cancellation["id"]?.jsonPrimitive?.content)
+        assertEquals("cancelled", cancellation["result"]!!.jsonObject["outcome"]!!
+            .jsonObject["outcome"]?.jsonPrimitive?.content)
         assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(
             request.replace("_extension", "session/update").replace("\"id\":9,", ""), "session-a", 2))
-        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(
-            request.replace("\"extra\":true", "\"sessionId\":\"session-b\""), "session-a", 2))
+        val wrongSession = AgentClientProtocol.event(
+            request.replace("\"extra\":true", "\"sessionId\":\"session-b\""), "session-a", 2)
+            as AcpSessionEvent.ReplyRequired
+        assertEquals(reply, payload(wrongSession.frame))
     }
 
     @Test
@@ -129,7 +136,23 @@ class AgentClientProtocolTest {
         val bounded = assertFailsWith<AcpRpcException> {
             AgentClientProtocol.sessionId(frame.replace("quota exhausted", longMessage), 1)
         }
-        assertEquals(1024, bounded.error.providerMessage?.length)
+        assertEquals(1024, bounded.error.providerMessage.length)
+    }
+
+    @Test
+    fun malformedErrorsCannotCompleteAnActivePromptOrBecomeProviderFailures() {
+        val invalidErrors = listOf("null", "\"error\"", "{}", """{"code":-32000}""",
+            """{"code":"-32000","message":"bad"}""", """{"code":-32000,"message":null}""")
+        for (error in invalidErrors) {
+            val frame = """{"jsonrpc":"2.0","id":2,"error":$error}"""
+            assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(frame, "session-a", 2))
+            val failure = assertFailsWith<IllegalArgumentException> { AgentClientProtocol.sessionId(frame, 2) }
+            assertFalse(failure is AcpRpcException)
+        }
+        val mixed = """{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"bad"},"result":{"stopReason":"end_turn"}}"""
+        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(mixed, "session-a", 2))
+        val failure = assertFailsWith<IllegalArgumentException> { AgentClientProtocol.sessionId(mixed, 2) }
+        assertFalse(failure is AcpRpcException)
     }
 
     @Test
