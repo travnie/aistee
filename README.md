@@ -73,7 +73,7 @@ Android also accepts shared text, images and application files. Web content is s
 | Claude Code (official app) | External handoff | Claude-owned app/site | Via Claude | Not tracked by Aistee | Studio Tools → Agents; optional plan/code task, GitHub repo + branch, explicit confirmation, no token proxy |
 | Gemini Chat Web | Partial | Fresh Google OAuth may reject embedded user-agents | Yes | Generating + unread | Existing sessions work; embedded OAuth is provider-limited |
 | Google AI Studio | Browser tab preview | Google account in browser, first sign-in unverified | Via AI Studio | Browser-owned | Web chat picker → AI Studio. Encrypted Draft Vault, saved prompts and Studio instruction copy |
-| Google Antigravity | Browser tab preview | Google account in browser; remote session unverified | Provider-owned | Browser-owned | [Remote Control dashboard](https://antigravity.google/docs/remote-control/); local Draft Vault, Prompt Vault and Studio instruction copy |
+| Google Antigravity | Browser tab preview | Google account in browser; remote session unverified | Provider-owned | Browser-owned | [Remote Control dashboard](https://antigravity.google.com/) ([docs](https://antigravity.google/docs/remote-control/)); local Draft Vault, Prompt Vault and Studio instruction copy |
 | DeepSeek Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Kimi Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Mistral Vibe Web | Full | Provider WebView | Yes | Generating + unread | Provider-scoped activity tracking |
