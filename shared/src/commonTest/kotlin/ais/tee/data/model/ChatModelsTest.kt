@@ -38,6 +38,7 @@ class ChatModelsTest {
                 WebAiService.CHATGPT,
                 WebAiService.GEMINI,
                 WebAiService.AI_STUDIO,
+                WebAiService.ANTIGRAVITY,
                 WebAiService.DEEPSEEK,
                 WebAiService.KIMI,
                 WebAiService.VIBE
@@ -62,6 +63,17 @@ class ChatModelsTest {
         assertEquals("https://aistudio.google.com/", service.url)
         assertEquals(service, WebAiService.fromId(service.id))
         assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "AI Studio").all)
+        assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
+    }
+
+    @Test
+    fun antigravityIsSelectableButExcludedFromEmbeddedShareDestinations() {
+        val service = WebAiService.ANTIGRAVITY
+        assertTrue(service.browserOnly)
+        assertEquals("https://antigravity.google.com/", service.url)
+        assertEquals(service, WebAiService.fromId(service.id))
+        assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "Antigravity").all)
+        assertEquals(listOf(service), webChatSections(setOf(service)).favorites)
         assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
     }
 

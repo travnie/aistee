@@ -25,7 +25,7 @@ fun AiProvider.brandMark(): AiBrandMark = when (this) {
 fun WebAiService.brandMark(): AiBrandMark = when (this) {
     WebAiService.CHATGPT -> AiBrandMark.OPENAI
     WebAiService.CLAUDE -> AiBrandMark.CLAUDE
-    WebAiService.GEMINI, WebAiService.AI_STUDIO -> AiBrandMark.GEMINI
+    WebAiService.GEMINI, WebAiService.AI_STUDIO, WebAiService.ANTIGRAVITY -> AiBrandMark.GEMINI
     WebAiService.DEEPSEEK -> AiBrandMark.DEEPSEEK
     WebAiService.KIMI -> AiBrandMark.KIMI
     WebAiService.VIBE -> AiBrandMark.MISTRAL
