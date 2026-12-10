@@ -97,6 +97,42 @@ class AgentClientProtocolTest {
     }
 
     @Test
+    fun unscopedExtensionRequestsCanBeRejectedWithoutWeakeningSessionIsolation() {
+        val request = """{"jsonrpc":"2.0","id":9,"method":"_extension","params":{"extra":true}}"""
+        val event = AgentClientProtocol.event(request, "session-a", 2) as AcpSessionEvent.ServerRequest
+        val reply = payload(AgentClientProtocol.rejectUnsupportedRequest(event))
+        assertEquals("9", reply["id"]?.jsonPrimitive?.content)
+        assertEquals("-32601", reply["error"]!!.jsonObject["code"]?.jsonPrimitive?.content)
+        val missingParams = """{"jsonrpc":"2.0","id":10,"method":"_extension"}"""
+        val withoutParams = AgentClientProtocol.event(missingParams, "session-a", 2)
+            as AcpSessionEvent.ServerRequest
+        assertEquals("10", payload(AgentClientProtocol.rejectUnsupportedRequest(withoutParams))["id"]?.jsonPrimitive?.content)
+        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(
+            request.replace("_extension", "session/request_permission"), "session-a", 2))
+        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(
+            request.replace("_extension", "session/update").replace("\"id\":9,", ""), "session-a", 2))
+        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(
+            request.replace("\"extra\":true", "\"sessionId\":\"session-b\""), "session-a", 2))
+    }
+
+    @Test
+    fun handshakeErrorsRetainBoundedProviderDetailWithoutLoggingIt() {
+        val frame = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"quota exhausted","data":{"secret":"never"}}}"""
+        val error = assertFailsWith<AcpRpcException> { AgentClientProtocol.sessionId(frame, 1) }
+        assertEquals(AcpRpcError(-32000, "quota exhausted"), error.error)
+        assertFalse(error.toString().contains("quota exhausted"))
+        assertFalse(error.error.toString().contains("quota exhausted"))
+        assertFailsWith<AcpRpcException> { AgentClientProtocol.verifyInitialization(frame, 1) }
+        val mismatch = assertFailsWith<IllegalArgumentException> { AgentClientProtocol.sessionId(frame, 2) }
+        assertFalse(mismatch is AcpRpcException)
+        val longMessage = "x".repeat(1025)
+        val bounded = assertFailsWith<AcpRpcException> {
+            AgentClientProtocol.sessionId(frame.replace("quota exhausted", longMessage), 1)
+        }
+        assertEquals(1024, bounded.error.providerMessage?.length)
+    }
+
+    @Test
     fun onlyMatchingPromptResponsesCompleteTurns() {
         val response = """{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}"""
         assertEquals(AcpSessionEvent.TurnFinished(AcpTurnOutcome.COMPLETED),
@@ -109,8 +145,9 @@ class AgentClientProtocolTest {
         assertEquals(AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED),
             AgentClientProtocol.event(response.replace("end_turn", "unknown"), "session-a", 2))
         val failure = """{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"boom"}}"""
-        assertEquals(AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED),
+        assertEquals(AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED, AcpRpcError(-32000, "boom")),
             AgentClientProtocol.event(failure, "session-a", 2))
+        assertEquals(AcpSessionEvent.Ignored, AgentClientProtocol.event(failure, "session-a", 3))
         assertEquals("ACP frame too large", assertFailsWith<IllegalArgumentException> {
             AgentClientProtocol.event("x".repeat(262_145), "session-a", 2)
         }.message)

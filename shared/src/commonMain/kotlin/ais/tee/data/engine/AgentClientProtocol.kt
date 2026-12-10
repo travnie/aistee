@@ -15,11 +15,19 @@ sealed interface AcpSessionEvent {
     data class AgentText(val delta: String) : AcpSessionEvent
     data class ToolUpdate(val id: String, val title: String?, val status: String?) : AcpSessionEvent
     data class ServerRequest(val id: JsonPrimitive, val method: String, val params: JsonObject) : AcpSessionEvent
-    data class TurnFinished(val outcome: AcpTurnOutcome) : AcpSessionEvent
+    data class TurnFinished(val outcome: AcpTurnOutcome, val error: AcpRpcError? = null) : AcpSessionEvent
     data object Ignored : AcpSessionEvent
 }
 
 enum class AcpTurnOutcome { COMPLETED, LIMIT_REACHED, REFUSED, CANCELLED, FAILED }
+
+/** Provider message is untrusted UI detail, never a log or exception message. */
+data class AcpRpcError(val code: Long?, val providerMessage: String?) {
+    override fun toString(): String = "AcpRpcError(code=$code)"
+}
+
+class AcpRpcException(val error: AcpRpcError) :
+    IllegalArgumentException("ACP RPC failed (code=" + error.code + ")")
 
 /**
  * ACP v1 framing. No process, credentials, permissions or transport ownership.
@@ -111,7 +119,10 @@ object AgentClientProtocol {
         if (method == null) {
             if ("method" in root) return AcpSessionEvent.Ignored
             if (!matchesId(root, promptId)) return AcpSessionEvent.Ignored
-            if (root["error"] is JsonObject) return AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED)
+            if ("error" in root) {
+                val error = (root["error"] as? JsonObject)?.rpcError()
+                return AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED, error)
+            }
             val result = root["result"] as? JsonObject ?: return AcpSessionEvent.Ignored
             val outcome = when (result.string("stopReason")) {
                 "end_turn" -> AcpTurnOutcome.COMPLETED
@@ -122,14 +133,22 @@ object AgentClientProtocol {
             }
             return AcpSessionEvent.TurnFinished(outcome)
         }
-        val params = root["params"] as? JsonObject ?: return AcpSessionEvent.Ignored
-        if (params.string("sessionId") != sessionId) return AcpSessionEvent.Ignored
+        val params = root["params"] as? JsonObject
         if ("id" in root) {
             val id = root["id"] as? JsonPrimitive ?: return AcpSessionEvent.Ignored
             if (!validRpcId(id)) return AcpSessionEvent.Ignored
-            return AcpSessionEvent.ServerRequest(id, method, params)
+            val requestSessionId = params?.string("sessionId")
+            if (method == "session/request_permission") {
+                if (requestSessionId != sessionId) return AcpSessionEvent.Ignored
+            } else if (params != null && "sessionId" in params && requestSessionId != sessionId) {
+                return AcpSessionEvent.Ignored
+            }
+            // Unscoped extension requests still need a method-not-found reply.
+            return AcpSessionEvent.ServerRequest(id, method, params ?: buildJsonObject {})
         }
-        if (method != "session/update") return AcpSessionEvent.Ignored
+        if (method != "session/update" || params == null || params.string("sessionId") != sessionId) {
+            return AcpSessionEvent.Ignored
+        }
         val update = params["update"] as? JsonObject ?: return AcpSessionEvent.Ignored
         return when (update.string("sessionUpdate")) {
             "agent_message_chunk" -> {
@@ -165,6 +184,11 @@ object AgentClientProtocol {
         return substring(0, end)
     }
 
+    private fun JsonObject.rpcError(): AcpRpcError {
+        val code = (get("code") as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        return AcpRpcError(code, string("message")?.bounded(1024))
+    }
+
     private fun JsonObject.string(key: String): String? =
         (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
@@ -184,7 +208,11 @@ object AgentClientProtocol {
     private fun response(frame: String, id: Long): JsonObject {
         require(id >= 0)
         val root = parse(frame)
-        require(matchesId(root, id) && "method" !in root && "error" !in root) { "ACP RPC failed" }
+        require(matchesId(root, id) && "method" !in root) { "Unexpected ACP reply" }
+        if ("error" in root) {
+            val error = root["error"] as? JsonObject ?: throw IllegalArgumentException("Invalid ACP error")
+            throw AcpRpcException(error.rpcError())
+        }
         return root["result"] as? JsonObject ?: throw IllegalArgumentException("Missing ACP result")
     }
 
