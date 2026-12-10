@@ -52,6 +52,7 @@ enum class WebAiService(
         id = "google-antigravity",
         displayName = "Google Antigravity",
         shortName = "Antigravity",
+        // Remote Control dashboard, not the antigravity.google product site.
         url = "https://antigravity.google.com/",
         description = "Google Antigravity remote sessions · opens in browser",
         brandHexColor = 0xFF0EA5E9,
