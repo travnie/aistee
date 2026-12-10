@@ -1,0 +1,177 @@
+package ais.tee.data.engine
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+sealed interface AcpSessionEvent {
+    data class AgentText(val delta: String) : AcpSessionEvent
+    data class ToolUpdate(val id: String, val title: String?, val status: String?) : AcpSessionEvent
+    data class ServerRequest(val id: JsonPrimitive, val method: String, val params: JsonObject) : AcpSessionEvent
+    data class TurnFinished(val outcome: AcpTurnOutcome) : AcpSessionEvent
+    data object Ignored : AcpSessionEvent
+}
+
+enum class AcpTurnOutcome { COMPLETED, LIMIT_REACHED, REFUSED, CANCELLED, FAILED }
+
+/**
+ * ACP v1 framing. No process, credentials, permissions or transport ownership.
+ * Host serializes prompts per session; updates have no turn ID in v1.
+ */
+object AgentClientProtocol {
+    private const val MAX_FRAME_CHARS = 256 * 1024
+    private const val MAX_PROMPT_CHARS = 20_000
+    private const val MAX_ID_CHARS = 512
+
+    fun initialize(id: Long, version: String): String {
+        require(version.isNotBlank() && version.length <= 128)
+        return request(id, "initialize", buildJsonObject {
+            put("protocolVersion", 1)
+            put("clientCapabilities", buildJsonObject {})
+            put("clientInfo", buildJsonObject {
+                put("name", "aistee")
+                put("title", "Aistee")
+                put("version", version)
+            })
+        })
+    }
+
+    fun verifyInitialization(frame: String, id: Long) {
+        val result = response(frame, id)
+        val version = result["protocolVersion"] as? JsonPrimitive
+        require(version != null && !version.isString && version.intOrNull == 1) {
+            "Unsupported ACP protocol version"
+        }
+    }
+
+    fun newSession(id: Long, cwd: String): String {
+        require(cwd.isNotBlank() && cwd.length <= 4096 && '\u0000' !in cwd)
+        return request(id, "session/new", buildJsonObject {
+            put("cwd", cwd)
+            put("mcpServers", JsonArray(emptyList()))
+        })
+    }
+
+    fun sessionId(frame: String, id: Long): String =
+        response(frame, id).string("sessionId")?.takeIf(::validId)
+            ?: throw IllegalArgumentException("Invalid ACP session ID")
+
+    fun prompt(id: Long, sessionId: String, text: String): String {
+        require(validId(sessionId) && text.isNotBlank() && text.length <= MAX_PROMPT_CHARS)
+        return request(id, "session/prompt", buildJsonObject {
+            put("sessionId", sessionId)
+            put("prompt", JsonArray(listOf(buildJsonObject {
+                put("type", "text")
+                put("text", text)
+            })))
+        })
+    }
+
+    fun cancel(sessionId: String): String {
+        require(validId(sessionId))
+        return envelope("session/cancel", buildJsonObject { put("sessionId", sessionId) }).toString()
+    }
+
+    /** Cancel permission requests; no allow/approve path in this proof. */
+    fun cancelPermission(request: AcpSessionEvent.ServerRequest): String {
+        require(request.method == "session/request_permission" && validRpcId(request.id))
+        return buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", request.id)
+            put("result", buildJsonObject {
+                put("outcome", buildJsonObject { put("outcome", "cancelled") })
+            })
+        }.toString()
+    }
+
+    fun event(frame: String, sessionId: String, promptId: Long): AcpSessionEvent {
+        require(validId(sessionId) && promptId >= 0)
+        val root = parse(frame)
+        val method = root.string("method")
+        if (method == null) {
+            if ("method" in root) return AcpSessionEvent.Ignored
+            if (!matchesId(root, promptId)) return AcpSessionEvent.Ignored
+            if (root["error"] is JsonObject) return AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED)
+            val result = root["result"] as? JsonObject ?: return AcpSessionEvent.Ignored
+            val outcome = when (result.string("stopReason")) {
+                "end_turn" -> AcpTurnOutcome.COMPLETED
+                "max_tokens", "max_turn_requests" -> AcpTurnOutcome.LIMIT_REACHED
+                "refusal" -> AcpTurnOutcome.REFUSED
+                "cancelled" -> AcpTurnOutcome.CANCELLED
+                else -> AcpTurnOutcome.FAILED
+            }
+            return AcpSessionEvent.TurnFinished(outcome)
+        }
+        val params = root["params"] as? JsonObject ?: return AcpSessionEvent.Ignored
+        if (params.string("sessionId") != sessionId) return AcpSessionEvent.Ignored
+        if ("id" in root) {
+            val id = root["id"] as? JsonPrimitive ?: return AcpSessionEvent.Ignored
+            if (!validRpcId(id)) return AcpSessionEvent.Ignored
+            return AcpSessionEvent.ServerRequest(id, method, params)
+        }
+        if (method != "session/update") return AcpSessionEvent.Ignored
+        val update = params["update"] as? JsonObject ?: return AcpSessionEvent.Ignored
+        return when (update.string("sessionUpdate")) {
+            "agent_message_chunk" -> {
+                val content = update["content"] as? JsonObject ?: return AcpSessionEvent.Ignored
+                val text = content.string("text")
+                if (content.string("type") == "text" && !text.isNullOrEmpty()) {
+                    AcpSessionEvent.AgentText(text)
+                } else AcpSessionEvent.Ignored
+            }
+            "tool_call", "tool_call_update" -> {
+                val id = update.string("toolCallId")?.takeIf(::validId) ?: return AcpSessionEvent.Ignored
+                AcpSessionEvent.ToolUpdate(id, update.string("title")?.take(512), update.string("status")?.take(64))
+            }
+            else -> AcpSessionEvent.Ignored
+        }
+    }
+
+    private fun validId(id: String): Boolean =
+        id.isNotBlank() && id.length <= MAX_ID_CHARS && id.none { it.isISOControl() }
+
+    private fun validRpcId(id: JsonPrimitive): Boolean =
+        if (id.isString) validId(id.content) else id.longOrNull != null
+
+    private fun JsonObject.string(key: String): String? =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+    private fun parse(frame: String): JsonObject {
+        require(frame.length <= MAX_FRAME_CHARS) { "ACP frame too large" }
+        val root = runCatching { Json.parseToJsonElement(frame) as? JsonObject }.getOrNull()
+            ?: throw IllegalArgumentException("Invalid ACP frame")
+        require(root.string("jsonrpc") == "2.0") { "Unsupported JSON-RPC version" }
+        return root
+    }
+
+    private fun matchesId(root: JsonObject, expected: Long): Boolean {
+        val id = root["id"] as? JsonPrimitive ?: return false
+        return !id.isString && id.longOrNull == expected
+    }
+
+    private fun response(frame: String, id: Long): JsonObject {
+        require(id >= 0)
+        val root = parse(frame)
+        require(matchesId(root, id) && "method" !in root && "error" !in root) { "ACP RPC failed" }
+        return root["result"] as? JsonObject ?: throw IllegalArgumentException("Missing ACP result")
+    }
+
+    private fun envelope(method: String, params: JsonObject, id: Long? = null): JsonObject =
+        buildJsonObject {
+            put("jsonrpc", "2.0")
+            if (id != null) put("id", id)
+            put("method", method)
+            put("params", params)
+        }
+
+    private fun request(id: Long, method: String, params: JsonObject): String {
+        require(id >= 0)
+        return envelope(method, params, id).toString()
+    }
+}
