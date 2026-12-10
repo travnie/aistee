@@ -12,14 +12,25 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 sealed interface AcpSessionEvent {
-    data class AgentText(val delta: String) : AcpSessionEvent
-    data class ToolUpdate(val id: String, val title: String?, val status: String?) : AcpSessionEvent
-    data class ServerRequest(val id: JsonPrimitive, val method: String, val params: JsonObject) : AcpSessionEvent
+    data class AgentText(val delta: String) : AcpSessionEvent {
+        override fun toString(): String = "AgentText(<redacted>)"
+    }
+    data class ToolUpdate(val id: String, val title: String?, val status: String?) : AcpSessionEvent {
+        override fun toString(): String = "ToolUpdate(<redacted>)"
+    }
+    data class ServerRequest(val id: JsonPrimitive, val method: String, val params: JsonObject) : AcpSessionEvent {
+        override fun toString(): String = "ServerRequest(<redacted>)"
+    }
     // Host sends this protocol-level denial; never display it as a permission prompt.
     data class ReplyRequired(val frame: String) : AcpSessionEvent {
         override fun toString(): String = "ReplyRequired(<redacted>)"
     }
-    data class TurnFinished(val outcome: AcpTurnOutcome, val error: AcpRpcError? = null) : AcpSessionEvent
+    // Protocol failures require transport recovery, not another prompt on the same connection.
+    data class TurnFinished(
+        val outcome: AcpTurnOutcome,
+        val error: AcpRpcError? = null,
+        val protocolError: Boolean = false,
+    ) : AcpSessionEvent
     data object Ignored : AcpSessionEvent
 }
 
@@ -35,12 +46,16 @@ class AcpRpcException(val error: AcpRpcError) :
 
 /**
  * ACP v1 framing. No process, credentials, permissions or transport ownership.
- * Host routes frames to their owning session and serializes prompts; updates have no turn ID in v1.
+ * Host routes frames to their owning session; one outstanding prompt per session.
+ * After malformed correlated replies or invalid frames, close/recover the transport before reuse.
+ * ACP v1 initialization ends with the initialize response, not an MCP initialized notification.
  */
 object AgentClientProtocol {
     private const val MAX_FRAME_CHARS = 256 * 1024
     private const val MAX_PROMPT_CHARS = 20_000
     private const val MAX_ID_CHARS = 512
+    private const val MAX_JSON_DEPTH = 64
+    private val jsonNumber = Regex("-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?")
 
     fun initialize(id: Long, version: String): String {
         require(version.isNotBlank() && version.length <= 128)
@@ -130,17 +145,17 @@ object AgentClientProtocol {
             if ("method" in root) return AcpSessionEvent.Ignored
             if (!matchesId(root, promptId)) return AcpSessionEvent.Ignored
             if ("error" in root) {
-                if ("result" in root) return AcpSessionEvent.Ignored
-                val error = (root["error"] as? JsonObject)?.rpcError() ?: return AcpSessionEvent.Ignored
+                if ("result" in root) return malformedReply()
+                val error = (root["error"] as? JsonObject)?.rpcError() ?: return malformedReply()
                 return AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED, error)
             }
-            val result = root["result"] as? JsonObject ?: return AcpSessionEvent.Ignored
+            val result = root["result"] as? JsonObject ?: return malformedReply()
             val outcome = when (result.string("stopReason")) {
                 "end_turn" -> AcpTurnOutcome.COMPLETED
                 "max_tokens", "max_turn_requests" -> AcpTurnOutcome.LIMIT_REACHED
                 "refusal" -> AcpTurnOutcome.REFUSED
                 "cancelled" -> AcpTurnOutcome.CANCELLED
-                else -> AcpTurnOutcome.FAILED
+                else -> return malformedReply()
             }
             return AcpSessionEvent.TurnFinished(outcome)
         }
@@ -179,11 +194,14 @@ object AgentClientProtocol {
         }
     }
 
+    private fun malformedReply() =
+        AcpSessionEvent.TurnFinished(AcpTurnOutcome.FAILED, protocolError = true)
+
     private fun validId(id: String): Boolean =
         id.isNotBlank() && id.length <= MAX_ID_CHARS && id.none { it.isISOControl() }
 
     private fun validRpcId(id: JsonPrimitive): Boolean =
-        id == JsonNull || if (id.isString) id.content.length <= MAX_ID_CHARS else id.longOrNull != null
+        id == JsonNull || (id.content.length <= MAX_ID_CHARS && (id.isString || jsonNumber.matches(id.content)))
 
     // Lexical check only; the host must resolve and authorize its own workspace.
     private fun isAbsolutePath(path: String): Boolean =
@@ -208,10 +226,40 @@ object AgentClientProtocol {
 
     private fun parse(frame: String): JsonObject {
         require(frame.length <= MAX_FRAME_CHARS) { "ACP frame too large" }
+        requireBoundedDepth(frame)
         val root = runCatching { Json.parseToJsonElement(frame) as? JsonObject }.getOrNull()
             ?: throw IllegalArgumentException("Invalid ACP frame")
         require(root.string("jsonrpc") == "2.0") { "Unsupported JSON-RPC version" }
         return root
+    }
+
+    // Bound nesting before recursive parsing; delimiters inside strings do not count.
+    private fun requireBoundedDepth(frame: String) {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (char in frame) {
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == '"' -> inString = false
+                }
+            } else {
+                when (char) {
+                    '"' -> inString = true
+                    '{', '[' -> {
+                        depth++
+                        require(depth <= MAX_JSON_DEPTH) { "ACP frame nested too deeply" }
+                    }
+                    '}', ']' -> {
+                        depth--
+                        require(depth >= 0) { "Invalid ACP frame" }
+                    }
+                }
+            }
+        }
+        require(depth == 0 && !inString) { "Invalid ACP frame" }
     }
 
     private fun matchesId(root: JsonObject, expected: Long): Boolean {
