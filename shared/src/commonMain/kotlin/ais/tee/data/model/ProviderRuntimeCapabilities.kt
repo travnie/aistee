@@ -41,6 +41,14 @@ enum class ProviderExecutionSource {
     LOCAL,
 }
 
+/** Direct API model cards with documented hosted Web Search support. Not account-plan slugs. */
+private val openAiWebSearchModels = setOf(
+    "gpt-5.5", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+    "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna",
+)
+
+fun supportsOpenAiWebSearch(model: String): Boolean = model in openAiWebSearchModels
+
 data class OpenAiResponsesRouteCapabilities(
     val available: Boolean,
     val requiresStreaming: Boolean,
@@ -55,6 +63,7 @@ data class OpenAiResponsesRouteCapabilities(
     val permitsToolSearch: Boolean,
     val permitsPreviousResponseId: Boolean,
     val permitsFilesUploadApi: Boolean,
+    val permitsWebSearch: Boolean,
 )
 
 fun ProviderExecutionSource.openAiResponsesRouteCapabilities(): OpenAiResponsesRouteCapabilities =
@@ -73,6 +82,7 @@ fun ProviderExecutionSource.openAiResponsesRouteCapabilities(): OpenAiResponsesR
             permitsToolSearch = true,
             permitsPreviousResponseId = true,
             permitsFilesUploadApi = true,
+            permitsWebSearch = true,
         )
         ProviderExecutionSource.ACCOUNT_PLAN -> OpenAiResponsesRouteCapabilities(
             available = true,
@@ -88,6 +98,7 @@ fun ProviderExecutionSource.openAiResponsesRouteCapabilities(): OpenAiResponsesR
             permitsToolSearch = false,
             permitsPreviousResponseId = false,
             permitsFilesUploadApi = false,
+            permitsWebSearch = false,
         )
         ProviderExecutionSource.WEB_HANDOFF,
         ProviderExecutionSource.GATEWAY,
@@ -105,6 +116,7 @@ fun ProviderExecutionSource.openAiResponsesRouteCapabilities(): OpenAiResponsesR
             permitsToolSearch = false,
             permitsPreviousResponseId = false,
             permitsFilesUploadApi = false,
+            permitsWebSearch = false,
         )
     }
 

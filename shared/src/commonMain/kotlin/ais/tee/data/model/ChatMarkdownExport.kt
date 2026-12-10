@@ -1,7 +1,16 @@
 package ais.tee.data.model
 
+import ais.tee.data.document.danglingChatFence
+
 internal const val CHAT_MARKDOWN_TITLE = "Aistee chat"
 internal const val CHAT_MARKDOWN_VERSION = 1
+internal const val CHAT_MARKDOWN_CITED_VERSION = 2
+internal const val CHAT_MARKDOWN_CITED_MARKER = "<!-- llmbench-chat:v2 -->"
+internal const val CHAT_MARKDOWN_CITED_MESSAGE_PREFIX = "<!-- llmbench-message:v2 role="
+internal const val CHAT_MARKDOWN_SOURCE_BYTES = " sources="
+internal const val CHAT_MARKDOWN_CLOSE_BYTES = " close="
+internal const val MAX_EXPORT_SOURCE_BYTES = 64 * (4096 * 5 + 64)
+internal const val MAX_EXPORT_CLOSE_BYTES = 200_001
 internal const val CHAT_MARKDOWN_VERSION_MARKER = "<!-- llmbench-chat:v1 -->"
 internal const val CHAT_MARKDOWN_MESSAGE_PREFIX = "<!-- llmbench-message:v1 role="
 internal const val CHAT_MARKDOWN_MESSAGE_BYTES = " bytes="
@@ -32,26 +41,50 @@ fun renderChatMarkdown(
     if (firstUserIndex < 0) return null
 
     val output = BoundedUtf8StringBuilder(maxUtf8Bytes)
-    if (!output.append("# $CHAT_MARKDOWN_TITLE\n\n$CHAT_MARKDOWN_VERSION_MARKER\n\n")) return null
+    val cited = messages.subList(firstUserIndex, messages.size).any { it.exportCitationUrls().isNotEmpty() }
+    val versionMarker = if (cited) CHAT_MARKDOWN_CITED_MARKER else CHAT_MARKDOWN_VERSION_MARKER
+    if (!output.append("# $CHAT_MARKDOWN_TITLE\n\n$versionMarker\n\n")) return null
 
     for (index in firstUserIndex..messages.lastIndex) {
         val message = messages[index]
         if (message.sender != CHAT_ROLE_USER && message.sender != CHAT_ROLE_ASSISTANT) continue
 
-        val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes) ?: return null
+        val sources = exportedCitationPrefix(message.exportCitationUrls())
+        if (message.text.length > output.remainingUtf8Bytes) return null
+        // v2 separates source display and synthetic fence repair from original message bytes.
+        val closingFence = if (cited) danglingChatFence(message.text)?.let { "\n$it" }.orEmpty() else ""
+        val frameStart = message.markdownFrameStart(output.remainingUtf8Bytes, sources, closingFence, cited) ?: return null
         if (!output.append(frameStart)) return null
         if (!output.append("## ${message.markdownHeading()}\n\n")) return null
-        if (!output.append(message.text)) return null
+        if (!output.append(sources) || !output.append(message.text) || !output.append(closingFence)) return null
         if (!output.append("\n$CHAT_MARKDOWN_MESSAGE_END\n\n")) return null
     }
 
     return output.toString()
 }
 
-private fun ModelChatMessage.markdownFrameStart(maxBodyUtf8Bytes: Int): String? {
-    val bodyUtf8Bytes = utf8ByteCountAtMost(text, maxBodyUtf8Bytes) ?: return null
-    return "$CHAT_MARKDOWN_MESSAGE_PREFIX$sender$CHAT_MARKDOWN_MESSAGE_BYTES$bodyUtf8Bytes" +
-        "$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n"
+private fun ModelChatMessage.exportCitationUrls(): List<String> = when {
+    sender != CHAT_ROLE_ASSISTANT || isError || isPartial -> emptyList()
+    isImported -> validatedImportedSourceUrls(importedSourceUrls)
+    provider == AiProvider.CHATGPT && isCompletedAssistantResponse() ->
+        openAiCitationLinks(text, openAiCitations).map { it.second }.distinct()
+    else -> emptyList()
+}
+
+private fun ModelChatMessage.markdownFrameStart(
+    maxBodyUtf8Bytes: Int,
+    sources: String,
+    closingFence: String,
+    cited: Boolean,
+): String? {
+    val textBytes = utf8ByteCountAtMost(text, maxBodyUtf8Bytes) ?: return null
+    if (!cited) {
+        return "$CHAT_MARKDOWN_MESSAGE_PREFIX$sender$CHAT_MARKDOWN_MESSAGE_BYTES$textBytes$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n"
+    }
+    val sourceBytes = utf8ByteCountAtMost(sources, maxBodyUtf8Bytes - textBytes) ?: return null
+    val fenceBytes = utf8ByteCountAtMost(closingFence, maxBodyUtf8Bytes - textBytes - sourceBytes) ?: return null
+    return "$CHAT_MARKDOWN_CITED_MESSAGE_PREFIX$sender$CHAT_MARKDOWN_MESSAGE_BYTES$textBytes" +
+        "$CHAT_MARKDOWN_SOURCE_BYTES$sourceBytes$CHAT_MARKDOWN_CLOSE_BYTES$fenceBytes$CHAT_MARKDOWN_MESSAGE_META_SUFFIX\n"
 }
 
 private fun ModelChatMessage.markdownHeading(): String = when (sender) {

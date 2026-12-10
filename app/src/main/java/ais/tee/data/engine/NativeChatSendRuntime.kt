@@ -11,6 +11,7 @@ import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.normalizeApiProcessingMode
 import ais.tee.data.model.runtimeCapabilities
+import ais.tee.data.model.supportsOpenAiWebSearch
 import ais.tee.data.model.Profile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -55,7 +56,17 @@ internal data class NativeChatSendRequest(
     val chatGptPlanClientId: String? = null,
     /** Non-null only for an explicitly scoped foreground OpenAI MCP send. */
     val openAiToolRequestScope: NativeToolRequestScope? = null,
+    /** Explicit single-send opt-in; never queued, compared, plan-funded, or combined with client tools. */
+    val useOpenAiWebSearch: Boolean = false,
 ) {
+    init {
+        require(!useOpenAiWebSearch || (
+            targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
+                chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
+                !allowSingleProviderSimulationFallback && tools.isEmpty() && openAiToolRequestScope == null &&
+                supportsOpenAiWebSearch(selectedModel)
+            )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
+    }
     init {
         require(openAiToolRequestScope == null || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
@@ -173,6 +184,7 @@ internal suspend fun executeNativeChatSend(
             executeTool = providerToolExecutor,
             chatGptPlan = planAuth,
             openAiToolRequestScope = request.openAiToolRequestScope,
+            useOpenAiWebSearch = request.useOpenAiWebSearch,
         )
         return NativeChatGeneratedResponse(
             provider = provider,
