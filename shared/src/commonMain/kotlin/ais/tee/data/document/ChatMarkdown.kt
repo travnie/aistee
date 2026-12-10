@@ -379,13 +379,14 @@ private class ChatMarkdownReader(private val source: String, private val math: C
 /** Closing delimiter for a dangling top-level code fence; used only outside export frames. */
 internal fun danglingChatFence(text: String): String? {
     if (text.length > MAX_CHAT_MARKDOWN_CHARS || ("```" !in text && "~~~" !in text)) return null
+    val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
     val root = runCatching {
-        MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(text as CharSequence)
+        MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(normalized as CharSequence)
     }.getOrNull() ?: return null
     val fence = root.children.lastOrNull { it.type == MarkdownElementTypes.CODE_FENCE } ?: return null
     if (fence.children.any { it.type == MarkdownTokenTypes.CODE_FENCE_END }) return null
     val opening = fence.children.firstOrNull { it.type == MarkdownTokenTypes.CODE_FENCE_START } ?: return null
-    val marker = text.substring(opening.startOffset, opening.endOffset).trimStart()
+    val marker = normalized.substring(opening.startOffset, opening.endOffset).trimStart()
     return marker.takeWhile { it == marker.firstOrNull() }.takeIf { it.length >= 3 && (it[0] == '`' || it[0] == '~') }
 }
 

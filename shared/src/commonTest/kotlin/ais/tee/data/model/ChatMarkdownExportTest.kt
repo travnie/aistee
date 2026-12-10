@@ -8,11 +8,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatMarkdownExportTest {
+    private val sourceUrl = "https://example.com/"
+    private val answerText = "Answer"
+
     @Test
     fun earlierUncitedFenceClosesBeforeLaterSources() {
         val prompt = "```text\nQuestion"
-        val answer = "Answer"
-        val url = "https://example.com/"
+        val answer = answerText
+        val url = sourceUrl
         val messages = listOf(
             ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = prompt),
             ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, text = answer,
@@ -26,8 +29,25 @@ class ChatMarkdownExportTest {
         assertEquals(listOf(url), chat.turns[1].sourceUrls)
         assertNull(parseChatMarkdown(exported.replace("Question\n```", "Question\n~~~")).chat)
         val plainPrompt = "plainxx\nQuestion"
-        assertEquals(prompt.length, plainPrompt.length)
+        assertEquals(prompt.encodeToByteArray().size, plainPrompt.encodeToByteArray().size)
         assertNull(parseChatMarkdown(exported.replace(prompt, plainPrompt)).chat)
+    }
+
+    @Test
+    fun fenceRepairNormalizesOnlyParserInputAndPreservesBodyBytes() {
+        for (newline in listOf("\r", "\r\n")) {
+            val prompt = "Intro" + newline + "```text" + newline + "Question"
+            val messages = listOf(
+                ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = prompt),
+                ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, text = answerText,
+                    isImported = true, importedSourceUrls = listOf(sourceUrl)),
+            )
+            val exported = assertNotNull(renderChatMarkdown(messages))
+            assertTrue(exported.contains(prompt + "\n```\n<!-- llmbench-message-end -->"))
+            val imported = assertNotNull(parseChatMarkdown(exported).chat)
+            assertEquals(prompt, imported.turns[0].text)
+            assertEquals(listOf(sourceUrl), imported.turns[1].sourceUrls)
+        }
     }
 
     @Test
@@ -61,8 +81,8 @@ class ChatMarkdownExportTest {
         val messages = listOf(
             ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "Question"),
             ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
-                text = "Answer", openAiCitations = listOf(
-                    OpenAiCitation(0, 5, "Safe", "https://example.com/", absoluteEndIndex = 6),
+                text = answerText, openAiCitations = listOf(
+                    OpenAiCitation(0, 5, "Safe", sourceUrl, absoluteEndIndex = 6),
                     OpenAiCitation(0, 5, "Unsafe", "javascript:alert(1)", absoluteEndIndex = 6),
                 )),
         )
@@ -88,7 +108,7 @@ class ChatMarkdownExportTest {
                     sender = CHAT_ROLE_ASSISTANT,
                     provider = AiProvider.CHATGPT,
                     modelName = "gpt-5.6",
-                    text = "Answer"
+                    text = answerText
                 ),
                 ModelChatMessage(
                     id = "claude",
