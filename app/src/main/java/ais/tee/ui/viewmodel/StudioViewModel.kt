@@ -146,11 +146,19 @@ internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
         supportsOpenAiWebSearch(state.selectedChatModel) &&
         knownChatContextWindowTokens(AiProvider.CHATGPT, state.selectedChatModel) != null
 
-internal fun claudeDocumentCitationsEligible(state: StudioUiState, question: String): Boolean =
-    state.isNativeConversationStoreReady && !state.isChatGenerating &&
+internal fun claudeDocumentCitationsEligible(
+    state: StudioUiState,
+    question: String,
+    isOnline: Boolean,
+    asset: ProjectLibraryAsset? = null,
+): Boolean =
+    isOnline && state.isNativeConversationStoreReady && state.isProjectLibraryReady && !state.isChatGenerating &&
         state.selectedChatProvider == AiProvider.CLAUDE && state.apiKeyConfig.claudeKey.isNotBlank() &&
         supportsClaudeDocumentCitations(state.selectedChatModel) &&
-        question.trim().length in 1..MAX_CLAUDE_CITED_QUESTION_CHARS
+        question.trim().length in 1..MAX_CLAUDE_CITED_QUESTION_CHARS &&
+        state.nativeChat.activeConversation?.projectId != null &&
+        (asset == null || (asset.projectId == state.nativeChat.activeConversation?.projectId &&
+            asset.canCiteInClaude() && asset in state.projectLibrary.assets))
 
 data class PendingChatContextWarning(
     val warning: ChatContextWarning,
@@ -376,6 +384,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val nativeChatNavigationRequestId = AtomicLong(0)
     private val pendingNativeConversationId = AtomicReference<String?>(null)
     private val networkAvailability = NetworkAvailability(application)
+    internal val isChatOnline: StateFlow<Boolean> get() = networkAvailability.isOnline
     private var queuedSendObserver: Job? = null
     private val pendingQuickAction = AtomicReference<QuickActionDestination?>(null)
     private val projectLibraryRequestIds = AtomicLong(0)
@@ -2561,9 +2570,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
         val activeConversation = initialState.nativeChat.activeConversation
         if (claudeDocumentAsset != null && (
-                !claudeDocumentCitationsEligible(initialState, trimmed) ||
-                    !networkAvailability.isOnline.value || mcpSelection != null ||
-                    activeConversation?.projectId != claudeDocumentAsset.projectId || !claudeDocumentAsset.canCiteInClaude()
+                !claudeDocumentCitationsEligible(initialState, trimmed, isChatOnline.value, claudeDocumentAsset) ||
+                    mcpSelection != null
                 )) {
             showSnackbar("Document questions need a supported Claude API-key model, an online connection and a text document from this project.")
             return false
@@ -2577,9 +2585,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return false
         }
         val explicitProviderSend = useOpenAiWebSearch || claudeDocumentAsset != null
-        val sourceAssetIds = claudeDocumentAsset?.let { listOf(it.id) } ?: activeConversation
-            ?.stagedSourceAssetIdsForPrompt(trimmed)
-            .orEmpty()
+        val stagedSourceAssetIds = activeConversation?.stagedSourceAssetIdsForPrompt(trimmed).orEmpty()
+        val sourceAssetIds = claudeDocumentAsset?.let { (listOf(it.id) + stagedSourceAssetIds).distinct() }
+            ?: stagedSourceAssetIds
         // Incognito turns are never queued: the background job would persist the text.
         if (
             !explicitProviderSend && mcpSelection == null && activeConversation != null &&
@@ -2699,8 +2707,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
                 if (claudeDocumentAsset != null && (!networkAvailability.isOnline.value ||
-                    preparedTarget.nativeChat.activeConversation?.projectId != claudeDocumentAsset.projectId)) {
-                    showSnackbar("Project or connection changed. Review the document and send again.")
+                    preparedTarget.nativeChat.activeConversation?.projectId != claudeDocumentAsset.projectId ||
+                    claudeDocumentAsset !in preparedTarget.projectLibrary.assets)) {
+                    showSnackbar("Project, document or connection changed. Review the document and send again.")
                     return@launch
                 }
                 val selectedNames = localDefinitions.map { it.name } + mcpSelection?.names.orEmpty()

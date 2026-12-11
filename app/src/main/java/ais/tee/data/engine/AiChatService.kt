@@ -324,6 +324,12 @@ class AiChatService(
     private val scopedProviderHttpClient by lazy {
         buildScopedProviderHttpClient(httpClient)
     }
+    private val claudeCitedDocumentHttpClient by lazy {
+        scopedProviderHttpClient.newBuilder()
+            .readTimeout(5, TimeUnit.MINUTES)
+            .callTimeout(5, TimeUnit.MINUTES)
+            .build()
+    }
     private val scopedOpenAiFlexHttpClient by lazy {
         buildScopedProviderHttpClient(openAiFlexHttpClient)
     }
@@ -1169,8 +1175,11 @@ class AiChatService(
         useOpenAiWebSearch: Boolean = false,
         claudeCitedDocument: ClaudeCitedDocument? = null,
     ): ModelChatMessage = withContext(Dispatchers.IO) {
+        // Configured model fallback for the custom endpoint.
+        val effectiveModel = resolveEffectiveModel(provider, modelName)
+            .ifEmpty { if (provider == AiProvider.CUSTOM) apiKeys.customEndpointModel.trim() else "" }
         require(claudeCitedDocument == null || (
-            provider == AiProvider.CLAUDE && supportsClaudeDocumentCitations(modelName) &&
+            provider == AiProvider.CLAUDE && supportsClaudeDocumentCitations(effectiveModel) &&
                 apiKeys.claudeKey.isNotBlank() && prompt.isNotBlank() && prompt.length <= MAX_CLAUDE_CITED_QUESTION_CHARS &&
                 tools.isEmpty() && systemInstruction == null && profile == null && conversationHistory.isEmpty() &&
                 chatGptPlan == null && !allowSimulationFallback
@@ -1207,9 +1216,6 @@ class AiChatService(
             }
         }
         val startTime = System.currentTimeMillis()
-        // Only the custom endpoint has no bundled default; it falls back to the configured model.
-        val effectiveModel = resolveEffectiveModel(provider, modelName)
-            .ifEmpty { if (provider == AiProvider.CUSTOM) apiKeys.customEndpointModel.trim() else "" }
         var resolvedModel = effectiveModel
         var providerReplayState: String? = null
         var providerUsage: ProviderUsage? = null
@@ -2297,7 +2303,7 @@ class AiChatService(
             .post(oneShotProviderBody(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())))
             .build()
         val raw = executeCancellableJson(
-            request, "Empty response from Anthropic server", client = scopedProviderHttpClient,
+            request, "Empty response from Anthropic server", client = claudeCitedDocumentHttpClient,
             maxResponseBytes = 512 * 1024L,
         )
         val parsed = json.parseToJsonElement(raw).jsonObject

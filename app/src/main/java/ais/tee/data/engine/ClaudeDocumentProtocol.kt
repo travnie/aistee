@@ -59,19 +59,22 @@ private fun JsonObject.toDocumentCitation(source: String): ClaudeDocumentCitatio
     if (start !in source.indices || end !in start + 1..source.length) return null
 
     // Match the source exactly before converting its range to display lines.
-    val directMatch = source.regionMatches(start, citedText, 0, citedText.length) && end - start == citedText.length
-    val startOffset = if (directMatch) start else codePointOffset(source, start) ?: return null
-    val endOffset = if (directMatch) end else codePointOffset(source, end) ?: return null
+    val startOffset = codePointOffset(source, start) ?: return null
+    val endOffset = codePointOffset(source, end) ?: return null
     if (endOffset - startOffset != citedText.length || !source.regionMatches(startOffset, citedText, 0, citedText.length)) {
         return null
     }
-    val firstLine = 1 + (0 until startOffset).count { source[it] == '\n' }
-    val lastLine = firstLine + (startOffset until endOffset - 1).count { source[it] == '\n' }
+    val firstLine = lineNumberAt(source, startOffset)
+    val lastLine = lineNumberAt(source, endOffset - 1)
     var excerptEnd = minOf(endOffset, startOffset + MAX_CLAUDE_CITATION_EXCERPT_CHARS)
     if (excerptEnd < endOffset && source[excerptEnd].isLowSurrogate()) excerptEnd--
     return ClaudeDocumentCitation(
         firstLine, lastLine, source.substring(startOffset, excerptEnd) + if (excerptEnd < endOffset) "…" else "",
     )
+}
+
+private fun lineNumberAt(source: String, offset: Int): Int = 1 + (0 until offset).count {
+    source[it] == '\n' || source[it] == '\r' && source.getOrNull(it + 1) != '\n'
 }
 
 private fun codePointOffset(text: String, index: Int): Int? =

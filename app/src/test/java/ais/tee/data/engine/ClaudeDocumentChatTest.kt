@@ -33,6 +33,7 @@ class ClaudeDocumentChatTest {
             val buffer = Buffer()
             body.writeTo(buffer)
             val payload = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+            assertEquals(AiProvider.CLAUDE.defaultModel, payload.getValue("model").jsonPrimitive.content)
             assertFalse("tools" in payload)
             assertFalse("system" in payload)
             val turn = payload.getValue("messages").jsonArray.single().jsonObject
@@ -41,6 +42,7 @@ class ClaudeDocumentChatTest {
             assertEquals(2, blocks.size)
             val doc = blocks[0].jsonObject
             assertEquals("document", doc.getValue("type").jsonPrimitive.content)
+            assertEquals(document.title, doc.getValue("title").jsonPrimitive.content)
             assertEquals("true", doc.getValue("citations").jsonObject.getValue("enabled").jsonPrimitive.content)
             assertEquals(document.text, doc.getValue("source").jsonObject.getValue("data").jsonPrimitive.content)
             assertEquals("What color is the sky?", blocks[1].jsonObject.getValue("text").jsonPrimitive.content)
@@ -54,7 +56,7 @@ class ClaudeDocumentChatTest {
                 prompt = "What color is the sky?",
                 targetProvider = AiProvider.CLAUDE,
                 providersToRun = listOf(AiProvider.CLAUDE),
-                selectedModel = "claude-sonnet-5",
+                selectedModel = "",
                 apiKeys = ApiKeyConfig(claudeKey = "test-key"),
                 systemInstruction = null,
                 profile = null,
@@ -76,7 +78,18 @@ class ClaudeDocumentChatTest {
         assertNull(response.providerReplayState)
     }
 
-    private val document = ClaudeCitedDocument("Example", "Header 😀\nThe sky is blue.\n")
+    @Test
+    fun repeatedExcerptUsesCodePointLocationAndCountsCrLfOnce() {
+        val document = ClaudeCitedDocument("Example", "Line\r\n😀😀😀😀cat\ncat")
+        val response = Json.parseToJsonElement(
+            """{"content":[{"type":"text","citations":[
+                {"type":"char_location","document_index":0,"start_char_index":14,"end_char_index":17,"cited_text":"cat"}
+            ]}]}""",
+        ).jsonObject
+        assertEquals(listOf(ClaudeDocumentCitation(3, 3, "cat")), parseClaudeDocumentAnswer(response, document).citations)
+    }
+
+    private val document = ClaudeCitedDocument("Example", "Header 😀\rThe sky is blue.\r\n")
     private val responseJson = """
         {"model":"claude-sonnet-5","stop_reason":"end_turn","content":[
           {"type":"text","text":"Blue.","citations":[
