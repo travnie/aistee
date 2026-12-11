@@ -1925,11 +1925,7 @@ class AiChatService(
                 input = JsonArray(input),
                 apiProcessingMode = apiProcessingMode,
             )
-            val payload = basePayload + ("tools" to toolDefinitions)
-            val requestPayload = JsonObject(
-                if (deferredMcpNames.isEmpty()) payload
-                else payload + ("parallel_tool_calls" to JsonPrimitive(false))
-            ).toString()
+            val requestPayload = JsonObject(basePayload + ("tools" to toolDefinitions)).toString()
             val requestBody = if (requestScope != null) oneShotMcpBody(requestPayload)
                 else requestPayload.toRequestBody(JSON_MEDIA_TYPE.toMediaType())
             val request = Request.Builder()

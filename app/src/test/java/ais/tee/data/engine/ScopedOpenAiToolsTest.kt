@@ -29,8 +29,8 @@ import org.junit.Test
 
 class ScopedOpenAiToolsTest {
     private val tool = NativeToolDefinition("read", "Read", buildJsonObject { put("type", "object") })
-    private val otherMcpTool = tool.copy(name = "lookup")
-    private val localTool = tool.copy(name = "local")
+    private val otherMcpTool = tool.copy(name = "lookup", description = "Look up entries")
+    private val localTool = tool.copy(name = "local", description = "Inspect local data")
 
     private class Harness(
         firstResponse: String = """{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}]}""",
@@ -159,7 +159,7 @@ class ScopedOpenAiToolsTest {
             """{"status":"completed","output":[
                 {"type":"tool_search_call","execution":"server","call_id":null,"status":"completed","arguments":{"paths":["aistee_mcp"]}},
                 {"type":"tool_search_output","execution":"server","call_id":null,"status":"completed","created_by":"provider","tools":[
-                    {"type":"namespace","name":"aistee_mcp","description":"MCP tools selected by the user for this request.","tools":[
+                    {"type":"namespace","name":"aistee_mcp","description":"Selected MCP tools: Read, Look up entries","tools":[
                         {"type":"function","name":"read","description":"Read","parameters":{"type":"object"},"strict":false,"defer_loading":true}
                     ]}
                 ]},
@@ -172,11 +172,13 @@ class ScopedOpenAiToolsTest {
         }
         assertEquals("done", response.text)
         assertNull(response.providerReplayState)
+        assertFalse("parallel_tool_calls" in h.payloads.first())
 
         val (local, namespace, search) = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
         assertEquals("local", local.getValue("name").jsonPrimitive.content)
         assertFalse("defer_loading" in local)
         assertEquals("aistee_mcp", namespace.getValue("name").jsonPrimitive.content)
+        assertEquals("Selected MCP tools: Read, Look up entries", namespace.getValue("description").jsonPrimitive.content)
         val deferred = namespace.getValue("tools").jsonArray.map { it.jsonObject }
         assertEquals(listOf("read", "lookup"), deferred.map { it.getValue("name").jsonPrimitive.content })
         assertTrue(deferred.all { it.getValue("defer_loading").jsonPrimitive.content == "true" })
