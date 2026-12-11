@@ -158,7 +158,7 @@ class ScopedOpenAiToolsTest {
         val h = Harness(
             """{"status":"completed","output":[
                 {"type":"tool_search_call","execution":"server","call_id":null,"status":"completed","arguments":{"paths":["aistee_mcp"]}},
-                {"type":"tool_search_output","execution":"server","call_id":null,"status":"completed","tools":[
+                {"type":"tool_search_output","execution":"server","call_id":null,"status":"completed","created_by":"provider","tools":[
                     {"type":"namespace","name":"aistee_mcp","description":"MCP tools selected by the user for this request.","tools":[
                         {"type":"function","name":"read","description":"Read","parameters":{"type":"object"},"strict":false,"defer_loading":true}
                     ]}
@@ -192,6 +192,8 @@ class ScopedOpenAiToolsTest {
             replay.map { it.getValue("type").jsonPrimitive.content },
         )
         assertEquals("c1", replay.last().getValue("call_id").jsonPrimitive.content)
+        assertEquals("aistee_mcp", replay.last().getValue("namespace").jsonPrimitive.content)
+        assertTrue(replay.none { "created_by" in it })
     }
 
     @Test

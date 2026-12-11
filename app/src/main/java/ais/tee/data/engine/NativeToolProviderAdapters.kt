@@ -159,12 +159,16 @@ internal fun parseOpenAiToolCalls(
         ParsedProviderToolCall(NativeToolCall(callId, name, arguments))
     }
 
-internal fun buildOpenAiToolResultItems(results: List<NativeToolResult>): JsonArray =
+internal fun buildOpenAiToolResultItems(
+    results: List<NativeToolResult>,
+    deferredMcpNames: Set<String> = emptySet(),
+): JsonArray =
     buildJsonArray {
         results.forEach { result ->
             add(buildJsonObject {
                 put("type", TOOL_CALL_OUTPUT_TYPE)
                 put("call_id", result.callId)
+                if (result.name in deferredMcpNames) put("namespace", OPENAI_MCP_TOOL_NAMESPACE)
                 put(
                     "output",
                     if (result.isError) {
