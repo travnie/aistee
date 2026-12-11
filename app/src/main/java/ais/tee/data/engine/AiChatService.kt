@@ -8,6 +8,10 @@ import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.ChatGptPlanModel
 import ais.tee.data.model.ClaudeReasoningCapabilities
+import ais.tee.data.model.ClaudeCitedDocument
+import ais.tee.data.model.ClaudeDocumentAnswer
+import ais.tee.data.model.MAX_CLAUDE_CITED_QUESTION_CHARS
+import ais.tee.data.model.supportsClaudeDocumentCitations
 import ais.tee.data.model.parseClaudeReasoningCapabilities
 import ais.tee.data.model.resolveClaudeThinkingBudget
 import ais.tee.data.model.GatewayModelCatalogEntry
@@ -240,14 +244,14 @@ internal fun buildClaudeMetadataHttpClient(baseClient: OkHttpClient): OkHttpClie
         .callTimeout(CLAUDE_METADATA_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
-internal fun buildScopedOpenAiHttpClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
+internal fun buildScopedProviderHttpClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
     .retryOnConnectionFailure(false)
     .followRedirects(false)
     .followSslRedirects(false)
     .build()
 
 /** One-shot even for HTTP 503 Retry-After: 0. No second paid POST without consent. */
-internal fun oneShotOpenAiBody(body: RequestBody): RequestBody = object : RequestBody() {
+internal fun oneShotProviderBody(body: RequestBody): RequestBody = object : RequestBody() {
     override fun contentType() = body.contentType()
     override fun contentLength() = body.contentLength()
     override fun isOneShot() = true
@@ -280,7 +284,8 @@ class AiChatService(
         val replayState: String?,
         val resolvedModel: String,
         val isPartial: Boolean,
-        val usage: ProviderUsage?
+        val usage: ProviderUsage?,
+        val documentAnswer: ClaudeDocumentAnswer? = null,
     )
 
     private data class OpenAiCompatibleGenerationResult(
@@ -316,14 +321,14 @@ class AiChatService(
         .callTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .readTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
-    private val scopedOpenAiHttpClient by lazy {
-        buildScopedOpenAiHttpClient(httpClient)
+    private val scopedProviderHttpClient by lazy {
+        buildScopedProviderHttpClient(httpClient)
     }
     private val scopedOpenAiFlexHttpClient by lazy {
-        buildScopedOpenAiHttpClient(openAiFlexHttpClient)
+        buildScopedProviderHttpClient(openAiFlexHttpClient)
     }
     private val scopedOpenAiStreamingHttpClient by lazy {
-        buildScopedOpenAiHttpClient(streamingHttpClient).newBuilder()
+        buildScopedProviderHttpClient(streamingHttpClient).newBuilder()
             .callTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
             .build()
     }
@@ -1162,7 +1167,14 @@ class AiChatService(
         chatGptPlan: ChatGptPlanAuth? = null,
         openAiToolRequestScope: NativeToolRequestScope? = null,
         useOpenAiWebSearch: Boolean = false,
+        claudeCitedDocument: ClaudeCitedDocument? = null,
     ): ModelChatMessage = withContext(Dispatchers.IO) {
+        require(claudeCitedDocument == null || (
+            provider == AiProvider.CLAUDE && supportsClaudeDocumentCitations(modelName) &&
+                apiKeys.claudeKey.isNotBlank() && prompt.isNotBlank() && prompt.length <= MAX_CLAUDE_CITED_QUESTION_CHARS &&
+                tools.isEmpty() && systemInstruction == null && profile == null && conversationHistory.isEmpty() &&
+                chatGptPlan == null && !allowSimulationFallback
+            )) { "Claude citations require a direct document-only send" }
         require(!useOpenAiWebSearch || (
             provider == AiProvider.CHATGPT && chatGptPlan == null &&
                 apiKeys.openAiKey.isNotBlank() && tools.isEmpty() &&
@@ -1202,6 +1214,7 @@ class AiChatService(
         var providerReplayState: String? = null
         var providerUsage: ProviderUsage? = null
         var providerCitations: List<OpenAiCitation> = emptyList()
+        var claudeDocumentAnswer: ClaudeDocumentAnswer? = null
         var isPartial = false
 
         val (key, isKeyProvided) = when (provider) {
@@ -1286,6 +1299,8 @@ class AiChatService(
                     }
                     AiProvider.CLAUDE -> {
                         val result = when {
+                            claudeCitedDocument != null ->
+                                callClaudeCitedDocumentApi(prompt, effectiveModel, key, claudeCitedDocument)
                             tools.isNotEmpty() -> callClaudeToolApi(
                                 prompt = prompt,
                                 model = effectiveModel,
@@ -1306,6 +1321,7 @@ class AiChatService(
                         resolvedModel = result.resolvedModel
                         isPartial = result.isPartial
                         providerUsage = result.usage
+                        claudeDocumentAnswer = result.documentAnswer
                         result.text
                     }
                     AiProvider.DEEPSEEK, AiProvider.KIMI, AiProvider.MISTRAL, AiProvider.OPENROUTER,
@@ -1357,6 +1373,7 @@ class AiChatService(
                         providerReplayState = providerReplayState,
                         endpointTag = customEndpointTag,
                         openAiCitations = providerCitations,
+                        claudeDocumentAnswer = claudeDocumentAnswer,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1866,7 +1883,7 @@ class AiChatService(
             .url(url)
             .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
             .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-            .post(if (useWebSearch) oneShotOpenAiBody(body) else body)
+            .post(if (useWebSearch) oneShotProviderBody(body) else body)
             .build()
 
         val responseBody = executeCancellableJson(
@@ -1874,7 +1891,7 @@ class AiChatService(
             "Empty response from OpenAI server",
             client = when {
                 useWebSearch && apiProcessingMode == ApiProcessingMode.FLEX -> scopedOpenAiFlexHttpClient
-                useWebSearch -> scopedOpenAiHttpClient
+                useWebSearch -> scopedProviderHttpClient
                 apiProcessingMode == ApiProcessingMode.FLEX -> openAiFlexHttpClient
                 else -> httpClient
             },
@@ -1940,7 +1957,7 @@ class AiChatService(
                 "Empty response from OpenAI server",
                 client = when {
                     requestScope != null && apiProcessingMode == ApiProcessingMode.FLEX -> scopedOpenAiFlexHttpClient
-                    requestScope != null -> scopedOpenAiHttpClient
+                    requestScope != null -> scopedProviderHttpClient
                     apiProcessingMode == ApiProcessingMode.FLEX -> openAiFlexHttpClient
                     else -> httpClient
                 },
@@ -2259,6 +2276,43 @@ class AiChatService(
     }
 
     // --- Anthropic Claude REST API ---
+    private suspend fun callClaudeCitedDocumentApi(
+        prompt: String,
+        model: String,
+        apiKey: String,
+        document: ClaudeCitedDocument,
+    ): ClaudeGenerationResult {
+        val payload = buildClaudeRequestPayload(
+            model = model,
+            maxTokens = 4_096,
+            stream = false,
+            systemInstruction = null,
+            messages = buildClaudeCitedDocumentMessages(prompt, document),
+            reasoningCapabilities = ClaudeReasoningCapabilities(),
+        )
+        val request = Request.Builder()
+            .url(CLAUDE_MESSAGES_API_URL)
+            .addHeader(HEADER_ANTHROPIC_API_KEY, apiKey)
+            .addHeader(HEADER_ANTHROPIC_VERSION, ANTHROPIC_API_VERSION)
+            .post(oneShotProviderBody(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())))
+            .build()
+        val raw = executeCancellableJson(
+            request, "Empty response from Anthropic server", client = scopedProviderHttpClient,
+            maxResponseBytes = 512 * 1024L,
+        )
+        val parsed = json.parseToJsonElement(raw).jsonObject
+        val text = extractClaudeResponseText(parsed) ?: throw IOException("Claude returned no document answer")
+        val partial = isClaudePartialStopReason(extractClaudeStopReason(parsed))
+        return ClaudeGenerationResult(
+            text = text,
+            replayState = null,
+            resolvedModel = extractClaudeResponseModel(parsed) ?: model,
+            isPartial = partial,
+            usage = extractClaudeUsage(parsed),
+            documentAnswer = if (partial) null else parseClaudeDocumentAnswer(parsed, document),
+        )
+    }
+
     private suspend fun callClaudeApi(
         prompt: String,
         model: String,
@@ -2775,7 +2829,7 @@ class AiChatService(
             .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
             .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
             .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
-                .let { if (useWebSearch) oneShotOpenAiBody(it) else it })
+                .let { if (useWebSearch) oneShotProviderBody(it) else it })
             .build()
         var replayState: String? = null
         var usage: ProviderUsage? = null

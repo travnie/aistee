@@ -4,6 +4,7 @@ import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.ClientToolCallingStrategy
+import ais.tee.data.model.ClaudeCitedDocument
 import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
@@ -12,6 +13,7 @@ import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.normalizeApiProcessingMode
 import ais.tee.data.model.runtimeCapabilities
 import ais.tee.data.model.supportsOpenAiWebSearch
+import ais.tee.data.model.supportsClaudeDocumentCitations
 import ais.tee.data.model.Profile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -59,8 +61,15 @@ internal data class NativeChatSendRequest(
     val openAiToolRequestScope: NativeToolRequestScope? = null,
     /** Explicit single-send opt-in; never queued, compared, plan-funded, or combined with client tools. */
     val useOpenAiWebSearch: Boolean = false,
+    val claudeCitedDocument: ClaudeCitedDocument? = null,
 ) {
     init {
+        require(claudeCitedDocument == null || (
+            targetProvider == AiProvider.CLAUDE && providersToRun == listOf(AiProvider.CLAUDE) &&
+                supportsClaudeDocumentCitations(selectedModel) && apiKeys.claudeKey.isNotBlank() &&
+                tools.isEmpty() && openAiToolRequestScope == null && !allowSingleProviderSimulationFallback &&
+                systemInstruction == null && profile == null && conversationHistory.isEmpty()
+            )) { "Claude citations require a single direct document-only send" }
         require(!useOpenAiWebSearch || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
                 chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
@@ -186,6 +195,7 @@ internal suspend fun executeNativeChatSend(
             chatGptPlan = planAuth,
             openAiToolRequestScope = request.openAiToolRequestScope,
             useOpenAiWebSearch = request.useOpenAiWebSearch,
+            claudeCitedDocument = request.claudeCitedDocument,
         )
         return NativeChatGeneratedResponse(
             provider = provider,
