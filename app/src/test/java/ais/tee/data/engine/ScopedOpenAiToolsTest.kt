@@ -174,7 +174,9 @@ class ScopedOpenAiToolsTest {
         assertNull(response.providerReplayState)
         assertFalse("parallel_tool_calls" in h.payloads.first())
 
-        val (local, namespace, search) = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
+        val declared = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
+        assertEquals(3, declared.size)
+        val (local, namespace, search) = declared
         assertEquals("local", local.getValue("name").jsonPrimitive.content)
         assertFalse("defer_loading" in local)
         assertEquals("aistee_mcp", namespace.getValue("name").jsonPrimitive.content)
@@ -213,11 +215,18 @@ class ScopedOpenAiToolsTest {
 
     @Test
     fun functionCallOutsideDeclaredMcpNamespaceCannotReachExecutor() = runBlocking {
-        val h = Harness()
-        val response = send(h, "gpt-5.6", listOf(tool, otherMcpTool), setOf("read", "lookup")) {
-            throw AssertionError("Unexpected call")
+        for (namespaceField in listOf("", "\"namespace\":\"other_ns\",")) {
+            val h = Harness(
+                """{"status":"completed","output":[
+                    {"type":"function_call",${namespaceField}"call_id":"c1","name":"read","arguments":"{}"}
+                ]}"""
+            )
+            val response = send(h, "gpt-5.6", listOf(tool, otherMcpTool), setOf("read", "lookup")) {
+                throw AssertionError("Unexpected call")
+            }
+            assertTrue(response.isError)
+            assertTrue(response.text.contains("OpenAI returned a function call outside its declared namespace"))
+            assertEquals(1, h.requests.get())
         }
-        assertTrue(response.isError)
-        assertEquals(1, h.requests.get())
     }
 }
