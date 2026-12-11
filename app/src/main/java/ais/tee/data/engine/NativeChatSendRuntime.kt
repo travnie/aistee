@@ -13,7 +13,6 @@ import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.normalizeApiProcessingMode
 import ais.tee.data.model.runtimeCapabilities
 import ais.tee.data.model.supportsOpenAiWebSearch
-import ais.tee.data.model.supportsClaudeDocumentCitations
 import ais.tee.data.model.Profile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -66,7 +65,7 @@ internal data class NativeChatSendRequest(
     init {
         require(claudeCitedDocument == null || (
             targetProvider == AiProvider.CLAUDE && providersToRun == listOf(AiProvider.CLAUDE) &&
-                supportsClaudeDocumentCitations(selectedModel) && apiKeys.claudeKey.isNotBlank() &&
+                apiKeys.claudeKey.isNotBlank() &&
                 tools.isEmpty() && openAiToolRequestScope == null && !allowSingleProviderSimulationFallback &&
                 systemInstruction == null && profile == null && conversationHistory.isEmpty()
             )) { "Claude citations require a single direct document-only send" }

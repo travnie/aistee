@@ -367,6 +367,9 @@ private fun NativeChatDetailPane(
     var claudeDocumentAsset by remember(
         uiState.nativeChat.activeConversationId, uiState.selectedChatProvider, uiState.selectedChatModel,
     ) { mutableStateOf<ProjectLibraryAsset?>(null) }
+    val isChatOnline = if (showProjectLibrary || claudeDocumentAsset != null) {
+        viewModel.isChatOnline.collectAsStateWithLifecycle().value
+    } else false
     val projectLibraryRequestId = uiState.projectLibraryRequestId
     LaunchedEffect(projectLibraryRequestId) {
         if (projectLibraryRequestId > 0L) {
@@ -617,7 +620,7 @@ private fun NativeChatDetailPane(
             } else {
                 null
             },
-            onAskClaude = if (claudeDocumentCitationsEligible(uiState, promptInput)) {
+            onAskClaude = if (claudeDocumentCitationsEligible(uiState, promptInput, isChatOnline)) {
                 { asset ->
                     claudeDocumentAsset = asset
                     showProjectLibrary = false
@@ -639,7 +642,7 @@ private fun NativeChatDetailPane(
             title = asset.title,
             model = uiState.selectedChatModel,
             question = promptInput.trim(),
-            canSend = claudeDocumentCitationsEligible(uiState, promptInput),
+            canSend = claudeDocumentCitationsEligible(uiState, promptInput, isChatOnline, asset),
             onSend = {
                 if (viewModel.sendClaudeDocumentMessage(promptInput, asset)) claudeDocumentAsset = null
             },
