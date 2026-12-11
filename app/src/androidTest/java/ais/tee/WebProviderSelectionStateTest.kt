@@ -4,6 +4,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -104,6 +106,32 @@ class WebProviderSelectionStateTest {
             chatGpt.webViewClient.onPageFinished(chatGpt, chatGpt.url)
         }
         awaitTrackerSelection(chatGpt, selected = true)
+    }
+
+    @Test
+    fun webToolsKeepsTrackerBlockingPerProviderAndExposesLocalVaults() {
+        switchProvider(WebAiService.CHATGPT.id)
+        openWebTools()
+        val trackerSwitch = composeRule.onNodeWithTag("toggle_web_tracker_blocking")
+        trackerSwitch.assertIsOff().performClick().assertIsOn()
+        composeRule.onNodeWithTag("btn_web_prompt_vault").assertExists()
+        composeRule.onNodeWithTag("btn_web_draft_vault").assertExists()
+        composeRule.onNodeWithText("Done").performClick()
+
+        switchProvider(WebAiService.CLAUDE.id)
+        openWebTools()
+        trackerSwitch.assertIsOff()
+        composeRule.onNodeWithText("Done").performClick()
+
+        switchProvider(WebAiService.CHATGPT.id)
+        openWebTools()
+        trackerSwitch.assertIsOn().performClick().assertIsOff()
+        composeRule.onNodeWithText("Done").performClick()
+    }
+
+    private fun openWebTools() {
+        composeRule.onNodeWithTag("btn_web_more").performClick()
+        composeRule.onNodeWithTag("btn_web_tools").performClick()
     }
 
     private fun awaitTrackerSelection(webView: WebView, selected: Boolean) {

@@ -92,6 +92,13 @@ internal class WebChatPreferencesStore(context: Context) {
         preferences.edit().putBoolean(COMFORTABLE_WIDTH_PREFIX + service.id, enabled).apply()
     }
 
+    fun loadTrackerBlocking(service: WebAiService): Boolean =
+        preferences.getBoolean(TRACKER_BLOCKING_PREFIX + service.id, false)
+
+    fun saveTrackerBlocking(service: WebAiService, enabled: Boolean) {
+        preferences.edit().putBoolean(TRACKER_BLOCKING_PREFIX + service.id, enabled).apply()
+    }
+
     fun loadTextZoom(service: WebAiService): Int? =
         resolveWebTextZoom(preferences.getString(TEXT_ZOOM_PREFIX + service.id, null))
 
@@ -126,6 +133,7 @@ internal class WebChatPreferencesStore(context: Context) {
         const val PREFERRED_IDENTITY_METHOD_KEY = "preferred_identity_method"
         const val DISABLED_TURN_NAVIGATION_KEY = "disabled_turn_navigation_services"
         const val COMFORTABLE_WIDTH_PREFIX = "comfortable_width_"
+        const val TRACKER_BLOCKING_PREFIX = "tracker_blocking_"
         const val TEXT_ZOOM_PREFIX = "text_zoom_"
     }
 }
