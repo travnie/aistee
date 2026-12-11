@@ -1972,9 +1972,12 @@ class AiChatService(
                 throw IOException("OpenAI exceeded the local tool-call round limit")
             }
 
-            input += output
+            // Responses items can carry output-only provenance. Keep the search history replayable.
+            input += if (deferredMcpNames.isEmpty()) output else output.map { item ->
+                if ("created_by" in item) JsonObject(item - "created_by") else item
+            }
             val results = executeNativeToolBatch(calls, tools, executeTool)
-            val resultItems = buildOpenAiToolResultItems(results)
+            val resultItems = buildOpenAiToolResultItems(results, deferredMcpNames)
                 .mapNotNull { it as? JsonObject }
             input += resultItems
             if (requestScope == null) replayItems += resultItems
