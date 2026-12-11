@@ -27,6 +27,7 @@ private const val TOOL_USE_TYPE = "tool_use"
 private const val TOOL_RESULT_TYPE = "tool_result"
 private const val FUNCTION_CALL_KEY = "functionCall"
 private const val FUNCTION_RESPONSE_KEY = "functionResponse"
+private const val OPENAI_MCP_TOOL_NAMESPACE = "aistee_mcp"
 
 internal data class ParsedProviderToolCall(
     val call: NativeToolCall,
@@ -71,18 +72,35 @@ internal suspend fun executeNativeToolBatch(
     }
 }
 
-internal fun buildOpenAiToolDefinitions(tools: List<NativeToolDefinition>): JsonArray =
-    buildJsonArray {
-        tools.forEach { tool ->
-            add(buildJsonObject {
-                put("type", TOOL_TYPE)
-                put("name", tool.name)
-                put("description", tool.description)
-                put("parameters", tool.inputSchema)
-                put("strict", false)
-            })
-        }
+private fun buildOpenAiToolDefinition(tool: NativeToolDefinition, deferred: Boolean = false): JsonObject =
+    buildJsonObject {
+        put("type", TOOL_TYPE)
+        put("name", tool.name)
+        put("description", tool.description)
+        put("parameters", tool.inputSchema)
+        put("strict", false)
+        if (deferred) put("defer_loading", true)
     }
+
+internal fun buildOpenAiToolDefinitions(
+    tools: List<NativeToolDefinition>,
+    deferredMcpNames: Set<String> = emptySet(),
+): JsonArray = buildJsonArray {
+    val (deferred, eager) = tools.partition { it.name in deferredMcpNames }
+    eager.forEach { add(buildOpenAiToolDefinition(it)) }
+    if (deferred.isNotEmpty()) {
+        add(buildJsonObject {
+            put("type", "namespace")
+            put("name", OPENAI_MCP_TOOL_NAMESPACE)
+            put("description", "MCP tools selected by the user for this request.")
+            put("tools", JsonArray(deferred.map { buildOpenAiToolDefinition(it, deferred = true) }))
+        })
+        add(buildJsonObject {
+            put("type", "tool_search")
+            put("execution", "server")
+        })
+    }
+}
 
 /** The ChatGPT-plan route requires client function tools inside a namespace. */
 internal fun buildOpenAiPlanToolDefinitions(tools: List<NativeToolDefinition>): JsonArray =
@@ -117,6 +135,7 @@ internal fun parseOpenAiPlanToolCalls(
 internal fun parseOpenAiToolCalls(
     response: JsonObject,
     json: Json = Json,
+    deferredMcpNames: Set<String> = emptySet(),
 ): List<ParsedProviderToolCall> =
     (response["output"] as? JsonArray).orEmpty().mapNotNull { element ->
         val item = element as? JsonObject ?: return@mapNotNull null
@@ -127,6 +146,12 @@ internal fun parseOpenAiToolCalls(
         val name = item["name"]?.jsonPrimitive?.contentOrNull
             ?.takeIf(String::isNotBlank)
             ?: error("OpenAI function call is missing name")
+        if (deferredMcpNames.isNotEmpty()) {
+            val expectedNamespace = OPENAI_MCP_TOOL_NAMESPACE.takeIf { name in deferredMcpNames }
+            require(item["namespace"]?.jsonPrimitive?.contentOrNull == expectedNamespace) {
+                "OpenAI returned a function call outside its declared namespace"
+            }
+        }
         val rawArguments = item["arguments"]?.jsonPrimitive?.contentOrNull
             ?: error("OpenAI function call is missing arguments")
         val arguments = json.parseToJsonElement(rawArguments) as? JsonObject

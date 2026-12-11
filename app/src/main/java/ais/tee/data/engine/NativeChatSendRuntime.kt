@@ -23,6 +23,7 @@ internal class NativeToolScopeRevokedException : CancellationException("Tool sco
 /** Final HTTP enqueue and user revocation share a short, non-suspending gate. */
 class NativeToolRequestScope internal constructor(
     private val gate: Any,
+    internal val mcpToolNames: Set<String> = emptySet(),
     private val allowed: () -> Boolean,
 ) {
     internal fun isAllowed(): Boolean = allowed()

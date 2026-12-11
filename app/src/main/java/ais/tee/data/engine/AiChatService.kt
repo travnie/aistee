@@ -20,6 +20,7 @@ import ais.tee.data.model.MAX_OPENAI_CITATIONS
 import ais.tee.data.model.safeOpenAiCitationUrl
 import ais.tee.data.model.openAiCitationAuthority
 import ais.tee.data.model.supportsOpenAiWebSearch
+import ais.tee.data.model.supportsOpenAiToolSearch
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
@@ -1908,7 +1909,10 @@ class AiChatService(
             modelName = model,
         ).toMutableList()
         val replayItems = mutableListOf<JsonObject>()
-        val toolDefinitions = buildOpenAiToolDefinitions(tools)
+        val deferredMcpNames = requestScope?.mcpToolNames
+            ?.takeIf { it.size > 1 && supportsOpenAiToolSearch(model) }
+            .orEmpty()
+        val toolDefinitions = buildOpenAiToolDefinitions(tools, deferredMcpNames)
         var usage: ProviderUsage? = null
 
         repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
@@ -1921,7 +1925,11 @@ class AiChatService(
                 input = JsonArray(input),
                 apiProcessingMode = apiProcessingMode,
             )
-            val requestPayload = JsonObject(basePayload + ("tools" to toolDefinitions)).toString()
+            val payload = basePayload + ("tools" to toolDefinitions)
+            val requestPayload = JsonObject(
+                if (deferredMcpNames.isEmpty()) payload
+                else payload + ("parallel_tool_calls" to JsonPrimitive(false))
+            ).toString()
             val requestBody = if (requestScope != null) oneShotMcpBody(requestPayload)
                 else requestPayload.toRequestBody(JSON_MEDIA_TYPE.toMediaType())
             val request = Request.Builder()
@@ -1951,7 +1959,7 @@ class AiChatService(
                 ?: throw IOException("OpenAI response is missing output")
             if (requestScope == null) replayItems += output
 
-            val calls = parseOpenAiToolCalls(parsed, json)
+            val calls = parseOpenAiToolCalls(parsed, json, deferredMcpNames)
             if (calls.isEmpty()) {
                 return OpenAiGenerationResult(
                     text = extractOpenAiResponseText(parsed)

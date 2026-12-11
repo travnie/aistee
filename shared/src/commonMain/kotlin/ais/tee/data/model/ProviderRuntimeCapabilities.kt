@@ -49,6 +49,14 @@ private val openAiWebSearchModels = setOf(
 
 fun supportsOpenAiWebSearch(model: String): Boolean = model in openAiWebSearchModels
 
+// Direct API model IDs. Avoid guessing support for unrecognized aliases.
+private val openAiToolSearchModels = setOf(
+    "gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+    "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna",
+)
+
+fun supportsOpenAiToolSearch(model: String): Boolean = model in openAiToolSearchModels
+
 data class OpenAiResponsesRouteCapabilities(
     val available: Boolean,
     val requiresStreaming: Boolean,

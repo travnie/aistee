@@ -7,31 +7,46 @@ import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 
 class ScopedOpenAiToolsTest {
     private val tool = NativeToolDefinition("read", "Read", buildJsonObject { put("type", "object") })
+    private val otherMcpTool = tool.copy(name = "lookup")
+    private val localTool = tool.copy(name = "local")
 
-    private class Harness {
+    private class Harness(
+        firstResponse: String = """{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}]}""",
+    ) {
         val allowed = AtomicBoolean(true)
         val requests = AtomicInteger()
         val oneShotRequests = AtomicInteger()
+        val payloads = CopyOnWriteArrayList<JsonObject>()
         val service = AiChatService(OkHttpClient.Builder().addInterceptor { chain ->
+            val buffer = Buffer()
+            checkNotNull(chain.request().body).writeTo(buffer)
+            payloads += Json.parseToJsonElement(buffer.readUtf8()).jsonObject
             val count = requests.incrementAndGet()
             if (chain.request().body?.isOneShot() == true) oneShotRequests.incrementAndGet()
             val body = if (count == 1) {
-                """{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}]}"""
+                firstResponse
             } else {
                 """{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done"}]}]}"""
             }
@@ -40,13 +55,19 @@ class ScopedOpenAiToolsTest {
         }.build())
     }
 
-    private suspend fun send(h: Harness, executor: suspend (NativeToolCall) -> NativeToolResult) =
+    private suspend fun send(
+        h: Harness,
+        model: String = "gpt-test-model",
+        tools: List<NativeToolDefinition> = listOf(tool),
+        mcpNames: Set<String> = setOf(tool.name),
+        executor: suspend (NativeToolCall) -> NativeToolResult,
+    ) =
         h.service.generateResponse(
-            prompt = "test", provider = AiProvider.CHATGPT, modelName = "gpt-test-model",
+            prompt = "test", provider = AiProvider.CHATGPT, modelName = model,
             apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
-            allowSimulationFallback = false, tools = listOf(tool), executeTool = executor,
+            allowSimulationFallback = false, tools = tools, executeTool = executor,
             onTextDelta = { throw AssertionError("Scoped tools must use the buffered route") },
-            openAiToolRequestScope = NativeToolRequestScope(h.allowed, h.allowed::get),
+            openAiToolRequestScope = NativeToolRequestScope(h.allowed, mcpNames, h.allowed::get),
         )
 
     @Test
@@ -67,7 +88,7 @@ class ScopedOpenAiToolsTest {
         selectedModel = "gpt-test-model", apiKeys = ApiKeyConfig(openAiKey = "test-key"),
         systemInstruction = null, profile = null, conversationHistory = emptyList(),
         allowSingleProviderSimulationFallback = false, tools = listOf(tool),
-        openAiToolRequestScope = NativeToolRequestScope(h.allowed, h.allowed::get),
+        openAiToolRequestScope = NativeToolRequestScope(h.allowed, allowed = h.allowed::get),
         executeTool = { call ->
             if (revoke) h.allowed.set(false)
             NativeToolExecution(NativeToolResult(call.callId, call.name, "private output"), pendingReceipt)
@@ -130,5 +151,69 @@ class ScopedOpenAiToolsTest {
         assertFalse(response.isError)
         assertEquals("done", response.text)
         assertNull(response.providerReplayState)
+    }
+
+    @Test
+    fun hostedSearchDefersOnlySelectedMcpToolsAndReplaysWithinTheSend() = runBlocking {
+        val h = Harness(
+            """{"status":"completed","output":[
+                {"type":"tool_search_call","execution":"server","call_id":null,"status":"completed","arguments":{"paths":["aistee_mcp"]}},
+                {"type":"tool_search_output","execution":"server","call_id":null,"status":"completed","tools":[
+                    {"type":"namespace","name":"aistee_mcp","description":"MCP tools selected by the user for this request.","tools":[
+                        {"type":"function","name":"read","description":"Read","parameters":{"type":"object"},"strict":false,"defer_loading":true}
+                    ]}
+                ]},
+                {"type":"function_call","namespace":"aistee_mcp","call_id":"c1","name":"read","arguments":"{}"}
+            ]}"""
+        )
+        val response = send(h, "gpt-5.6", listOf(localTool, tool, otherMcpTool), setOf("read", "lookup")) { call ->
+            assertEquals("read", call.name)
+            NativeToolResult(call.callId, call.name, "approved result")
+        }
+        assertEquals("done", response.text)
+        assertNull(response.providerReplayState)
+
+        val (local, namespace, search) = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
+        assertEquals("local", local.getValue("name").jsonPrimitive.content)
+        assertFalse("defer_loading" in local)
+        assertEquals("aistee_mcp", namespace.getValue("name").jsonPrimitive.content)
+        val deferred = namespace.getValue("tools").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("read", "lookup"), deferred.map { it.getValue("name").jsonPrimitive.content })
+        assertTrue(deferred.all { it.getValue("defer_loading").jsonPrimitive.content == "true" })
+        assertEquals("tool_search", search.getValue("type").jsonPrimitive.content)
+        assertEquals("server", search.getValue("execution").jsonPrimitive.content)
+
+        val continuation = h.payloads[1]
+        assertEquals("false", continuation.getValue("store").jsonPrimitive.content)
+        assertEquals(h.payloads.first()["tools"], continuation["tools"])
+        val replay = continuation.getValue("input").jsonArray.takeLast(4).map { it.jsonObject }
+        assertEquals(
+            listOf("tool_search_call", "tool_search_output", "function_call", "function_call_output"),
+            replay.map { it.getValue("type").jsonPrimitive.content },
+        )
+        assertEquals("c1", replay.last().getValue("call_id").jsonPrimitive.content)
+    }
+
+    @Test
+    fun unknownModelsAndSingleSelectionsUseFlatFunctionTools() = runBlocking {
+        for ((model, names) in listOf("gpt-test-model" to setOf("read", "lookup"), "gpt-5.6" to setOf("read"))) {
+            val h = Harness()
+            val tools = listOf(tool, otherMcpTool).filter { it.name in names }
+            val response = send(h, model, tools, names) { call -> NativeToolResult(call.callId, call.name, "ok") }
+            assertFalse(response.isError)
+            val declared = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
+            assertEquals(tools.map { it.name }, declared.map { it.getValue("name").jsonPrimitive.content })
+            assertTrue(declared.all { it.getValue("type").jsonPrimitive.content == "function" && "defer_loading" !in it })
+        }
+    }
+
+    @Test
+    fun functionCallOutsideDeclaredMcpNamespaceCannotReachExecutor() = runBlocking {
+        val h = Harness()
+        val response = send(h, "gpt-5.6", listOf(tool, otherMcpTool), setOf("read", "lookup")) {
+            throw AssertionError("Unexpected call")
+        }
+        assertTrue(response.isError)
+        assertEquals(1, h.requests.get())
     }
 }

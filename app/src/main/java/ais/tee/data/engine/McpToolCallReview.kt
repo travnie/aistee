@@ -18,7 +18,7 @@ internal class McpToolCallReview private constructor(
 ) {
     private val approved = AtomicBoolean(false)
     private val dispatched = AtomicBoolean(false)
-    private val requestScope = NativeToolRequestScope(dispatchGate, ::isDispatchAllowed)
+    private val requestScope = NativeToolRequestScope(dispatchGate, allowed = ::isDispatchAllowed)
 
     val wasDispatched: Boolean get() = dispatched.get()
 
