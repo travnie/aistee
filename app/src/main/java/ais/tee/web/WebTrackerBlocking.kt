@@ -18,14 +18,12 @@ private val trackerHosts = setOf(
 internal class WebTrackerBlocking(private val service: WebAiService, enabled: Boolean) {
     @Volatile var enabled: Boolean = enabled
     @Volatile private var providerPage = false
-    private val providerHosts by lazy { ProviderWebRegistry.ownedHosts(service) }
 
     fun updateMainFrame(url: String?) {
         val uri = url?.let { runCatching { URI(it) }.getOrNull() }
-        val host = uri?.host?.trimEnd('.')?.lowercase()
         providerPage = uri != null && uri.scheme.equals("https", ignoreCase = true) &&
             (uri.port == -1 || uri.port == 443) && uri.rawUserInfo == null &&
-            host != null && host in providerHosts
+            providerHostMatches(service, uri.host)
     }
 
     fun intercept(request: WebResourceRequest?): WebResourceResponse? {

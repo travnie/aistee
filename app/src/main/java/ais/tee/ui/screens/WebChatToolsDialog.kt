@@ -1,5 +1,7 @@
 package ais.tee.ui.screens
 
+import ais.tee.R
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,9 +15,10 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -23,7 +26,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -42,8 +47,9 @@ internal fun WebChatToolsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Web tools · $providerLabel") },
+        title = { Text(stringResource(R.string.web_tools_title, providerLabel)) },
         text = {
+            val rowColors = ListItemDefaults.colors(containerColor = Color.Transparent)
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -53,37 +59,42 @@ internal fun WebChatToolsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Block known trackers", style = MaterialTheme.typography.bodyLarge)
-                        Text("Reload to apply to resources already loaded.", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.web_tools_tracker_blocking), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.web_tools_tracker_reload), style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = trackerBlockingEnabled, onCheckedChange = null)
                 }
-                DropdownMenuItem(
-                    text = { Text("Comfortable reading width") },
-                    trailingIcon = { Checkbox(checked = comfortableWidth, onCheckedChange = null) },
-                    onClick = onToggleComfortableWidth,
-                    modifier = Modifier.testTag("toggle_web_comfortable_width"),
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.web_tools_reading_width)) },
+                    trailingContent = { Checkbox(checked = comfortableWidth, onCheckedChange = null) },
+                    modifier = Modifier
+                        .toggleable(comfortableWidth, role = Role.Checkbox, onValueChange = { onToggleComfortableWidth() })
+                        .testTag("toggle_web_comfortable_width"),
+                    colors = rowColors,
                 )
-                DropdownMenuItem(
-                    text = { Text(textZoomLabel) },
-                    onClick = onShowTextZoom,
-                    modifier = Modifier.testTag("btn_web_text_zoom"),
+                ListItem(
+                    headlineContent = { Text(textZoomLabel) },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onShowTextZoom)
+                        .testTag("btn_web_text_zoom"),
+                    colors = rowColors,
                 )
                 HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text("Prompt Vault (local)") },
-                    leadingIcon = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
-                    onClick = onShowPromptVault,
-                    modifier = Modifier.testTag("btn_web_prompt_vault"),
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.web_tools_prompt_vault)) },
+                    leadingContent = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onShowPromptVault)
+                        .testTag("btn_web_prompt_vault"),
+                    colors = rowColors,
                 )
-                DropdownMenuItem(
-                    text = { Text("Draft Vault (local)") },
-                    leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                    onClick = onShowDraftVault,
-                    modifier = Modifier.testTag("btn_web_draft_vault"),
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.web_tools_draft_vault)) },
+                    leadingContent = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onShowDraftVault)
+                        .testTag("btn_web_draft_vault"),
+                    colors = rowColors,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.web_tools_done)) } },
     )
 }
