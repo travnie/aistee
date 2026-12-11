@@ -82,6 +82,7 @@ import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderWebRegistry
+import ais.tee.web.WebTrackerBlocking
 import ais.tee.web.WebUserTurnDirection
 import ais.tee.web.WebUserTurnJumpResult
 import ais.tee.web.jumpToWebUserTurn
@@ -264,6 +265,9 @@ internal fun WebChatScreen(
     }
     var webTextZoom by remember(selectedService) {
         mutableStateOf(webPreferences.loadTextZoom(selectedService))
+    }
+    var trackerBlockingEnabled by remember(selectedService) {
+        mutableStateOf(webPreferences.loadTrackerBlocking(selectedService))
     }
     val browserLaunchFailure = stringResource(R.string.web_sign_in_browser_failure)
     val currentPendingWebShare by rememberUpdatedState(uiState.pendingWebShare)
@@ -1371,6 +1375,11 @@ internal fun WebChatScreen(
                                 webPreferences.saveTextZoom(selectedService, percent)
                                 webTextZoom = percent
                             },
+                            trackerBlockingEnabled = trackerBlockingEnabled,
+                            onTrackerBlockingChanged = { enabled ->
+                                webPreferences.saveTrackerBlocking(selectedService, enabled)
+                                trackerBlockingEnabled = enabled
+                            },
                             onShowSnackbar = viewModel::showSnackbar
                         )
                         findSession?.takeIf { it.webView === activeWebView }?.let {
@@ -1402,6 +1411,9 @@ internal fun WebChatScreen(
                     val isCurrentService = selectedService == service
                     val isRendererInactivityConfirmed = rendererInactivityConfirmed[service] == true
                     val pageLoadState = remember { WebPageLoadState(service) }
+                    val trackerBlocking = remember {
+                        WebTrackerBlocking(service, webPreferences.loadTrackerBlocking(service))
+                    }
                     // Preserve the renderer's original default, including platform accessibility scaling.
                     val originalTextZoom = remember { intArrayOf(100) }
 
@@ -1440,6 +1452,7 @@ internal fun WebChatScreen(
                                 initialUrl = lastKnownUrls[service] ?: service.url,
                                 isDesktop = initialDesktopMode,
                                 pageLoadState = pageLoadState,
+                                trackerBlocking = trackerBlocking,
                                 isServiceSelected = { viewModel.uiState.value.selectedWebService == service },
                                 isRendererInactivityConfirmed = {
                                     rendererInactivityConfirmed[service] == true
@@ -1594,6 +1607,7 @@ internal fun WebChatScreen(
                         },
                         update = { wv ->
                             if (isCurrentService && isActive) {
+                                trackerBlocking.enabled = trackerBlockingEnabled
                                 val zoom = webTextZoom ?: originalTextZoom[0]
                                 if (wv.settings.textZoom != zoom) wv.settings.textZoom = zoom
                             }
@@ -2097,12 +2111,38 @@ private fun WebChatToolbar(
     onToggleComfortableWidth: () -> Unit,
     webTextZoom: Int?,
     onTextZoomChanged: (Int?) -> Unit,
+    trackerBlockingEnabled: Boolean,
+    onTrackerBlockingChanged: (Boolean) -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
     val brandColor = Color(selectedService.brandHexColor)
     var menuExpanded by remember { mutableStateOf(false) }
+    var showWebTools by remember(selectedService) { mutableStateOf(false) }
     var showTextZoom by remember(selectedService) { mutableStateOf(false) }
+    if (showWebTools) {
+        WebChatToolsDialog(
+            providerLabel = selectedService.shortName,
+            trackerBlockingEnabled = trackerBlockingEnabled,
+            onTrackerBlockingChanged = onTrackerBlockingChanged,
+            comfortableWidth = comfortableWidth,
+            onToggleComfortableWidth = onToggleComfortableWidth,
+            textZoomLabel = stringResource(R.string.web_text_zoom_menu, webTextZoomLabel(webTextZoom)),
+            onShowTextZoom = {
+                showWebTools = false
+                showTextZoom = true
+            },
+            onShowPromptVault = {
+                showWebTools = false
+                onShowPromptVault()
+            },
+            onShowDraftVault = {
+                showWebTools = false
+                onShowDraftVault()
+            },
+            onDismiss = { showWebTools = false },
+        )
+    }
     if (showTextZoom) {
         WebTextZoomDialog(
             selectedService = selectedService,
@@ -2236,6 +2276,15 @@ private fun WebChatToolbar(
                             return@DropdownMenu
                         }
                         DropdownMenuItem(
+                            text = { Text("Web tools") },
+                            leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                showWebTools = true
+                            },
+                            modifier = Modifier.testTag("btn_web_tools")
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.web_find_title)) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             enabled = activeWebView != null,
@@ -2341,15 +2390,6 @@ private fun WebChatToolbar(
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text("Draft Vault (local)") },
-                            leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onShowDraftVault()
-                            },
-                            modifier = Modifier.testTag("btn_web_draft_vault")
-                        )
-                        DropdownMenuItem(
                             text = { Text("Local chat bookmarks") },
                             leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
                             enabled = activeWebView != null,
@@ -2372,15 +2412,6 @@ private fun WebChatToolbar(
                                 onShowSnackbar("Copied address")
                                 menuExpanded = false
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Prompt Vault (local)") },
-                            leadingIcon = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onShowPromptVault()
-                            },
-                            modifier = Modifier.testTag("btn_web_prompt_vault")
                         )
                         DropdownMenuItem(
                             text = { Text("Quick prompt / profile") },
@@ -2427,23 +2458,6 @@ private fun WebChatToolbar(
                                     )
                                 }
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Comfortable reading width") },
-                            trailingIcon = { Checkbox(checked = comfortableWidth, onCheckedChange = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onToggleComfortableWidth()
-                            },
-                            modifier = Modifier.testTag("toggle_web_comfortable_width"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.web_text_zoom_menu, webTextZoomLabel(webTextZoom))) },
-                            onClick = {
-                                menuExpanded = false
-                                showTextZoom = true
-                            },
-                            modifier = Modifier.testTag("btn_web_text_zoom"),
                         )
                         DropdownMenuItem(
                             text = { Text("Open provider in browser tab") },
@@ -2915,6 +2929,7 @@ private fun createConfiguredWebView(
     initialUrl: String,
     isDesktop: Boolean,
     pageLoadState: WebPageLoadState,
+    trackerBlocking: WebTrackerBlocking,
     isServiceSelected: () -> Boolean,
     isRendererInactivityConfirmed: () -> Boolean,
     onDocumentStarted: () -> Unit,
@@ -3020,12 +3035,16 @@ private fun createConfiguredWebView(
         }
 
         webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                trackerBlocking.intercept(request)
+
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 url?.let(onUrlChanged)
                 onNavStateChanged(view?.canGoBack() ?: false, view?.canGoForward() ?: false)
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                trackerBlocking.updateMainFrame(url)
                 pageLoadState.onPageStarted(url)
                 onDocumentStarted()
                 url?.let { pageUrl ->
@@ -3055,6 +3074,7 @@ private fun createConfiguredWebView(
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
+                trackerBlocking.updateMainFrame(url)
                 pageLoadState.onPageCommitVisible(url)
             }
 
