@@ -1,6 +1,9 @@
 package ais.tee.data.preferences
 
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebChatBookmark
+import ais.tee.data.model.cleanWebBookmarkFolder
+import ais.tee.data.model.cleanWebBookmarkTitle
 import java.io.ByteArrayInputStream
 import org.junit.Assert.*
 import org.junit.Test

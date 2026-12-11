@@ -2,6 +2,10 @@ package ais.tee.data.preferences
 
 import android.content.Context
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebChatBookmark
+import ais.tee.data.model.cleanWebBookmarkFolder
+import ais.tee.data.model.cleanWebBookmarkTitle
+import ais.tee.data.model.encodeBrowserBookmarks
 import ais.tee.data.security.EncryptedJsonStore
 import ais.tee.web.providerUrlMatches
 import java.io.InputStream
@@ -18,16 +22,6 @@ private const val MAX_BOOKMARKS = 80
 private const val MAX_URL = 2_048
 internal const val WEB_BOOKMARK_BACKUP_MAX_CHARS = 180_000
 private const val MAX_RECORD = WEB_BOOKMARK_BACKUP_MAX_CHARS
-
-/** Explicit user-created references only. No provider page text, cookies or history scraping. */
-@Serializable
-internal data class WebChatBookmark(
-    val id: String,
-    val providerId: String,
-    val url: String,
-    val title: String,
-    val folder: String,
-)
 
 internal data class WebChatBookmarkSnapshot(
     val bookmarks: List<WebChatBookmark>,
@@ -82,19 +76,6 @@ internal fun safeWebChatBookmarkUrl(service: WebAiService, raw: String?): String
 internal fun webBookmarkIdentityKey(providerId: String, url: String): Pair<String, String> {
     val uri = URI(url)
     return providerId to "https://${uri.host.trimEnd('.').lowercase(Locale.ROOT)}${uri.rawPath}"
-}
-
-internal fun cleanWebBookmarkTitle(raw: String): String? =
-    raw.trim().takeIf { it.length in 1..80 && it.none(Char::isISOControl) }
-
-internal fun cleanWebBookmarkFolder(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return ""
-    val segments = trimmed.split('/')
-    if (segments.size !in 1..3 || trimmed.length > 96) return null
-    if (segments.any { it != it.trim() || it.length !in 1..32 ||
-            it == "." || it == ".." || it.any(Char::isISOControl) }) return null
-    return trimmed
 }
 
 internal interface WebChatBookmarkPersistence {
@@ -270,64 +251,6 @@ internal class WebChatBookmarkStore(private val persistence: WebChatBookmarkPers
                 override fun write(value: String) = encrypted.write(value)
                 override fun clear() = encrypted.clear()
             }
-        }
-    }
-}
-
-private class BrowserBookmarkFolder {
-    val folders = linkedMapOf<String, BrowserBookmarkFolder>()
-    val bookmarks = mutableListOf<WebChatBookmark>()
-
-    fun appendHtml(output: StringBuilder, depth: Int) {
-        val indent = "    ".repeat(depth)
-        output.appendLine("${indent}<DL><p>")
-        for (bookmark in bookmarks) {
-            output.append(indent).append("    <DT><A HREF=\"")
-            output.appendBookmarkHtmlText(bookmark.url)
-            output.append("\">")
-            output.appendBookmarkHtmlText(bookmark.title)
-            output.appendLine("</A>")
-        }
-        for ((name, folder) in folders) {
-            output.append(indent).append("    <DT><H3>")
-            output.appendBookmarkHtmlText(name)
-            output.appendLine("</H3>")
-            folder.appendHtml(output, depth + 1)
-        }
-        output.appendLine("${indent}</DL><p>")
-    }
-}
-
-private fun encodeBrowserBookmarks(bookmarks: List<WebChatBookmark>): String {
-    val root = BrowserBookmarkFolder()
-    for (bookmark in bookmarks) {
-        val provider = WebAiService.entries.first { it.id == bookmark.providerId }
-        var folder = root.folders.getOrPut(provider.shortName, ::BrowserBookmarkFolder)
-        if (bookmark.folder.isNotEmpty()) {
-            for (segment in bookmark.folder.split('/')) {
-                folder = folder.folders.getOrPut(segment, ::BrowserBookmarkFolder)
-            }
-        }
-        folder.bookmarks += bookmark
-    }
-    return buildString {
-        appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
-        appendLine("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">")
-        appendLine("<TITLE>Aistee Bookmarks</TITLE>")
-        appendLine("<H1>Aistee Bookmarks</H1>")
-        root.appendHtml(this, depth = 0)
-    }
-}
-
-private fun StringBuilder.appendBookmarkHtmlText(value: String) {
-    for (character in value) {
-        when (character) {
-            '&' -> append("&amp;")
-            '<' -> append("&lt;")
-            '>' -> append("&gt;")
-            '"' -> append("&quot;")
-            '\'' -> append("&#39;")
-            else -> append(character)
         }
     }
 }
