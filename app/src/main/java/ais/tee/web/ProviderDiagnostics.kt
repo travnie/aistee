@@ -34,12 +34,12 @@ internal sealed interface ProviderDiagnosticsProbeResult {
 internal data class ProviderWebViewCapabilities(
     val documentStartScript: Boolean?,
     val webMessageListener: Boolean?,
-    val rendererProcessCallbacks: Boolean?,
+    val rendererResponsivenessCallbacks: Boolean?,
 ) {
     fun summary(): String =
         "document-start scripts=${documentStartScript.status()}, " +
             "web message listener=${webMessageListener.status()}, " +
-            "renderer process callbacks=${rendererProcessCallbacks.status()}"
+            "renderer responsiveness callbacks=${rendererResponsivenessCallbacks.status()}"
 
     private fun Boolean?.status(): String = when (this) {
         true -> "supported"
@@ -61,7 +61,7 @@ internal fun readProviderWebViewCapabilities(
     return ProviderWebViewCapabilities(
         documentStartScript = checkFeature(WebViewFeature.DOCUMENT_START_SCRIPT),
         webMessageListener = checkFeature(WebViewFeature.WEB_MESSAGE_LISTENER),
-        rendererProcessCallbacks = checkFeature(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE),
+        rendererResponsivenessCallbacks = checkFeature(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE),
     )
 }
 
