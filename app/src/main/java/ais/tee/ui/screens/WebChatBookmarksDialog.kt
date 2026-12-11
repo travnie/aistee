@@ -2,7 +2,7 @@ package ais.tee.ui.screens
 
 import ais.tee.R
 import ais.tee.data.model.WebAiService
-import ais.tee.data.preferences.WebChatBookmark
+import ais.tee.data.model.WebChatBookmark
 import ais.tee.data.preferences.WebChatBookmarkImportResult
 import ais.tee.data.preferences.WebChatBookmarkSaveResult
 import ais.tee.data.preferences.WebChatBookmarkStore
@@ -11,6 +11,7 @@ import ais.tee.data.preferences.safeWebChatBookmarkUrl
 import ais.tee.data.preferences.webBookmarkIdentityKey
 import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -107,9 +108,20 @@ internal fun rememberWebChatBookmarkBackupActions(
     fun exportDocument(uri: Uri?, serialize: WebChatBookmarkStore.() -> String?) {
         if (uri == null) return
         transfer(uri, "Could not export bookmarks") { destination ->
-            val content = requireNotNull(WebChatBookmarkStore(context).serialize())
-            val output = requireNotNull(context.contentResolver.openOutputStream(destination))
-            output.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            val resolver = context.contentResolver
+            try {
+                val bytes = requireNotNull(serialize(WebChatBookmarkStore(context))).encodeToByteArray()
+                val output = requireNotNull(resolver.openOutputStream(destination))
+                output.use { it.write(bytes) }
+            } catch (failure: Exception) {
+                // CreateDocument returns a fresh URI. Roll back failed writes where supported.
+                val removed = runCatching { DocumentsContract.deleteDocument(resolver, destination) }
+                    .getOrDefault(false)
+                if (!removed && failure !is CancellationException) {
+                    return@transfer "Could not export bookmarks. The selected file may be incomplete."
+                }
+                throw failure
+            }
             "Exported bookmarks from all providers."
         }
     }
