@@ -241,6 +241,50 @@ class WebChatBookmarkStoreTest {
         assertTrue(local.importPortableArchive(backup) is WebChatBookmarkImportResult.Rejected)
         assertEquals("{bad", damaged.value)
         assertNull(local.exportPortableArchive())
+        assertNull(local.exportBrowserBookmarks())
+    }
+
+    @Test
+    fun browserExportGroupsProvidersAndPreservesEscapedFolderPaths() {
+        val persistence = FakePersistence()
+        val store = WebChatBookmarkStore(persistence)
+        store.save(service, address, "Research", "Work & Notes/AI")
+        store.save(service, "https://chatgpt.com/c/one&two", "Café \"<A>\" & 'B'", "Work & Notes/AI/Ideas")
+        store.save(service, "https://chatgpt.com/c/unfiled", "Unfiled chat", "")
+        store.save(WebAiService.CLAUDE, "https://claude.ai/chat/other", "Other provider", "")
+        val before = persistence.value
+
+        assertEquals(
+            """
+                <!DOCTYPE NETSCAPE-Bookmark-file-1>
+                <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+                <TITLE>Aistee Bookmarks</TITLE>
+                <H1>Aistee Bookmarks</H1>
+                <DL><p>
+                    <DT><H3>ChatGPT</H3>
+                    <DL><p>
+                        <DT><A HREF="https://chatgpt.com/c/unfiled">Unfiled chat</A>
+                        <DT><H3>Work &amp; Notes</H3>
+                        <DL><p>
+                            <DT><H3>AI</H3>
+                            <DL><p>
+                                <DT><A HREF="https://chatgpt.com/c/bookmark-123">Research</A>
+                                <DT><H3>Ideas</H3>
+                                <DL><p>
+                                    <DT><A HREF="https://chatgpt.com/c/one&amp;two">Café &quot;&lt;A&gt;&quot; &amp; &#39;B&#39;</A>
+                                </DL><p>
+                            </DL><p>
+                        </DL><p>
+                    </DL><p>
+                    <DT><H3>Claude</H3>
+                    <DL><p>
+                        <DT><A HREF="https://claude.ai/chat/other">Other provider</A>
+                    </DL><p>
+                </DL><p>
+            """.trimIndent() + "\n",
+            store.exportBrowserBookmarks(),
+        )
+        assertEquals(before, persistence.value)
     }
 
     private class FakePersistence(
