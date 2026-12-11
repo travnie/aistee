@@ -72,7 +72,7 @@ class ScopedOpenAiToolsTest {
 
     @Test
     fun scopedClientDisablesAutomaticFollowUps() {
-        val client = buildScopedOpenAiHttpClient(OkHttpClient())
+        val client = buildScopedProviderHttpClient(OkHttpClient())
         assertFalse(client.retryOnConnectionFailure)
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)

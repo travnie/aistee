@@ -146,6 +146,12 @@ internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
         supportsOpenAiWebSearch(state.selectedChatModel) &&
         knownChatContextWindowTokens(AiProvider.CHATGPT, state.selectedChatModel) != null
 
+internal fun claudeDocumentCitationsEligible(state: StudioUiState, question: String): Boolean =
+    state.isNativeConversationStoreReady && !state.isChatGenerating &&
+        state.selectedChatProvider == AiProvider.CLAUDE && state.apiKeyConfig.claudeKey.isNotBlank() &&
+        supportsClaudeDocumentCitations(state.selectedChatModel) &&
+        question.trim().length in 1..MAX_CLAUDE_CITED_QUESTION_CHARS
+
 data class PendingChatContextWarning(
     val warning: ChatContextWarning,
     val prompt: String,
@@ -2513,6 +2519,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun sendWebSearchMessage(prompt: String): Boolean =
         sendChatMessage(prompt, useOpenAiWebSearch = true)
 
+    internal fun sendClaudeDocumentMessage(question: String, asset: ProjectLibraryAsset): Boolean =
+        sendChatMessage(question, useOpenAiWebSearch = false, claudeDocumentAsset = asset)
+
     fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false): Boolean =
         sendChatMessage(prompt, ignoreContextBudget, useOpenAiWebSearch = false)
 
@@ -2536,7 +2545,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return context
     }
 
-    private fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false, useOpenAiWebSearch: Boolean): Boolean {
+    private fun sendChatMessage(
+        prompt: String,
+        ignoreContextBudget: Boolean = false,
+        useOpenAiWebSearch: Boolean,
+        claudeDocumentAsset: ProjectLibraryAsset? = null,
+    ): Boolean {
         val trimmed = prompt.trim()
         val initialState = _uiState.value
         if (!initialState.isNativeConversationStoreReady) {
@@ -2545,6 +2559,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (trimmed.isBlank() || initialState.isChatGenerating) return false
         val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
+        val activeConversation = initialState.nativeChat.activeConversation
+        if (claudeDocumentAsset != null && (
+                !claudeDocumentCitationsEligible(initialState, trimmed) ||
+                    !networkAvailability.isOnline.value || mcpSelection != null ||
+                    activeConversation?.projectId != claudeDocumentAsset.projectId || !claudeDocumentAsset.canCiteInClaude()
+                )) {
+            showSnackbar("Document questions need a supported Claude API-key model, an online connection and a text document from this project.")
+            return false
+        }
         if (useOpenAiWebSearch && !webSearchRouteMatches(initialState, initialState)) {
             showSnackbar("Web Search needs a supported OpenAI API-key model, an online connection and no MCP selection.")
             return false
@@ -2553,13 +2576,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             showSnackbar("MCP sends need an active connection and cannot be queued.")
             return false
         }
-        val activeConversation = initialState.nativeChat.activeConversation
-        val sourceAssetIds = activeConversation
+        val explicitProviderSend = useOpenAiWebSearch || claudeDocumentAsset != null
+        val sourceAssetIds = claudeDocumentAsset?.let { listOf(it.id) } ?: activeConversation
             ?.stagedSourceAssetIdsForPrompt(trimmed)
             .orEmpty()
         // Incognito turns are never queued: the background job would persist the text.
         if (
-            !useOpenAiWebSearch && mcpSelection == null && activeConversation != null &&
+            !explicitProviderSend && mcpSelection == null && activeConversation != null &&
             !initialState.isActiveConversationIncognito &&
             shouldQueueNativeChatSend(
                 isOnline = networkAvailability.isOnline.value,
@@ -2618,12 +2641,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         chatGenerationJob = viewModelScope.launch {
             try {
-                val promptContext = (if (useOpenAiWebSearch) prepareWebSearchContext(initialState, trimmed)
-                    else prepareNativeChatPromptContext(_uiState.value)) ?: return@launch
+                val citedDocument = claudeDocumentAsset?.let { asset ->
+                    val loaded = loadProjectLibraryAssetWithMetadata(asset.id)
+                    val document = loaded?.takeIf { it.metadata == asset }?.let {
+                        runCatching { ClaudeCitedDocument(it.metadata.title, it.text) }.getOrNull()
+                    }
+                    if (document == null) {
+                        showSnackbar("Could not load the reviewed text document. Reopen Project Library and select it again.")
+                        return@launch
+                    }
+                    document
+                }
+                val promptContext = when {
+                    useOpenAiWebSearch -> prepareWebSearchContext(initialState, trimmed)
+                    citedDocument != null -> NativeChatPromptContext(null, null)
+                    else -> prepareNativeChatPromptContext(_uiState.value)
+                } ?: return@launch
 
                 currentCoroutineContext().ensureActive()
                 if (generationId != activeChatGenerationId.get()) return@launch
-                if (!useOpenAiWebSearch && !ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
+                if (!explicitProviderSend && !ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
                         mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val toolOrigin = _uiState.value
@@ -2635,14 +2672,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
                 // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (!useOpenAiWebSearch && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                val skillTools = if (!explicitProviderSend && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
                     NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
                         askActiveSkillPrompt(conversationId, skill, stage)
                     })
                 } else {
                     null
                 }
-                val localDefinitions = if (useOpenAiWebSearch) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val localDefinitions = if (explicitProviderSend) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
                 currentCoroutineContext().ensureActive()
                 val preparedTarget = _uiState.value
                 if (generationId != activeChatGenerationId.get() ||
@@ -2659,6 +2696,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 if (useOpenAiWebSearch && !webSearchRouteMatches(initialState, preparedTarget)) {
                     showSnackbar("Web Search route changed. Send again.")
+                    return@launch
+                }
+                if (claudeDocumentAsset != null && (!networkAvailability.isOnline.value ||
+                    preparedTarget.nativeChat.activeConversation?.projectId != claudeDocumentAsset.projectId)) {
+                    showSnackbar("Project or connection changed. Review the document and send again.")
                     return@launch
                 }
                 val selectedNames = localDefinitions.map { it.name } + mcpSelection?.names.orEmpty()
@@ -2754,9 +2796,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         apiKeys = apiKeys,
                         systemInstruction = promptContext.systemPrompt,
                         profile = promptContext.activeProfile,
-                        conversationHistory = currentMessages,
-                        allowSingleProviderSimulationFallback = !useOpenAiWebSearch && targetProvider != AiProvider.ALL && mcpSelection == null,
+                        conversationHistory = if (citedDocument != null) emptyList() else currentMessages,
+                        allowSingleProviderSimulationFallback = !explicitProviderSend && targetProvider != AiProvider.ALL && mcpSelection == null,
                         useOpenAiWebSearch = useOpenAiWebSearch,
+                        claudeCitedDocument = citedDocument,
                         tools = toolDefinitions,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
                         openAiToolRequestScope = mcpRequestScope,

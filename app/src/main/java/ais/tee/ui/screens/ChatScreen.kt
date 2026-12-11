@@ -19,6 +19,7 @@ import ais.tee.data.model.NativeChatTimelineMarker
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.canBeStarred
+import ais.tee.data.model.canCiteInClaude
 import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.canStartNativeChatFork
 import ais.tee.data.model.clipNativeStarNote
@@ -46,6 +47,7 @@ import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
 import ais.tee.ui.viewmodel.nativeMcpChatEligible
 import ais.tee.ui.viewmodel.openAiWebSearchEligible
+import ais.tee.ui.viewmodel.claudeDocumentCitationsEligible
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -362,6 +364,9 @@ private fun NativeChatDetailPane(
     var pendingMarkdownPromptReplacement by remember { mutableStateOf<String?>(null) }
     var isPreparingChatMarkdown by remember { mutableStateOf(false) }
     var showProjectLibrary by remember { mutableStateOf(false) }
+    var claudeDocumentAsset by remember(
+        uiState.nativeChat.activeConversationId, uiState.selectedChatProvider, uiState.selectedChatModel,
+    ) { mutableStateOf<ProjectLibraryAsset?>(null) }
     val projectLibraryRequestId = uiState.projectLibraryRequestId
     LaunchedEffect(projectLibraryRequestId) {
         if (projectLibraryRequestId > 0L) {
@@ -612,6 +617,12 @@ private fun NativeChatDetailPane(
             } else {
                 null
             },
+            onAskClaude = if (claudeDocumentCitationsEligible(uiState, promptInput)) {
+                { asset ->
+                    claudeDocumentAsset = asset
+                    showProjectLibrary = false
+                }
+            } else null,
             onDeleteAsset = { asset ->
                 scope.launch {
                     if (!viewModel.deleteProjectLibraryAsset(asset.id)) {
@@ -620,6 +631,19 @@ private fun NativeChatDetailPane(
                 }
             },
             onDismiss = { showProjectLibrary = false },
+        )
+    }
+
+    claudeDocumentAsset?.let { asset ->
+        ClaudeDocumentConfirmationDialog(
+            title = asset.title,
+            model = uiState.selectedChatModel,
+            question = promptInput.trim(),
+            canSend = claudeDocumentCitationsEligible(uiState, promptInput),
+            onSend = {
+                if (viewModel.sendClaudeDocumentMessage(promptInput, asset)) claudeDocumentAsset = null
+            },
+            onDismiss = { claudeDocumentAsset = null },
         )
     }
 
@@ -2122,6 +2146,10 @@ fun ChatMessageItem(
                 }
                 if (isUser && overflowsPreview && !isExpanded) promptActions()
 
+                if (message.provider == AiProvider.CLAUDE && message.isCompletedAssistantResponse()) {
+                    message.claudeDocumentAnswer?.let { ClaudeDocumentCitations(it) }
+                }
+
                 if (!isUser) {
                     formatChatResponseDiagnostics(message)?.let { diagnostics ->
                         Spacer(Modifier.height(6.dp))
@@ -2709,6 +2737,7 @@ private fun ProjectLibraryDialog(
     onCreateProject: (String) -> Unit,
     onOpenAsset: (ProjectLibraryAsset) -> Unit,
     onInsertAsset: ((ProjectLibraryAsset) -> Unit)?,
+    onAskClaude: ((ProjectLibraryAsset) -> Unit)?,
     onDeleteAsset: (ProjectLibraryAsset) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2784,7 +2813,12 @@ private fun ProjectLibraryDialog(
                                 Text(asset.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
                             supportingContent = {
-                                Text("${asset.mediaType} · ${asset.sizeBytes} B · rev ${asset.revision}")
+                                Column {
+                                    Text("${asset.mediaType} · ${asset.sizeBytes} B · rev ${asset.revision}")
+                                    if (onAskClaude != null && asset.canCiteInClaude()) {
+                                        TextButton(onClick = { onAskClaude(asset) }) { Text("Ask Claude…") }
+                                    }
+                                }
                             },
                             trailingContent = {
                                 Row {

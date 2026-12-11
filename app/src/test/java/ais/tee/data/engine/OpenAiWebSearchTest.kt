@@ -41,7 +41,7 @@ class OpenAiWebSearchTest {
 
     @Test
     fun webSearchPostIsOneShot() {
-        val body = oneShotOpenAiBody("{}".toRequestBody("application/json".toMediaType()))
+        val body = oneShotProviderBody("{}".toRequestBody("application/json".toMediaType()))
         assertTrue(body.isOneShot())
         assertEquals(2L, body.contentLength())
     }
