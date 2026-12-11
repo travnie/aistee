@@ -135,8 +135,9 @@ class ProviderDiagnosticsTest {
             host = "chat.example.test",
             providerOwned = true,
             webViewPackage = "com.android.webview 1.2.3",
+            webViewCapabilities = ProviderWebViewCapabilities(true, false, null),
             siteMode = "mobile",
-            activityTracking = "not verified",
+            activityTracking = "configured",
             activityState = "idle",
             fileChooserRequests = 1,
             fileChooserMode = "single",
@@ -148,11 +149,30 @@ class ProviderDiagnosticsTest {
         ).safeReport()
 
         assertTrue(report.contains("Host: chat.example.test"))
+        assertTrue(report.contains(
+            "WebView capabilities: document-start scripts=supported, " +
+                "web message listener=unsupported, renderer process callbacks=unknown"
+        ))
+        assertTrue(report.contains("Activity tracking: configured"))
         assertTrue(report.contains("File chooser requests: 1"))
         assertTrue(report.contains("Last file chooser host: chat.example.test"))
         assertTrue(!report.contains("https://"))
         assertTrue(!report.contains("cookie", ignoreCase = true))
         assertTrue(!report.contains("token", ignoreCase = true))
+    }
+
+    @Test
+    fun failedWebViewFeatureCheckDoesNotHideTheOtherResults() {
+        val capabilities = readProviderWebViewCapabilities { feature ->
+            when (feature) {
+                "DOCUMENT_START_SCRIPT" -> true
+                "WEB_MESSAGE_LISTENER" -> error("Feature check failed")
+                "WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE" -> false
+                else -> throw AssertionError("Unexpected feature: $feature")
+            }
+        }
+
+        assertEquals(ProviderWebViewCapabilities(true, null, false), capabilities)
     }
 
     @Test
