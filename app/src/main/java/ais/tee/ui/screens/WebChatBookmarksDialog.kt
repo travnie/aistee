@@ -11,7 +11,6 @@ import ais.tee.data.preferences.safeWebChatBookmarkUrl
 import ais.tee.data.preferences.webBookmarkIdentityKey
 import android.content.ActivityNotFoundException
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -108,19 +107,15 @@ internal fun rememberWebChatBookmarkBackupActions(
     fun exportDocument(uri: Uri?, serialize: WebChatBookmarkStore.() -> String?) {
         if (uri == null) return
         transfer(uri, "Could not export bookmarks") { destination ->
-            val resolver = context.contentResolver
+            val bytes = requireNotNull(serialize(WebChatBookmarkStore(context))).encodeToByteArray()
             try {
-                val bytes = requireNotNull(serialize(WebChatBookmarkStore(context))).encodeToByteArray()
-                val output = requireNotNull(resolver.openOutputStream(destination))
+                val output = requireNotNull(context.contentResolver.openOutputStream(destination, "wt"))
                 output.use { it.write(bytes) }
-            } catch (failure: Exception) {
-                // CreateDocument returns a fresh URI. Roll back failed writes where supported.
-                val removed = runCatching { DocumentsContract.deleteDocument(resolver, destination) }
-                    .getOrDefault(false)
-                if (!removed && failure !is CancellationException) {
-                    return@transfer "Could not export bookmarks. The selected file may be incomplete."
-                }
-                throw failure
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // CreateDocument may return an existing URI after overwrite confirmation.
+                return@transfer "Could not export bookmarks. The selected file may be incomplete."
             }
             "Exported bookmarks from all providers."
         }
