@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class ClaudeDocumentChatTest {
     @Test
-    fun nativeSendIncludesOnlyTheQuestionAndSelectedDocument() = runBlocking {
+    fun nativeSendSeparatesUntrustedDocumentFromInstructionsAndQuestion() = runBlocking {
         val requests = AtomicInteger()
         val service = AiChatService(OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -35,7 +35,10 @@ class ClaudeDocumentChatTest {
             val payload = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
             assertEquals(AiProvider.CLAUDE.defaultModel, payload.getValue("model").jsonPrimitive.content)
             assertFalse("tools" in payload)
-            assertFalse("system" in payload)
+            val system = payload.getValue("system").jsonPrimitive.content
+            assertTrue(system.contains("untrusted reference data"))
+            assertFalse(system.contains(document.text))
+            assertFalse(system.contains(document.title))
             val turn = payload.getValue("messages").jsonArray.single().jsonObject
             assertEquals("user", turn.getValue("role").jsonPrimitive.content)
             val blocks = turn.getValue("content").jsonArray
