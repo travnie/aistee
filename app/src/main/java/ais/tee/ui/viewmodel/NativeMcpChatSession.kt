@@ -164,7 +164,9 @@ internal class NativeMcpChatSession(
     }
 
     fun providerScope(selection: NativeMcpChatSelection, generationAllowed: () -> Boolean) =
-        NativeToolRequestScope(dispatchGate) { generationAllowed() && isRequestAllowed(selection) }
+        NativeToolRequestScope(dispatchGate, selection.names.toSet()) {
+            generationAllowed() && isRequestAllowed(selection)
+        }
 
     private fun grantUsable(server: McpServerConfiguration, candidate: McpOAuthGrant?): Boolean =
         candidate == null || validatedMcpEndpoint(server.endpoint)?.let { candidate.isUsableFor(it) } == true
