@@ -151,7 +151,7 @@ class ProviderDiagnosticsTest {
         assertTrue(report.contains("Host: chat.example.test"))
         assertTrue(report.contains(
             "WebView capabilities: document-start scripts=supported, " +
-                "web message listener=unsupported, renderer process callbacks=unknown"
+                "web message listener=unsupported, renderer responsiveness callbacks=unknown"
         ))
         assertTrue(report.contains("Activity tracking: configured"))
         assertTrue(report.contains("File chooser requests: 1"))
