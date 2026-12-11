@@ -89,10 +89,13 @@ internal fun buildOpenAiToolDefinitions(
     val (deferred, eager) = tools.partition { it.name in deferredMcpNames }
     eager.forEach { add(buildOpenAiToolDefinition(it)) }
     if (deferred.isNotEmpty()) {
+        val summary = deferred.joinToString(", ", prefix = "Selected MCP tools: ") { tool ->
+            tool.description.trim().lineSequence().first().take(96).trimEnd()
+        }
         add(buildJsonObject {
             put("type", "namespace")
             put("name", OPENAI_MCP_TOOL_NAMESPACE)
-            put("description", "MCP tools selected by the user for this request.")
+            put("description", summary)
             put("tools", JsonArray(deferred.map { buildOpenAiToolDefinition(it, deferred = true) }))
         })
         add(buildJsonObject {
