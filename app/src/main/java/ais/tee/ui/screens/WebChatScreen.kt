@@ -2276,7 +2276,7 @@ private fun WebChatToolbar(
                             return@DropdownMenu
                         }
                         DropdownMenuItem(
-                            text = { Text("Web tools") },
+                            text = { Text(stringResource(R.string.web_tools_menu)) },
                             leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false

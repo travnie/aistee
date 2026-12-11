@@ -67,6 +67,14 @@
     <string name="web_text_zoom_percent">%1$d%%</string>
     <string name="web_text_zoom_hint">Applies to this provider’s entire WebView. Default restores its original text size.</string>
     <string name="web_text_zoom_close">Close</string>
+    <string name="web_tools_menu">Web tools</string>
+    <string name="web_tools_title">Web tools · %1$s</string>
+    <string name="web_tools_tracker_blocking">Block known analytics hosts</string>
+    <string name="web_tools_tracker_reload">Reload to apply to resources already loaded.</string>
+    <string name="web_tools_reading_width">Comfortable reading width</string>
+    <string name="web_tools_prompt_vault">Prompt Vault (local)</string>
+    <string name="web_tools_draft_vault">Draft Vault (local)</string>
+    <string name="web_tools_done">Done</string>
     <string name="web_find_title">Find in page</string>
     <string name="web_find_close">Close search</string>
     <string name="web_find_loaded_text">Search text loaded on this page</string>
