@@ -9,6 +9,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -19,6 +23,7 @@ import ais.tee.ui.theme.AccentCyan
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderDiagnosticsSnapshot
 import ais.tee.web.providerDiagnosticsProbeSummary
+import ais.tee.web.readProviderWebViewCapabilities
 
 private const val DIAGNOSTIC_NONE_YET = "None yet"
 
@@ -41,14 +46,17 @@ internal fun ProviderDiagnosticsDialog(
     onDismiss: () -> Unit,
     onCopyReport: (String) -> Unit
 ) {
+    var webViewCapabilities by remember { mutableStateOf(readProviderWebViewCapabilities()) }
+    val activityTracking = if (activityTrackingSupported) "Configured" else "Not configured"
     val probeSummary = providerDiagnosticsProbeSummary(probeResult)
     val snapshot = ProviderDiagnosticsSnapshot(
         providerName = service.shortName,
         host = host,
         providerOwned = providerOwned,
         webViewPackage = webViewPackage,
+        webViewCapabilities = webViewCapabilities,
         siteMode = if (isDesktopMode) "desktop" else "mobile",
-        activityTracking = if (activityTrackingSupported) "verified" else "not verified",
+        activityTracking = activityTracking.lowercase(),
         activityState = activityStatus.name.lowercase(),
         fileChooserRequests = fileChooserRequests,
         fileChooserMode = fileChooserMode ?: "none",
@@ -88,11 +96,9 @@ internal fun ProviderDiagnosticsDialog(
                 DiagnosticsLine("Host", host)
                 DiagnosticsLine("Provider-owned page", if (providerOwned) "Yes" else "No")
                 DiagnosticsLine("WebView", webViewPackage)
+                DiagnosticsLine("WebView capabilities", webViewCapabilities.summary())
                 DiagnosticsLine("Site mode", if (isDesktopMode) "Desktop" else "Mobile")
-                DiagnosticsLine(
-                    "Activity tracking",
-                    if (activityTrackingSupported) "Verified" else "Not verified"
-                )
+                DiagnosticsLine("Activity tracking", activityTracking)
                 DiagnosticsLine("Current activity", activityStatus.name.lowercase())
                 HorizontalDivider()
                 DiagnosticsLine("File chooser requests", fileChooserRequests.toString())
@@ -103,14 +109,17 @@ internal fun ProviderDiagnosticsDialog(
                 HorizontalDivider()
                 DiagnosticsLine("DOM capability probe", probeSummary)
                 Text(
-                    "DOM counts are capability hints for verification, not proof that sign-in, upload or generation tracking works end to end.",
+                    "Confirm sign-in, uploads and activity tracking on a signed-in device.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = onRefresh) {
+            TextButton(onClick = {
+                webViewCapabilities = readProviderWebViewCapabilities()
+                onRefresh()
+            }) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Refresh")

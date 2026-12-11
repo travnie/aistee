@@ -1,6 +1,7 @@
 package ais.tee.web
 
 import android.webkit.WebView
+import androidx.webkit.WebViewFeature
 import ais.tee.data.model.WebAiService
 import java.net.URI
 
@@ -29,11 +30,47 @@ internal sealed interface ProviderDiagnosticsProbeResult {
     data object Failed : ProviderDiagnosticsProbeResult
 }
 
+/** Null means the runtime check failed. False means the feature is unsupported. */
+internal data class ProviderWebViewCapabilities(
+    val documentStartScript: Boolean?,
+    val webMessageListener: Boolean?,
+    val rendererProcessCallbacks: Boolean?,
+) {
+    fun summary(): String =
+        "document-start scripts=${documentStartScript.status()}, " +
+            "web message listener=${webMessageListener.status()}, " +
+            "renderer process callbacks=${rendererProcessCallbacks.status()}"
+
+    private fun Boolean?.status(): String = when (this) {
+        true -> "supported"
+        false -> "unsupported"
+        null -> "unknown"
+    }
+}
+
+/** Runtime feature flags only. No WebView page access. */
+internal fun readProviderWebViewCapabilities(
+    isSupported: (String) -> Boolean = WebViewFeature::isFeatureSupported,
+): ProviderWebViewCapabilities {
+    fun checkFeature(feature: String): Boolean? = try {
+        isSupported(feature)
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    return ProviderWebViewCapabilities(
+        documentStartScript = checkFeature(WebViewFeature.DOCUMENT_START_SCRIPT),
+        webMessageListener = checkFeature(WebViewFeature.WEB_MESSAGE_LISTENER),
+        rendererProcessCallbacks = checkFeature(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE),
+    )
+}
+
 internal data class ProviderDiagnosticsSnapshot(
     val providerName: String,
     val host: String,
     val providerOwned: Boolean,
     val webViewPackage: String,
+    val webViewCapabilities: ProviderWebViewCapabilities,
     val siteMode: String,
     val activityTracking: String,
     val activityState: String,
@@ -50,6 +87,7 @@ internal data class ProviderDiagnosticsSnapshot(
         appendLine("Host: $host")
         appendLine("Provider-owned page: ${if (providerOwned) "yes" else "no"}")
         appendLine("WebView: $webViewPackage")
+        appendLine("WebView capabilities: ${webViewCapabilities.summary()}")
         appendLine("Site mode: $siteMode")
         appendLine("Activity tracking: $activityTracking")
         appendLine("Activity state: $activityState")
