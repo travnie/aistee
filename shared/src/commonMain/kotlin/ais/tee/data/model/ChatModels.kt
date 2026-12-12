@@ -138,6 +138,14 @@ enum class WebAiService(
         description = "Meta AI account chat hosted at meta.ai",
         brandHexColor = 0xFF0668E1, // Meta blue
     ),
+    MUSE(
+        id = "muse",
+        displayName = "Muse.ai",
+        shortName = "Muse",
+        url = "https://muse.ai/",
+        description = "Meta Muse personal AI agent with account chat and connected apps",
+        brandHexColor = 0xFF0668E1,
+    ),
     ;
 
     companion object {

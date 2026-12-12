@@ -84,6 +84,7 @@ Android also accepts shared text, images and application files. Web content is s
 | Character.AI Web | Partial | Provider sign-in surface; embedded flow unverified | Documented; embedded unverified | Not yet | Needs device verification |
 | Venice Web | Partial | Provider sign-in surface; embedded flow unverified | Documented; embedded unverified | Not yet | Needs device verification |
 | Meta AI Web | Partial | Provider sign-in surface; embedded flow unverified | Not verified | Not yet | Needs device verification |
+| [Muse.ai Web](https://muse.ai/) | Partial | [Meta account](https://www.meta.com/help/superintelligence/1331373868832401/); embedded flow unverified | Not verified | Not yet | Additional providers in Web Chat; browser tab available |
 | OpenRouter Free | Native gateway | API key | N/A | Native request state | `openrouter/free`; excluded from default All Models compare |
 | AIHubMix Free | Native gateway | API key | N/A | Native request state | Zero-cost text models; excluded from default All Models compare |
 | Vercel AI Gateway | Native gateway | API key | N/A | Native request state | Live compatible text-model catalog; account/key budgets remain the spend boundary |
