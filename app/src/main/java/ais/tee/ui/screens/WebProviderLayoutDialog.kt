@@ -29,11 +29,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+
+private val providerLayoutDraftSaver = listSaver<WebProviderLayout, ArrayList<WebAiService>>(
+    save = { listOf(ArrayList(it.favorites), ArrayList(it.hidden), ArrayList(it.order)) },
+    restore = {
+        WebProviderLayout(favorites = it[0].toSet(), hidden = it[1].toSet(), order = it[2].toList())
+    },
+)
 
 @Composable
 internal fun WebProviderLayoutDialog(
@@ -41,7 +50,7 @@ internal fun WebProviderLayoutDialog(
     onSave: (WebProviderLayout) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var draft by remember(layout) { mutableStateOf(layout) }
+    var draft by rememberSaveable(layout, stateSaver = providerLayoutDraftSaver) { mutableStateOf(layout) }
     val services = remember(draft.order) { draft.orderedServices() }
 
     AlertDialog(
