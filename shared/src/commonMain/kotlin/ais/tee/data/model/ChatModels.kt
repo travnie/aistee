@@ -168,6 +168,15 @@ enum class WebAiService(
     }
 }
 
+data class WebProviderLayout(
+    val favorites: Set<WebAiService> = emptySet(),
+    val hidden: Set<WebAiService> = emptySet(),
+    val order: List<WebAiService> = emptyList(),
+) {
+    // Append providers added by a later app version to saved orders.
+    fun orderedServices(): List<WebAiService> = (order + WebAiService.entries).distinct()
+}
+
 data class WebChatSections(
     val favorites: List<WebAiService>,
     val primary: List<WebAiService>,
@@ -179,12 +188,20 @@ data class WebChatSections(
 fun webChatSections(
     favorites: Set<WebAiService>,
     includeBrowserChats: Boolean = true,
+): WebChatSections = webChatSections(WebProviderLayout(favorites = favorites), includeBrowserChats)
+
+fun webChatSections(
+    layout: WebProviderLayout,
+    includeBrowserChats: Boolean = true,
 ): WebChatSections {
-    fun visible(service: WebAiService): Boolean = includeBrowserChats || !service.browserOnly
+    val visible = layout.orderedServices().filter { it !in layout.hidden && (includeBrowserChats || !it.browserOnly) }
+    val favorites = visible.filter(layout.favorites::contains)
+    val regular = visible.filterNot(layout.favorites::contains)
+    if (layout.order.isNotEmpty()) return WebChatSections(favorites, regular, emptyList())
     return WebChatSections(
-        favorites = WebAiService.entries.filter { visible(it) && it in favorites },
-        primary = WebAiService.primaryChats.filter { visible(it) && it !in favorites },
-        additional = WebAiService.additionalChats.filter { visible(it) && it !in favorites },
+        favorites = favorites,
+        primary = WebAiService.primaryChats.filter(regular::contains),
+        additional = WebAiService.additionalChats.filter(regular::contains),
     )
 }
 

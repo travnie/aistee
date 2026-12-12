@@ -57,6 +57,34 @@ class ChatModelsTest {
     }
 
     @Test
+    fun hiddenProvidersStayOutOfDefaultSectionsAndSearch() {
+        val sections = webChatSections(WebProviderLayout(
+            favorites = setOf(WebAiService.MUSE),
+            hidden = setOf(WebAiService.MUSE, WebAiService.CHATGPT),
+        ))
+        assertTrue(sections.favorites.isEmpty())
+        assertFalse(WebAiService.CHATGPT in sections.all)
+        assertTrue(WebAiService.GROK in sections.additional)
+        assertTrue(filterWebChatSections(sections, "Muse").all.isEmpty())
+    }
+
+    @Test
+    fun customOrderAppendsNewProvidersAndFiltersShareDestinations() {
+        val layout = WebProviderLayout(
+            order = listOf(WebAiService.MUSE, WebAiService.MUSE, WebAiService.GEMINI, WebAiService.CHATGPT),
+            favorites = setOf(WebAiService.CHATGPT, WebAiService.GEMINI),
+            hidden = setOf(WebAiService.CLAUDE),
+        )
+        val sections = webChatSections(layout)
+        assertEquals(listOf(WebAiService.GEMINI, WebAiService.CHATGPT), sections.favorites)
+        assertEquals(WebAiService.MUSE, sections.primary.first())
+        assertTrue(sections.additional.isEmpty())
+        assertEquals(WebAiService.entries.size - 1, sections.all.size)
+        assertEquals(WebAiService.entries.toSet() - WebAiService.CLAUDE, sections.all.toSet())
+        assertEquals(sections.all.filterNot(WebAiService::browserOnly), webChatSections(layout, includeBrowserChats = false).all)
+    }
+
+    @Test
     fun aiStudioIsSelectableButExcludedFromEmbeddedShareDestinations() {
         val service = WebAiService.AI_STUDIO
         assertTrue(service.browserOnly)

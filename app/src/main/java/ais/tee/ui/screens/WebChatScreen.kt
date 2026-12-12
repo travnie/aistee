@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import ais.tee.share.copyPlainTextToClipboard
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebProviderLayout
 import ais.tee.data.model.onboardingCapabilities
 import ais.tee.data.preferences.WebChatPreferencesStore
 import ais.tee.data.preferences.webTextZoomOptions
@@ -1271,13 +1272,14 @@ internal fun WebChatScreen(
             selectedService = selectedService,
             activityStatuses = activityStatuses,
             providerFavicons = providerFavicons,
-            favoriteServices = uiState.favoriteWebServices,
+            providerLayout = uiState.webProviderLayout,
             recentServices = recentWebServices,
             providersWithDrafts = providersWithDrafts,
             searchQuery = providerSearchQuery,
             listScroll = providerListScroll,
             recentScroll = providerRecentScroll,
             onToggleFavorite = viewModel::toggleFavoriteWebService,
+            onSaveProviderLayout = viewModel::saveWebProviderLayout,
             onSelectService = { service ->
                 activateService(service)
                 if (!persistent) drawerScope.launch { drawerState.close() }
@@ -2564,10 +2566,11 @@ internal fun WebProviderDrawer(
     selectedService: WebAiService,
     activityStatuses: Map<WebAiService, WebChatActivityStatus>,
     providerFavicons: Map<WebAiService, Bitmap>,
-    favoriteServices: Set<WebAiService>,
+    providerLayout: WebProviderLayout,
     recentServices: List<WebAiService> = emptyList(),
     providersWithDrafts: Set<WebAiService> = emptySet(),
     onToggleFavorite: (WebAiService) -> Unit,
+    onSaveProviderLayout: (WebProviderLayout) -> Unit,
     onSelectService: (WebAiService) -> Unit,
     onOpenNativeCompare: () -> Unit,
     onOpenStudio: () -> Unit,
@@ -2577,13 +2580,26 @@ internal fun WebProviderDrawer(
     modalDrawerState: DrawerState? = null,
 ) {
     var query by searchQuery
-    val sections = remember(favoriteServices, query) {
-        filterWebChatSections(webChatSections(favoriteServices), query)
+    val sections = remember(providerLayout, query) {
+        filterWebChatSections(webChatSections(providerLayout), query)
     }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    var editingProviders by remember { mutableStateOf(false) }
+    if (editingProviders) {
+        WebProviderLayoutDialog(
+            layout = providerLayout,
+            onSave = {
+                onSaveProviderLayout(it)
+                editingProviders = false
+            },
+            onDismiss = { editingProviders = false },
+        )
+    }
     val recentShortcuts = if (query.isBlank()) {
-        recentServices.distinct().filter { it != selectedService && it !in favoriteServices }.take(3)
+        recentServices.distinct().filter {
+            it != selectedService && it !in providerLayout.favorites && it !in providerLayout.hidden
+        }.take(3)
     } else emptyList()
     fun chooseProvider(service: WebAiService) {
         focusManager.clearFocus()
@@ -2601,12 +2617,20 @@ internal fun WebProviderDrawer(
                 .then(if (persistent) Modifier else Modifier.focusTarget())
                 .verticalScroll(listScroll)
         ) {
-            Text(
-                text = "Chats",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Chats", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                TextButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        editingProviders = true
+                    },
+                    modifier = Modifier.testTag("btn_edit_web_providers"),
+                ) { Text(stringResource(R.string.web_provider_edit)) }
+            }
 
             OutlinedTextField(
                 value = query,
@@ -2661,7 +2685,9 @@ internal fun WebProviderDrawer(
 
             if (sections.all.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.web_provider_search_empty),
+                    text = stringResource(
+                        if (query.isBlank()) R.string.web_providers_all_hidden else R.string.web_provider_search_empty,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
@@ -2694,7 +2720,7 @@ internal fun WebProviderDrawer(
                 WebProviderDrawerItem(
                     service = service,
                     isSelected = selectedService == service,
-                    isFavorite = service in favoriteServices,
+                    isFavorite = false,
                     activityStatus = activityStatuses[service] ?: WebChatActivityStatus.IDLE,
                     hasDraft = service in providersWithDrafts,
                     favicon = providerFavicons[service],
@@ -2714,7 +2740,7 @@ internal fun WebProviderDrawer(
                     WebProviderDrawerItem(
                         service = service,
                         isSelected = selectedService == service,
-                        isFavorite = service in favoriteServices,
+                        isFavorite = false,
                         activityStatus = activityStatuses[service] ?: WebChatActivityStatus.IDLE,
                         hasDraft = service in providersWithDrafts,
                         favicon = providerFavicons[service],

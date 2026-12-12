@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebProviderLayout
 import ais.tee.ui.screens.WebProviderDrawer
 import ais.tee.ui.theme.AisteeTheme
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -73,13 +74,14 @@ class AdaptiveWebProviderSearchScreenshotTest {
                             selectedService = WebAiService.CHATGPT,
                             activityStatuses = emptyMap(),
                             providerFavicons = emptyMap(),
-                            favoriteServices = setOf(WebAiService.GEMINI),
+                            providerLayout = WebProviderLayout(favorites = setOf(WebAiService.GEMINI)),
                             recentServices = listOf(
                                 WebAiService.CHATGPT, WebAiService.CLAUDE,
                                 WebAiService.GEMINI, WebAiService.GROK
                             ),
                             providersWithDrafts = setOf(WebAiService.GEMINI, WebAiService.CLAUDE),
                             onToggleFavorite = {},
+                            onSaveProviderLayout = {},
                             onSelectService = { selections.add(it) },
                             onOpenNativeCompare = {},
                             onOpenStudio = {},
@@ -116,8 +118,9 @@ class AdaptiveWebProviderSearchScreenshotTest {
                             selectedService = WebAiService.CLAUDE,
                             activityStatuses = emptyMap(),
                             providerFavicons = emptyMap(),
-                            favoriteServices = setOf(WebAiService.CHATGPT),
+                            providerLayout = WebProviderLayout(favorites = setOf(WebAiService.CHATGPT)),
                             onToggleFavorite = {},
+                            onSaveProviderLayout = {},
                             onSelectService = { selections.add(it) },
                             onOpenNativeCompare = {},
                             onOpenStudio = {},
