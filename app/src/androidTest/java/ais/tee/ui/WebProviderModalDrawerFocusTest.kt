@@ -51,7 +51,7 @@ class WebProviderModalDrawerFocusTest {
                             providerFavicons = emptyMap(),
                             providerLayout = WebProviderLayout(favorites = setOf(WebAiService.CHATGPT)),
                             onToggleFavorite = {},
-                            onSaveProviderLayout = {},
+                            onEditProviders = {},
                             onSelectService = {},
                             onOpenNativeCompare = {},
                             onOpenStudio = {},

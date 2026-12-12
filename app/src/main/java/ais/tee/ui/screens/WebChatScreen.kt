@@ -251,6 +251,7 @@ internal fun WebChatScreen(
     )
     val persistentProviderNavigation = webProviderNavigationIsPersistent(navigationSuiteType)
     var providerPanelExpanded by rememberSaveable { mutableStateOf(true) }
+    var editingProviders by rememberSaveable { mutableStateOf(false) }
     val providerSearchQuery = rememberSaveable { mutableStateOf("") }
     val providerListScroll = rememberScrollState()
     val providerRecentScroll = rememberScrollState()
@@ -1279,7 +1280,7 @@ internal fun WebChatScreen(
             listScroll = providerListScroll,
             recentScroll = providerRecentScroll,
             onToggleFavorite = viewModel::toggleFavoriteWebService,
-            onSaveProviderLayout = viewModel::saveWebProviderLayout,
+            onEditProviders = { editingProviders = true },
             onSelectService = { service ->
                 activateService(service)
                 if (!persistent) drawerScope.launch { drawerState.close() }
@@ -1719,6 +1720,17 @@ internal fun WebChatScreen(
         ) {
             webChatContent()
         }
+    }
+
+    if (editingProviders && isActive) {
+        WebProviderLayoutDialog(
+            layout = uiState.webProviderLayout,
+            onSave = {
+                viewModel.saveWebProviderLayout(it)
+                editingProviders = false
+            },
+            onDismiss = { editingProviders = false },
+        )
     }
 
     if (showClearProviderSessionsDialog && isActive) {
@@ -2570,7 +2582,7 @@ internal fun WebProviderDrawer(
     recentServices: List<WebAiService> = emptyList(),
     providersWithDrafts: Set<WebAiService> = emptySet(),
     onToggleFavorite: (WebAiService) -> Unit,
-    onSaveProviderLayout: (WebProviderLayout) -> Unit,
+    onEditProviders: () -> Unit,
     onSelectService: (WebAiService) -> Unit,
     onOpenNativeCompare: () -> Unit,
     onOpenStudio: () -> Unit,
@@ -2585,17 +2597,6 @@ internal fun WebProviderDrawer(
     }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var editingProviders by remember { mutableStateOf(false) }
-    if (editingProviders) {
-        WebProviderLayoutDialog(
-            layout = providerLayout,
-            onSave = {
-                onSaveProviderLayout(it)
-                editingProviders = false
-            },
-            onDismiss = { editingProviders = false },
-        )
-    }
     val recentShortcuts = if (query.isBlank()) {
         recentServices.distinct().filter {
             it != selectedService && it !in providerLayout.favorites && it !in providerLayout.hidden
@@ -2626,7 +2627,7 @@ internal fun WebProviderDrawer(
                     onClick = {
                         focusManager.clearFocus()
                         keyboard?.hide()
-                        editingProviders = true
+                        onEditProviders()
                     },
                     modifier = Modifier.testTag("btn_edit_web_providers"),
                 ) { Text(stringResource(R.string.web_provider_edit)) }

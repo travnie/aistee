@@ -1,6 +1,7 @@
 package ais.tee.ui
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import ais.tee.data.model.WebAiService
 import ais.tee.data.model.WebProviderLayout
 import ais.tee.ui.screens.WebProviderDrawer
+import ais.tee.ui.screens.WebProviderLayoutDialog
 import ais.tee.ui.theme.AisteeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -40,7 +42,7 @@ class WebProviderDrawerSearchTest {
                         WebAiService.CHATGPT, WebAiService.GROK
                     ),
                     onToggleFavorite = {},
-                    onSaveProviderLayout = {},
+                    onEditProviders = {},
                     onSelectService = { selections.add(it) },
                     onOpenNativeCompare = {},
                     onOpenStudio = {},
@@ -58,8 +60,20 @@ class WebProviderDrawerSearchTest {
     @Test
     fun editorCanPromoteMuseAndHideARecentProvider() {
         val layout = mutableStateOf(WebProviderLayout())
-        composeRule.setContent {
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
             AisteeTheme {
+                val editing = rememberSaveable { mutableStateOf(false) }
+                if (editing.value) {
+                    WebProviderLayoutDialog(
+                        layout = layout.value,
+                        onSave = {
+                            layout.value = it
+                            editing.value = false
+                        },
+                        onDismiss = { editing.value = false },
+                    )
+                }
                 WebProviderDrawer(
                     persistent = true,
                     selectedService = WebAiService.CLAUDE,
@@ -68,7 +82,7 @@ class WebProviderDrawerSearchTest {
                     providerLayout = layout.value,
                     recentServices = listOf(WebAiService.GROK),
                     onToggleFavorite = {},
-                    onSaveProviderLayout = { layout.value = it },
+                    onEditProviders = { editing.value = true },
                     onSelectService = {},
                     onOpenNativeCompare = {},
                     onOpenStudio = {},
@@ -82,6 +96,7 @@ class WebProviderDrawerSearchTest {
         composeRule.onNodeWithTag("edit_web_order_muse").performScrollTo().performClick()
         composeRule.onNodeWithTag("btn_move_web_provider_top").performClick()
         composeRule.runOnIdle { assertEquals(WebProviderLayout(), layout.value) }
+        restoration.emulateSavedInstanceStateRestore()
         composeRule.onNodeWithTag("btn_save_web_providers").performClick()
 
         composeRule.onNodeWithTag("tab_web_service_grok").assertDoesNotExist()
@@ -122,7 +137,7 @@ class WebProviderDrawerSearchTest {
                         listScroll = scroll,
                         recentScroll = recent,
                         onToggleFavorite = {},
-                        onSaveProviderLayout = {},
+                        onEditProviders = {},
                         onSelectService = { selected.value = it },
                         onOpenNativeCompare = {},
                         onOpenStudio = {},
@@ -160,7 +175,7 @@ class WebProviderDrawerSearchTest {
                     providerFavicons = emptyMap(),
                     providerLayout = WebProviderLayout(favorites = setOf(WebAiService.CHATGPT)),
                     onToggleFavorite = {},
-                    onSaveProviderLayout = {},
+                    onEditProviders = {},
                     onSelectService = { selections.add(it) },
                     onOpenNativeCompare = {},
                     onOpenStudio = {},
