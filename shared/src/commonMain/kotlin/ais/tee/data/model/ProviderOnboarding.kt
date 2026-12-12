@@ -91,7 +91,7 @@ fun WebAiService.onboardingCapabilities(): ProviderOnboardingCapabilities = when
         ),
         signInUrl = url
     )
-    WebAiService.META_AI -> ProviderOnboardingCapabilities(
+    WebAiService.META_AI, WebAiService.MUSE -> ProviderOnboardingCapabilities(
         preferredIdentityMethods = listOf(ProviderIdentityMethod.META_ACCOUNT),
         signInUrl = url
     )

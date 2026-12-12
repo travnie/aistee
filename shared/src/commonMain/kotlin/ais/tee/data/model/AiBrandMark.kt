@@ -34,6 +34,7 @@ fun WebAiService.brandMark(): AiBrandMark = when (this) {
     WebAiService.ZAI -> AiBrandMark.ZAI
     WebAiService.COPILOT -> AiBrandMark.COPILOT
     WebAiService.META_AI -> AiBrandMark.META
+    WebAiService.MUSE -> AiBrandMark.MUSE
     WebAiService.VENICE -> AiBrandMark.VENICE
     WebAiService.CHARACTER_AI -> AiBrandMark.CHARACTER_AI
 }

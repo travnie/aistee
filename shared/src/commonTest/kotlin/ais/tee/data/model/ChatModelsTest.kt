@@ -84,6 +84,16 @@ class ChatModelsTest {
     }
 
     @Test
+    fun museIsAnIndependentEmbeddedChatProvider() {
+        val service = WebAiService.MUSE
+        val sections = webChatSections(emptySet(), includeBrowserChats = false)
+        assertEquals("https://muse.ai/", service.url)
+        assertEquals(service, WebAiService.fromId("muse"))
+        assertEquals(AiBrandMark.MUSE, service.brandMark())
+        assertEquals(listOf(service), filterWebChatSections(sections, "Muse.ai").additional)
+    }
+
+    @Test
     fun additionalWebProvidersUseCanonicalEndpoints() {
         val endpoints = mapOf(
             WebAiService.QWEN to "https://chat.qwen.ai",
