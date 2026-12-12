@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebProviderLayout
 import ais.tee.ui.screens.WebProviderDrawer
 import ais.tee.ui.theme.AisteeTheme
 import kotlinx.coroutines.CoroutineScope
@@ -48,8 +49,9 @@ class WebProviderModalDrawerFocusTest {
                             selectedService = WebAiService.CLAUDE,
                             activityStatuses = emptyMap(),
                             providerFavicons = emptyMap(),
-                            favoriteServices = setOf(WebAiService.CHATGPT),
+                            providerLayout = WebProviderLayout(favorites = setOf(WebAiService.CHATGPT)),
                             onToggleFavorite = {},
+                            onSaveProviderLayout = {},
                             onSelectService = {},
                             onOpenNativeCompare = {},
                             onOpenStudio = {},

@@ -256,7 +256,7 @@ data class StudioUiState(
     val isSimulating: Boolean = false,
     val currentTab: NavigationTab = NavigationTab.WEB_CHATS,
     val selectedWebService: WebAiService = WebAiService.CLAUDE,
-    val favoriteWebServices: Set<WebAiService> = emptySet(),
+    val webProviderLayout: WebProviderLayout = WebProviderLayout(),
     val snackbarMessage: String? = null,
     val incomingShare: IncomingSharePayload? = null,
     val incomingShareId: Long = 0L,
@@ -365,7 +365,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         StudioUiState(
             selectedWebService = webChatPreferencesStore.loadSelectedService(),
-            favoriteWebServices = webChatPreferencesStore.loadFavorites(),
+            webProviderLayout = webChatPreferencesStore.loadProviderLayout(),
         ),
     )
     private val pendingGatewayCatalogRefreshes = mutableSetOf<AiProvider>()
@@ -938,10 +938,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleFavoriteWebService(service: WebAiService) {
-        val current = _uiState.value.favoriteWebServices
-        val updated = if (service in current) current - service else current + service
-        _uiState.update { it.copy(favoriteWebServices = updated) }
-        webChatPreferencesStore.saveFavorites(updated)
+        val layout = _uiState.value.webProviderLayout
+        val favorites = layout.favorites
+        saveWebProviderLayout(layout.copy(favorites = if (service in favorites) favorites - service else favorites + service))
+    }
+
+    fun saveWebProviderLayout(layout: WebProviderLayout) {
+        webChatPreferencesStore.saveProviderLayout(layout)
+        _uiState.update { it.copy(webProviderLayout = layout) }
     }
 
     fun receiveIncomingShare(payload: IncomingSharePayload) {

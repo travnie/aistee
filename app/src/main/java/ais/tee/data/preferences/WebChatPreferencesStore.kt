@@ -3,6 +3,7 @@ package ais.tee.data.preferences
 import android.content.Context
 import ais.tee.data.model.ProviderIdentityMethod
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebProviderLayout
 
 internal fun resolveWebService(id: String?): WebAiService =
     WebAiService.entries.firstOrNull { service ->
@@ -64,13 +65,19 @@ internal class WebChatPreferencesStore(context: Context) {
             .apply()
     }
 
-    fun loadFavorites(): Set<WebAiService> = resolveFavoriteWebServices(
-        preferences.getStringSet(FAVORITE_SERVICES_KEY, emptySet()).orEmpty()
+    fun loadProviderLayout(): WebProviderLayout = WebProviderLayout(
+        favorites = resolveFavoriteWebServices(preferences.getStringSet(FAVORITE_SERVICES_KEY, emptySet()).orEmpty()),
+        hidden = resolveWebServices(preferences.getStringSet(HIDDEN_SERVICES_KEY, emptySet()).orEmpty()),
+        order = preferences.getString(PROVIDER_ORDER_KEY, null).orEmpty().split(',').mapNotNull { id ->
+            WebAiService.entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
+        }.distinct(),
     )
 
-    fun saveFavorites(favorites: Set<WebAiService>) {
+    fun saveProviderLayout(layout: WebProviderLayout) {
         preferences.edit()
-            .putStringSet(FAVORITE_SERVICES_KEY, favorites.mapTo(linkedSetOf()) { it.id })
+            .putStringSet(FAVORITE_SERVICES_KEY, layout.favorites.mapTo(linkedSetOf()) { it.id })
+            .putStringSet(HIDDEN_SERVICES_KEY, layout.hidden.mapTo(linkedSetOf()) { it.id })
+            .putString(PROVIDER_ORDER_KEY, layout.order.distinct().joinToString(",") { it.id })
             .apply()
     }
 
@@ -130,6 +137,8 @@ internal class WebChatPreferencesStore(context: Context) {
         const val SELECTED_SERVICE_KEY = "selected_service"
         const val RECENT_SERVICES_KEY = "recent_web_services"
         const val FAVORITE_SERVICES_KEY = "favorite_services"
+        const val HIDDEN_SERVICES_KEY = "hidden_services"
+        const val PROVIDER_ORDER_KEY = "provider_order"
         const val PREFERRED_IDENTITY_METHOD_KEY = "preferred_identity_method"
         const val DISABLED_TURN_NAVIGATION_KEY = "disabled_turn_navigation_services"
         const val COMFORTABLE_WIDTH_PREFIX = "comfortable_width_"
