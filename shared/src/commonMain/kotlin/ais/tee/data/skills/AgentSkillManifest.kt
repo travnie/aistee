@@ -333,7 +333,7 @@ object AgentSkillManifestParser {
     }
 
     private fun parseFrontmatter(source: String): FrontmatterResult = try {
-        val root = Yaml.default.parseToYamlNode(source)
+        val root = Yaml.parseToYamlNode(source)
         val frontmatter = root as? YamlMap
         if (frontmatter == null) {
             FrontmatterResult(error = "SKILL.md frontmatter must be a YAML mapping")
