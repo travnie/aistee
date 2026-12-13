@@ -22,9 +22,8 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /**
- * Performs a skill's native action only after the user confirmed it in Aistee. Calendar and
- * email open the system insert/compose screen, where the user confirms again; nothing is created
- * or sent silently. Returns a short outcome message.
+ * Performs an approved native action. Phone, calendar and email hand off to the system UI
+ * for the user's final action. Outcome messages omit action payloads.
  */
 internal object ActiveSkillToolPerformer {
     fun perform(context: Context, action: ActiveSkillToolAction): String = when (action) {
@@ -52,6 +51,19 @@ internal object ActiveSkillToolPerformer {
             opened = "Opened the email composer; nothing was sent.",
             missing = "No email app is available.",
         )
+        is ActiveSkillToolAction.OpenDialer -> startOrExplain(
+            context,
+            Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", action.number, null)),
+            opened = "Opened the dialer.",
+            missing = "No dialer is available.",
+        )
+        is ActiveSkillToolAction.SmsDraft -> startOrExplain(
+            context,
+            Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", action.number, null))
+                .putExtra("sms_body", action.body),
+            opened = "Opened the SMS composer.",
+            missing = "No SMS composer is available.",
+        )
         is ActiveSkillToolAction.Notification -> scheduleReminder(context, action)
         is ActiveSkillToolAction.Clipboard ->
             if (copyPlainTextToClipboard(context, "Skill output", action.text, sensitive = false)) {
@@ -66,6 +78,8 @@ internal object ActiveSkillToolPerformer {
             context.startActivity(intent)
             opened
         } catch (_: ActivityNotFoundException) {
+            missing
+        } catch (_: SecurityException) {
             missing
         }
 

@@ -23,6 +23,8 @@ enum class ActiveSkillTool(val id: String, val changesSomethingOutsideAistee: Bo
     CURRENT_DATETIME("current_datetime", changesSomethingOutsideAistee = false),
     CREATE_CALENDAR_EVENT("create_calendar_event", changesSomethingOutsideAistee = true),
     COMPOSE_EMAIL("compose_email", changesSomethingOutsideAistee = true),
+    OPEN_DIALER("open_dialer", changesSomethingOutsideAistee = true),
+    COMPOSE_SMS("compose_sms", changesSomethingOutsideAistee = true),
     SCHEDULE_NOTIFICATION("schedule_notification", changesSomethingOutsideAistee = true),
     COPY_TO_CLIPBOARD("copy_to_clipboard", changesSomethingOutsideAistee = true);
 

@@ -9,7 +9,9 @@ private const val MAX_TITLE_CHARS = 200
 private const val MAX_TEXT_CHARS = 10_000
 private const val MAX_CLIPBOARD_CHARS = 64 * 1024
 private const val MAX_RECIPIENTS = 10
+private const val MAX_PHONE_INPUT_CHARS = 64
 private val emailAddress = Regex("^[^@\\s,;<>\"]+@[^@\\s,;<>\"]+\\.[^@\\s,;<>\"]+$")
+private val phoneNumber = Regex("^\\+?[0-9]+$")
 
 /**
  * A validated native action, ready to show to the user for confirmation. Every field is exactly
@@ -25,6 +27,12 @@ sealed interface ActiveSkillToolAction {
         val description: String?,
     ) : ActiveSkillToolAction
     data class Email(val to: List<String>, val subject: String, val body: String) : ActiveSkillToolAction
+    data class OpenDialer(val number: String) : ActiveSkillToolAction {
+        override fun toString(): String = "OpenDialer(<redacted>)"
+    }
+    data class SmsDraft(val number: String, val body: String) : ActiveSkillToolAction {
+        override fun toString(): String = "SmsDraft(<redacted>)"
+    }
     data class Notification(val title: String, val text: String, val atEpochMs: Long) : ActiveSkillToolAction
     data class Clipboard(val text: String) : ActiveSkillToolAction
 }
@@ -77,6 +85,20 @@ fun validateActiveSkillToolRequest(request: ActiveSkillToolRequest): ActiveSkill
                 )
             )
         }
+        ActiveSkillTool.OPEN_DIALER -> {
+            unknownField(setOf("number"))?.let { return invalid("unexpected field '$it'") }
+            val number = args.normalizedPhoneNumber() ?: return invalid("number must be one phone number")
+            ActiveSkillToolValidation.Valid(ActiveSkillToolAction.OpenDialer(number))
+        }
+        ActiveSkillTool.COMPOSE_SMS -> {
+            unknownField(setOf("number", "body"))?.let { return invalid("unexpected field '$it'") }
+            val number = args.normalizedPhoneNumber() ?: return invalid("number must be one phone number")
+            val body = if ("body" in args) {
+                args.text("body", MAX_TEXT_CHARS, allowEmpty = true)
+                    ?: return invalid("body must be text of at most $MAX_TEXT_CHARS characters")
+            } else ""
+            ActiveSkillToolValidation.Valid(ActiveSkillToolAction.SmsDraft(number, body))
+        }
         ActiveSkillTool.SCHEDULE_NOTIFICATION -> {
             unknownField(setOf("title", "text", "at"))?.let { return invalid("unexpected field '$it'") }
             val title = args.text("title", MAX_TITLE_CHARS) ?: return invalid("title must be 1-$MAX_TITLE_CHARS characters")
@@ -96,6 +118,11 @@ private fun JsonObject.text(name: String, max: Int, allowEmpty: Boolean = false)
     val value = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
     return value.takeIf { (allowEmpty || it.isNotBlank()) && it.length <= max }
 }
+
+private fun JsonObject.normalizedPhoneNumber(): String? =
+    text("number", MAX_PHONE_INPUT_CHARS)
+        ?.filterNot { it in " .-()\u00A0\u202F" }
+        ?.takeIf(phoneNumber::matches)
 
 private fun JsonObject.instant(name: String): Long? {
     val value = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
