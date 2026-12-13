@@ -26,6 +26,10 @@ import java.util.concurrent.TimeUnit
  * for the user's final action. Outcome messages omit action payloads.
  */
 internal object ActiveSkillToolPerformer {
+    const val OPENED_DIALER = "Opened the dialer."
+    const val OPENED_SMS_COMPOSER = "Opened the SMS composer."
+    const val HANDOFF_BLOCKED = "Android blocked this handoff."
+
     fun perform(context: Context, action: ActiveSkillToolAction): String = when (action) {
         ActiveSkillToolAction.CurrentDateTime -> "Current time: ${Instant.now()}"
         is ActiveSkillToolAction.CalendarEvent -> startOrExplain(
@@ -54,14 +58,14 @@ internal object ActiveSkillToolPerformer {
         is ActiveSkillToolAction.OpenDialer -> startOrExplain(
             context,
             Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", action.number, null)),
-            opened = "Opened the dialer.",
+            opened = OPENED_DIALER,
             missing = "No dialer is available.",
         )
         is ActiveSkillToolAction.SmsDraft -> startOrExplain(
             context,
             Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", action.number, null))
                 .putExtra("sms_body", action.body),
-            opened = "Opened the SMS composer.",
+            opened = OPENED_SMS_COMPOSER,
             missing = "No SMS composer is available.",
         )
         is ActiveSkillToolAction.Notification -> scheduleReminder(context, action)
@@ -80,7 +84,7 @@ internal object ActiveSkillToolPerformer {
         } catch (_: ActivityNotFoundException) {
             missing
         } catch (_: SecurityException) {
-            missing
+            HANDOFF_BLOCKED
         }
 
     private fun scheduleReminder(context: Context, action: ActiveSkillToolAction.Notification): String {
