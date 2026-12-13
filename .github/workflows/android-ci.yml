@@ -3,10 +3,10 @@ name: Android + KMP CI
 on: # yamllint disable-line rule:truthy
   push:
     branches: [main]
-    paths-ignore: ["**/*.md"]
+    paths-ignore: ["**/*.md", ".github/dependabot.yml"]
   pull_request:
     branches: [main]
-    paths-ignore: ["**/*.md"]
+    paths-ignore: ["**/*.md", ".github/dependabot.yml"]
 
 concurrency:
   group: android-ci-${{ github.ref }}
