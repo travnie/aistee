@@ -313,20 +313,23 @@ internal class NativeActiveSkillChatTools(
         is ActiveSkillToolAction.Clipboard -> "clipboard"
     }
 
-    private fun ActiveSkillToolAction.auditOutcome(result: String): String = when (this) {
-        ActiveSkillToolAction.CurrentDateTime -> "read"
-        is ActiveSkillToolAction.CalendarEvent ->
-            if (result.startsWith("Opened the calendar")) "opened" else "unavailable"
-        is ActiveSkillToolAction.Email ->
-            if (result.startsWith("Opened the email composer")) "opened" else "unavailable"
-        is ActiveSkillToolAction.OpenDialer ->
-            if (result == "Opened the dialer.") "opened" else "unavailable"
-        is ActiveSkillToolAction.SmsDraft ->
-            if (result == "Opened the SMS composer.") "opened" else "unavailable"
-        is ActiveSkillToolAction.Notification ->
-            if (result.startsWith("Reminder scheduled")) "scheduled" else "blocked"
-        is ActiveSkillToolAction.Clipboard ->
-            if (result.startsWith("Copied to the clipboard")) "copied" else "failed"
+    private fun ActiveSkillToolAction.auditOutcome(result: String): String {
+        if (result == ActiveSkillToolPerformer.HANDOFF_BLOCKED) return "blocked"
+        return when (this) {
+            ActiveSkillToolAction.CurrentDateTime -> "read"
+            is ActiveSkillToolAction.CalendarEvent ->
+                if (result.startsWith("Opened the calendar")) "opened" else "unavailable"
+            is ActiveSkillToolAction.Email ->
+                if (result.startsWith("Opened the email composer")) "opened" else "unavailable"
+            is ActiveSkillToolAction.OpenDialer ->
+                if (result == ActiveSkillToolPerformer.OPENED_DIALER) "opened" else "unavailable"
+            is ActiveSkillToolAction.SmsDraft ->
+                if (result == ActiveSkillToolPerformer.OPENED_SMS_COMPOSER) "opened" else "unavailable"
+            is ActiveSkillToolAction.Notification ->
+                if (result.startsWith("Reminder scheduled")) "scheduled" else "blocked"
+            is ActiveSkillToolAction.Clipboard ->
+                if (result.startsWith("Copied to the clipboard")) "copied" else "failed"
+        }
     }
 
     private fun receiptDestination(execution: ActiveSkillCallExecution): String {
