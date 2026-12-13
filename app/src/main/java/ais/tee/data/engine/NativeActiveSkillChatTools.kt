@@ -307,6 +307,8 @@ internal class NativeActiveSkillChatTools(
         ActiveSkillToolAction.CurrentDateTime -> "current time"
         is ActiveSkillToolAction.CalendarEvent -> "calendar"
         is ActiveSkillToolAction.Email -> "email composer"
+        is ActiveSkillToolAction.OpenDialer -> "dialer"
+        is ActiveSkillToolAction.SmsDraft -> "SMS composer"
         is ActiveSkillToolAction.Notification -> "notification"
         is ActiveSkillToolAction.Clipboard -> "clipboard"
     }
@@ -317,6 +319,10 @@ internal class NativeActiveSkillChatTools(
             if (result.startsWith("Opened the calendar")) "opened" else "unavailable"
         is ActiveSkillToolAction.Email ->
             if (result.startsWith("Opened the email composer")) "opened" else "unavailable"
+        is ActiveSkillToolAction.OpenDialer ->
+            if (result == "Opened the dialer.") "opened" else "unavailable"
+        is ActiveSkillToolAction.SmsDraft ->
+            if (result == "Opened the SMS composer.") "opened" else "unavailable"
         is ActiveSkillToolAction.Notification ->
             if (result.startsWith("Reminder scheduled")) "scheduled" else "blocked"
         is ActiveSkillToolAction.Clipboard ->

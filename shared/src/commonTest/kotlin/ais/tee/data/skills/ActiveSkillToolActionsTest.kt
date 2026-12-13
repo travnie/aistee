@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 
 class ActiveSkillToolActionsTest {
@@ -48,6 +49,31 @@ class ActiveSkillToolActionsTest {
         invalid(ActiveSkillTool.COMPOSE_EMAIL, """{"to":"not an address"}""")
         invalid(ActiveSkillTool.COMPOSE_EMAIL, """{"to":["a@example.com,b@example.com"]}""")
         invalid(ActiveSkillTool.COMPOSE_EMAIL, """{"bcc":"a@example.com"}""")
+    }
+
+    @Test
+    fun phoneActionsNormalizeOneNumberAndKeepSmsBody() {
+        val dial = valid(ActiveSkillTool.OPEN_DIALER, """{"number":"+48 (123) 456-789"}""")
+        assertEquals(ActiveSkillToolAction.OpenDialer("+48123456789"), dial)
+
+        val sms = valid(ActiveSkillTool.COMPOSE_SMS, """{"number":"+48 123 456 789","body":"First line\nSecond line."}""")
+        assertEquals(ActiveSkillToolAction.SmsDraft("+48123456789", "First line\nSecond line."), sms)
+        assertFalse(sms.toString().contains("123456789"))
+        assertFalse(sms.toString().contains("First line"))
+        assertEquals(ActiveSkillToolAction.SmsDraft("123", ""), valid(ActiveSkillTool.COMPOSE_SMS, """{"number":"123"}"""))
+    }
+
+    @Test
+    fun phoneActionsRejectUrisDialCodesAndExtraRecipients() {
+        for (number in listOf("tel:123", "123,456", "123;456", "#123*", "123/456", "123%0a456")) {
+            invalid(ActiveSkillTool.OPEN_DIALER, """{"number":"$number"}""")
+            invalid(ActiveSkillTool.COMPOSE_SMS, """{"number":"$number"}""")
+        }
+        invalid(ActiveSkillTool.OPEN_DIALER, """{"number":"123\n456"}""")
+        invalid(ActiveSkillTool.OPEN_DIALER, """{"number":123}""")
+        invalid(ActiveSkillTool.COMPOSE_SMS, """{"number":"123","body":1}""")
+        invalid(ActiveSkillTool.COMPOSE_SMS, """{"number":"123","body":"${"x".repeat(10_001)}"}""")
+        invalid(ActiveSkillTool.COMPOSE_SMS, """{"number":"123","cc":"456"}""")
     }
 
     @Test

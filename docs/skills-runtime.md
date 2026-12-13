@@ -49,7 +49,8 @@ Both the user and the model:
 
 ## Native tools: closed allowlist, per-call consent
 
-- Skills request tools by name only; the host owns the implementation. Initial allowlist: `current_datetime` (no consent), `create_calendar_event`, `compose_email`, `schedule_notification`, `copy_to_clipboard`. Each maps to the existing `CapabilityDecision` policy.
+- Skills request tools by name only; the host owns the implementation. Allowlist: `current_datetime` (no consent), `create_calendar_event`, `compose_email`, `open_dialer`, `compose_sms`, `schedule_notification`, `copy_to_clipboard`. Each maps to the existing `CapabilityDecision` policy.
+- `open_dialer` takes a `number` string. `compose_sms` takes a `number` string and optional `body` string. One number per request. Review the normalized number and exact message in Aistee, then call or send from the Android app. Tool outcomes report whether the UI opened. [Android common intents](https://developer.android.com/guide/components/intents-common)
 - Every call that changes something outside Aistee is `REQUIRES_USER_INTERACTION`: the user sees the skill name, tool, and exact arguments, and confirms in a system-provided or Aistee-owned UI (for example the Calendar insert intent or the email composer). Nothing is sent or created silently.
 - A tool not declared in `aistee-tools`, or not on the allowlist, is `DENY`. Consent is per call in v1: decisions are not remembered, not even for the current chat. An "allow for this chat" option is a later, separate change once v1 is in use.
 

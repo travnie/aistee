@@ -355,6 +355,12 @@ Observed in the October 2026 batch of major AI Android apps; these are platform 
 - **App Actions URL template:** give the existing `CREATE_MESSAGE` capability a `url-template` / deep-link mapping so assistant-driven "message Aistee" fills the composer deterministically.
 - **Accessibility shortcut (later):** an `accessibility-shortcut-target` for a camera-describe/read-text flow, only once a supported vision route exists, with honest capability labelling.
 
+### Android device actions and Muse handoff
+
+- **Device actions:** extend the consent-gated [active skill actions](skills-runtime.md#native-tools-closed-allowlist-per-call-consent) from dialer, SMS drafts and calendar insert to user-selected contacts and explicit handoffs from chat selections. Review the recipient and content in Aistee. Complete the call, send or save in Android's destination app. [Android common intents](https://developer.android.com/guide/components/intents-common)
+- **Muse Android:** add an explicit launch option for the installed official app alongside Muse Web. Stage a reviewed prompt through Android sharing or a documented link after verifying that Muse accepts it. Preserve Android's app permission boundary. [Muse for Android](https://play.google.com/store/apps/details?id=com.facebook.aura), [Android sharing](https://developer.android.com/develop/ui/compose/sharing/send)
+- **Muse connectors:** evaluate authenticated access to selected Aistee-owned services through Meta's connector API or MCP review process, starting read-only. Device actions stay local to Android and require the on-device user. [Meta connector guidelines](https://platform.muse.ai/docs)
+
 ## Identity-assisted provider onboarding
 
 - Do not introduce a mandatory Aistee account just to reduce provider login friction. Treat this as provider onboarding, not as a new identity silo.
