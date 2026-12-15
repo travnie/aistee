@@ -81,6 +81,8 @@ import ais.tee.ui.components.AiBrandIcon
 import ais.tee.ui.components.brandMarkDrawable
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
+import ais.tee.web.ProviderDiagnosticEvent
+import ais.tee.web.ProviderDiagnosticLogStore
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderWebRegistry
 import ais.tee.web.WebTrackerBlocking
@@ -287,6 +289,8 @@ internal fun WebChatScreen(
     val bookmarkBackup = rememberWebChatBookmarkBackupActions(viewModel::showSnackbar)
     val promptVaultTransfer = rememberWebPromptVaultTransfer(viewModel)
     var showProviderDiagnosticsDialog by remember { mutableStateOf(false) }
+    var diagnosticLogEnabled by remember { mutableStateOf(webPreferences.loadDiagnosticLogEnabled()) }
+    LaunchedEffect(diagnosticLogEnabled) { ProviderDiagnosticLogStore.syncEnabled(diagnosticLogEnabled) }
     var showClearProviderSessionsDialog by remember { mutableStateOf(false) }
     var diagnosticsProbeResult by remember { mutableStateOf<ProviderDiagnosticsProbeResult?>(null) }
     var diagnosticsProbeRequestId by remember { mutableIntStateOf(0) }
@@ -1871,6 +1875,23 @@ internal fun WebChatScreen(
             fileChooserAcceptTypes = fileChooserAcceptTypes[selectedService],
             fileChooserOutcome = fileChooserOutcomes[selectedService],
             probeResult = diagnosticsProbeResult,
+            diagnosticLogEnabled = diagnosticLogEnabled,
+            onToggleDiagnosticLog = { enabled ->
+                diagnosticLogEnabled = enabled
+                webPreferences.saveDiagnosticLogEnabled(enabled)
+                ProviderDiagnosticLogStore.syncEnabled(enabled)
+                if (!enabled) ProviderDiagnosticLogStore.log.clear()
+            },
+            diagnosticLog = ProviderDiagnosticLogStore.log,
+            onCopyLog = { report ->
+                copyPlainTextToClipboard(
+                    context = context,
+                    label = "Aistee provider diagnostic log",
+                    text = report,
+                    sensitive = false,
+                )
+                viewModel.showSnackbar("Copied privacy-safe provider diagnostic log.")
+            },
             onRefresh = ::refreshProviderDiagnostics,
             onDismiss = { showProviderDiagnosticsDialog = false },
             onCopyReport = { report ->
@@ -3075,6 +3096,16 @@ private fun createConfiguredWebView(
                 pageLoadState.onPageStarted(url)
                 onDocumentStarted()
                 url?.let { pageUrl ->
+                    ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.PAGE_STARTED, pageUrl)
+                    ProviderDiagnosticLogStore.log.record(
+                        service,
+                        if (providerUrlMatches(service, pageUrl)) {
+                            ProviderDiagnosticEvent.PROVIDER_PAGE
+                        } else {
+                            ProviderDiagnosticEvent.OFF_PROVIDER_PAGE
+                        },
+                        pageUrl
+                    )
                     onUrlChanged(pageUrl)
                     if (favicon != null && providerUrlMatches(service, pageUrl)) {
                         onFaviconChanged(favicon)
@@ -3085,9 +3116,17 @@ private fun createConfiguredWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let { pageUrl ->
+                    ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.PAGE_FINISHED, pageUrl)
                     onUrlChanged(pageUrl)
                     view?.takeIf { pageLoadState.failure == null }?.let { webView ->
                         applyProviderWebTweaks(webView, service, pageUrl)
+                        if (providerUrlMatches(service, pageUrl)) {
+                            ProviderDiagnosticLogStore.log.record(
+                                service,
+                                ProviderDiagnosticEvent.PROVIDER_TWEAKS_APPLIED,
+                                pageUrl
+                            )
+                        }
                         installStudioPromptTargetTracker(webView, service, pageUrl)
                         installProviderGenerationTracker(
                             webView,
@@ -3103,6 +3142,9 @@ private fun createConfiguredWebView(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 trackerBlocking.updateMainFrame(url)
                 pageLoadState.onPageCommitVisible(url)
+                if (url != null) {
+                    ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.PAGE_COMMITTED, url)
+                }
             }
 
             override fun onReceivedError(
@@ -3111,6 +3153,14 @@ private fun createConfiguredWebView(
                 error: WebResourceError?
             ) {
                 if (pageLoadState.onReceivedError(request, error?.errorCode)) {
+                    ProviderDiagnosticLogStore.log.record(
+                        service,
+                        ProviderDiagnosticEvent.LOAD_FAILED,
+                        "kind=${pageLoadState.failure?.name?.lowercase()}"
+                    )
+                    if (pageLoadState.retryUrl != null) {
+                        ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.GET_RETRY_OFFERED)
+                    }
                     onProgressChanged(100)
                 }
             }
@@ -3132,6 +3182,11 @@ private fun createConfiguredWebView(
                 view: WebView,
                 detail: RenderProcessGoneDetail
             ): Boolean {
+                ProviderDiagnosticLogStore.log.record(
+                    service,
+                    ProviderDiagnosticEvent.RENDERER_GONE,
+                    "crashed=${detail.didCrash()}"
+                )
                 onRendererGone(view, detail.didCrash())
                 return true
             }
@@ -3142,10 +3197,22 @@ private fun createConfiguredWebView(
                 error: SslError?
             ) {
                 handler?.cancel()
-                if (pageLoadState.onReceivedSslError(error?.url)) onProgressChanged(100)
+                if (pageLoadState.onReceivedSslError(error?.url)) {
+                    ProviderDiagnosticLogStore.log.record(
+                        service,
+                        ProviderDiagnosticEvent.SSL_ERROR_BLOCKED,
+                        error?.url
+                    )
+                    onProgressChanged(100)
+                }
             }
         }
 
+        ProviderDiagnosticLogStore.log.record(
+            service,
+            ProviderDiagnosticEvent.WEBVIEW_CREATED,
+            "desktop=$isDesktop"
+        )
         loadUrl(initialUrl)
     }
 

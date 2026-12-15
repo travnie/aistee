@@ -117,6 +117,14 @@ internal class WebChatPreferencesStore(context: Context) {
         editor.apply()
     }
 
+    /** Opt-in bounded provider diagnostic event log. Off by default; no page data is stored. */
+    fun loadDiagnosticLogEnabled(): Boolean =
+        preferences.getBoolean(DIAGNOSTIC_LOG_ENABLED_KEY, false)
+
+    fun saveDiagnosticLogEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(DIAGNOSTIC_LOG_ENABLED_KEY, enabled).apply()
+    }
+
     fun loadPreferredIdentityMethod(): ProviderIdentityMethod? = resolvePreferredIdentityMethod(
         preferences.getString(PREFERRED_IDENTITY_METHOD_KEY, null)
     )
@@ -144,5 +152,6 @@ internal class WebChatPreferencesStore(context: Context) {
         const val COMFORTABLE_WIDTH_PREFIX = "comfortable_width_"
         const val TRACKER_BLOCKING_PREFIX = "tracker_blocking_"
         const val TEXT_ZOOM_PREFIX = "text_zoom_"
+        const val DIAGNOSTIC_LOG_ENABLED_KEY = "diagnostic_log_enabled"
     }
 }
