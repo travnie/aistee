@@ -1073,7 +1073,7 @@ class AiChatServiceTest {
     fun extractsNativeStreamingTextDeltas() {
         val service = AiChatService()
         val gemini = Json.parseToJsonElement(
-            """{"candidates":[{"content":{"parts":[{"text":"hel"},{"text":"lo"}]}}]}"""
+            """{"candidates":[{"content":{"parts":[{"thought":true,"text":"internal reasoning"},{"text":"hel"},{"text":"lo"}]}}]}"""
         ).jsonObject
         val openAi = Json.parseToJsonElement(
             """{"type":"response.output_text.delta","delta":"hello"}"""
@@ -1157,14 +1157,79 @@ class AiChatServiceTest {
     }
 
     @Test
-    fun rejectsNonStopGeminiFinishReasons() {
+    fun rejectsUnsafeGeminiFinishReasonsAndTreatsMaxTokensAsCompletion() {
         val service = AiChatService()
+        val blocked = Json.parseToJsonElement(
+            """{"candidates":[{"finishReason":"SAFETY","finishMessage":"blocked by safety"}]}"""
+        ).jsonObject
         val limited = Json.parseToJsonElement(
             """{"candidates":[{"finishReason":"MAX_TOKENS","finishMessage":"token limit reached"}]}"""
         ).jsonObject
 
-        assertFalse(service.isGeminiStreamComplete(limited))
-        assertEquals("Gemini stopped with MAX_TOKENS: token limit reached", service.extractStreamError(limited))
+        assertFalse(service.isGeminiStreamComplete(blocked))
+        assertEquals("Gemini stopped with SAFETY: blocked by safety", service.extractStreamError(blocked))
+        assertTrue(service.isGeminiStreamComplete(limited))
+        assertNull(service.extractStreamError(limited))
+    }
+
+    @Test
+    fun geminiBufferedAndStreamingSendKeyInHeaderAndPreserveMaxTokensPartialText() = runBlocking {
+        val bufferedRequests = mutableListOf<Request>()
+        val bufferedService = customEndpointService(
+            bufferedRequests,
+            """{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"hidden"},{"text":"visible"}]},"finishReason":"STOP"}]}""",
+        )
+        val bufferedReply = bufferedService.generateResponse(
+            prompt = "ping",
+            provider = AiProvider.GEMINI,
+            modelName = "gemini-4-hydrogen",
+            apiKeys = ApiKeyConfig(geminiKey = "gemini-secret-key"),
+            systemInstruction = null,
+            profile = null,
+            allowSimulationFallback = false,
+        )
+
+        assertFalse(bufferedReply.isError)
+        assertFalse(bufferedReply.isPartial)
+        assertEquals("visible", bufferedReply.text)
+        val bufferedRequest = bufferedRequests.single()
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
+            bufferedRequest.url.toString(),
+        )
+        assertNull(bufferedRequest.url.queryParameter("key"))
+        assertEquals("gemini-secret-key", bufferedRequest.header("x-goog-api-key"))
+
+        val streamRequests = mutableListOf<Request>()
+        val deltas = mutableListOf<String>()
+        val streamService = customEndpointService(
+            streamRequests,
+            "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"secret\"},{\"text\":\"hel\"}]}}]}\n\n" +
+                "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"lo\"}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n",
+        )
+        val streamReply = streamService.generateResponse(
+            prompt = "ping",
+            provider = AiProvider.GEMINI,
+            modelName = "gemini-4-hydrogen",
+            apiKeys = ApiKeyConfig(geminiKey = "gemini-secret-key"),
+            systemInstruction = null,
+            profile = null,
+            allowSimulationFallback = false,
+            onTextDelta = { deltas += it },
+        )
+
+        assertFalse(streamReply.isError)
+        assertTrue(streamReply.isPartial)
+        assertNull(streamReply.providerReplayState)
+        assertEquals("hello", streamReply.text)
+        assertEquals(listOf("hel", "lo"), deltas)
+        val streamRequest = streamRequests.single()
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse",
+            streamRequest.url.toString(),
+        )
+        assertNull(streamRequest.url.queryParameter("key"))
+        assertEquals("gemini-secret-key", streamRequest.header("x-goog-api-key"))
     }
 
     @Test
