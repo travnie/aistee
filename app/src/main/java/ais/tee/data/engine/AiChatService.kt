@@ -98,6 +98,11 @@ private const val GEMINI_CANDIDATE_TOKENS_KEY = "candidatesTokenCount"
 private const val GEMINI_TOTAL_TOKENS_KEY = "totalTokenCount"
 private const val GEMINI_CACHED_TOKENS_KEY = "cachedContentTokenCount"
 private const val GEMINI_THOUGHT_TOKENS_KEY = "thoughtsTokenCount"
+private const val GEMINI_THOUGHT_PART_KEY = "thought"
+private const val GEMINI_FINISH_REASON_KEY = "finishReason"
+private const val GEMINI_FINISH_MESSAGE_KEY = "finishMessage"
+private const val GEMINI_FINISH_STOP = "STOP"
+private const val GEMINI_FINISH_MAX_TOKENS = "MAX_TOKENS"
 private const val CLAUDE_CACHE_CREATION_TOKENS_KEY = "cache_creation_input_tokens"
 private const val CLAUDE_CACHE_READ_TOKENS_KEY = "cache_read_input_tokens"
 private const val CLAUDE_THINKING_TOKENS_KEY = "thinking_tokens"
@@ -269,6 +274,7 @@ class AiChatService(
     private data class GeminiGenerationResult(
         val text: String,
         val replayState: String?,
+        val isPartial: Boolean = false,
         val usage: ProviderUsage?
     )
 
@@ -468,28 +474,14 @@ class AiChatService(
                 buildGeminiToolDefinitions(tools)
             },
         )
-        val countRequest = Request.Builder()
-            .url(
-                GEMINI_API_BASE_URL.toHttpUrl().newBuilder()
-                    .addPathSegment("models")
-                    .addPathSegment("$normalizedModel:countTokens")
-                    .build()
-            )
-            .addHeader(HEADER_GOOG_API_KEY, normalizedKey)
-            .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-            .post(
-                buildGeminiCountTokensPayload(normalizedModel, generationPayload)
-                    .toString()
-                    .toRequestBody(JSON_MEDIA_TYPE.toMediaType())
-            )
-            .build()
+        val countRequest = buildGeminiPostRequest(
+            model = normalizedModel,
+            action = "countTokens",
+            apiKey = normalizedKey,
+            payload = buildGeminiCountTokensPayload(normalizedModel, generationPayload),
+        )
         val modelRequest = Request.Builder()
-            .url(
-                GEMINI_API_BASE_URL.toHttpUrl().newBuilder()
-                    .addPathSegment("models")
-                    .addPathSegment(normalizedModel)
-                    .build()
-            )
+            .url(buildGeminiModelUrl(normalizedModel))
             .addHeader(HEADER_GOOG_API_KEY, normalizedKey)
             .get()
             .build()
@@ -529,8 +521,10 @@ class AiChatService(
         model: String,
         generationPayload: JsonObject,
     ): JsonObject {
-        val normalizedModel = model.trim()
-        require(normalizedModel.isNotEmpty()) { "Gemini model is required" }
+        val normalizedModel = model.trim().removePrefix("models/")
+        require(normalizedModel.isNotEmpty() && !normalizedModel.contains('/')) {
+            "Gemini model is required"
+        }
         val generateContentRequest = JsonObject(
             generationPayload + (JSON_MODEL_KEY to JsonPrimitive("models/$normalizedModel"))
         )
@@ -627,20 +621,12 @@ class AiChatService(
         require(model.isNotBlank()) { "Gemini model is required" }
         require(apiKey.isNotBlank()) { "Gemini API key is required" }
 
-        val url = GEMINI_BATCH_API_BASE_URL.toHttpUrl().newBuilder()
-            .addPathSegment("models")
-            .addPathSegment("${model.trim()}:batchGenerateContent")
-            .build()
-        val request = Request.Builder()
-            .url(url)
-            .addHeader(HEADER_GOOG_API_KEY, apiKey.trim())
-            .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
-            .post(
-                buildGeminiBatchRequestPayload(prompt, model)
-                    .toString()
-                    .toRequestBody(JSON_MEDIA_TYPE.toMediaType())
-            )
-            .build()
+        val request = buildGeminiPostRequest(
+            model = model,
+            action = "batchGenerateContent",
+            apiKey = apiKey,
+            payload = buildGeminiBatchRequestPayload(prompt, model),
+        )
         parseGeminiBatch(executeCancellableJson(request, "Empty response from Gemini batch request"))
     }
 
@@ -1262,6 +1248,7 @@ class AiChatService(
                             )
                         }
                         providerReplayState = result.replayState
+                        isPartial = result.isPartial
                         providerUsage = result.usage
                         result.text
                     }
@@ -1773,6 +1760,40 @@ class AiChatService(
     ): JsonObject = OpenAiCompatibleProtocol.buildRequestPayload(provider, model, messages, stream)
 
     // --- Google Gemini REST API ---
+    internal fun buildGeminiModelUrl(
+        model: String,
+        action: String? = null,
+        streamSse: Boolean = false,
+    ): okhttp3.HttpUrl {
+        val normalizedModel = model.trim().removePrefix("models/")
+        require(normalizedModel.isNotEmpty() && !normalizedModel.contains('/')) {
+            "Gemini model is required"
+        }
+        val segment = if (action == null) normalizedModel else "$normalizedModel:$action"
+        return GEMINI_API_BASE_URL.toHttpUrl().newBuilder()
+            .addPathSegment("models")
+            .addPathSegment(segment)
+            .apply { if (streamSse) addQueryParameter("alt", "sse") }
+            .build()
+    }
+
+    private fun buildGeminiPostRequest(
+        model: String,
+        action: String,
+        apiKey: String,
+        payload: JsonObject,
+        streamSse: Boolean = false,
+    ): Request {
+        val normalizedKey = apiKey.trim()
+        require(normalizedKey.isNotEmpty()) { "Gemini API key is required" }
+        return Request.Builder()
+            .url(buildGeminiModelUrl(model, action = action, streamSse = streamSse))
+            .addHeader(HEADER_GOOG_API_KEY, normalizedKey)
+            .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+            .build()
+    }
+
     private suspend fun callGeminiApi(
         prompt: String,
         model: String,
@@ -1780,26 +1801,28 @@ class AiChatService(
         systemInstruction: String?,
         conversationHistory: List<ModelChatMessage>
     ): GeminiGenerationResult {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val contentsArray = buildGeminiContents(prompt, conversationHistory, model, systemInstruction)
         val requestPayload = buildGeminiGenerateContentPayload(
             contents = contentsArray,
             systemInstruction = systemInstruction,
         )
-
-        val body = requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
-        val request = Request.Builder()
-            .url(url)
-            .post(body)
-            .build()
+        val request = buildGeminiPostRequest(
+            model = model,
+            action = "generateContent",
+            apiKey = apiKey,
+            payload = requestPayload,
+        )
 
         val responseBody = executeCancellableJson(request, "Empty response from Gemini server")
         val parsed = json.parseToJsonElement(responseBody).jsonObject
+        extractGeminiStreamError(parsed)?.let { throw ProviderApiException(it, null, null) }
+        val isPartial = isGeminiPartialFinishReason(extractGeminiFinishReason(parsed))
         val content = extractGeminiReplayContent(parsed)
         return GeminiGenerationResult(
             text = extractGeminiStreamText(parsed)
                 ?: "Received empty content response from Gemini.",
-            replayState = content?.let { encodeGeminiReplayState(listOf(it)) },
+            replayState = if (isPartial) null else content?.let { encodeGeminiReplayState(listOf(it)) },
+            isPartial = isPartial,
             usage = extractGeminiUsage(parsed)
         )
     }
@@ -1813,7 +1836,6 @@ class AiChatService(
         tools: List<NativeToolDefinition>,
         executeTool: suspend (NativeToolCall) -> NativeToolResult,
     ): GeminiGenerationResult {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val contents = buildGeminiContents(
             prompt = prompt,
             conversationHistory = conversationHistory,
@@ -1829,13 +1851,17 @@ class AiChatService(
                 systemInstruction = systemInstruction,
                 toolDefinitions = toolDefinitions,
             )
-            val request = Request.Builder()
-                .url(url)
-                .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
-                .build()
+            val request = buildGeminiPostRequest(
+                model = model,
+                action = "generateContent",
+                apiKey = apiKey,
+                payload = requestPayload,
+            )
             val responseBody = executeCancellableJson(request, "Empty response from Gemini server")
             val parsed = json.parseToJsonElement(responseBody).jsonObject
             usage = mergeProviderUsage(usage, extractGeminiUsage(parsed))
+            extractGeminiStreamError(parsed)?.let { throw ProviderApiException(it, null, null) }
+            val isPartial = isGeminiPartialFinishReason(extractGeminiFinishReason(parsed))
             val modelContent = extractGeminiReplayContent(parsed)
                 ?: throw IOException("Gemini response is missing model content")
             val calls = parseGeminiToolCalls(modelContent, round)
@@ -1843,9 +1869,13 @@ class AiChatService(
                 return GeminiGenerationResult(
                     text = extractGeminiStreamText(parsed)
                         ?: "Received empty content response from Gemini.",
-                    replayState = encodeGeminiReplayState(listOf(modelContent)),
+                    replayState = if (isPartial) null else encodeGeminiReplayState(listOf(modelContent)),
+                    isPartial = isPartial,
                     usage = usage,
                 )
+            }
+            if (isPartial) {
+                throw IOException("Gemini stopped before completing requested tool calls")
             }
             if (round == MAX_NATIVE_TOOL_ROUNDS - 1) {
                 throw IOException("Gemini exceeded the local tool-call round limit")
@@ -2647,15 +2677,21 @@ class AiChatService(
         }.getOrDefault(emptyList())
     }
 
-    internal fun extractGeminiStreamText(event: JsonObject): String? =
-        event[JSON_CANDIDATES_KEY]?.jsonArray
-            ?.firstOrNull()?.jsonObject
-            ?.get(JSON_CONTENT_KEY)?.jsonObject
-            ?.get(JSON_PARTS_KEY)?.jsonArray
-            .orEmpty()
-            .mapNotNull { it.jsonObject[JSON_TEXT_KEY]?.jsonPrimitive?.contentOrNull }
+    internal fun extractGeminiStreamText(event: JsonObject): String? {
+        val candidate = (event[JSON_CANDIDATES_KEY] as? JsonArray)?.firstOrNull() as? JsonObject
+        val parts = (candidate?.get(JSON_CONTENT_KEY) as? JsonObject)?.get(JSON_PARTS_KEY) as? JsonArray
+            ?: return null
+        return parts
+            .mapNotNull { partElement ->
+                val part = partElement as? JsonObject ?: return@mapNotNull null
+                if (part[GEMINI_THOUGHT_PART_KEY]?.jsonPrimitive?.booleanOrNull == true) {
+                    return@mapNotNull null
+                }
+                part[JSON_TEXT_KEY]?.jsonPrimitive?.contentOrNull
+            }
             .joinToString(separator = "")
             .takeIf { it.isNotEmpty() }
+    }
 
     private fun isValidOpenAiReplayItem(item: JsonObject): Boolean =
         (item[STREAM_TYPE_KEY] as? JsonPrimitive)
@@ -2775,30 +2811,37 @@ class AiChatService(
         conversationHistory: List<ModelChatMessage>,
         onTextDelta: (String) -> Unit
     ): GeminiGenerationResult {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
         val requestPayload = buildGeminiGenerateContentPayload(
             contents = buildGeminiContents(prompt, conversationHistory, model, systemInstruction),
             systemInstruction = systemInstruction,
         )
-        val request = Request.Builder()
-            .url(url)
-            .post(requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
-            .build()
+        val request = buildGeminiPostRequest(
+            model = model,
+            action = "streamGenerateContent",
+            apiKey = apiKey,
+            payload = requestPayload,
+            streamSse = true,
+        )
         val replayContents = mutableListOf<JsonObject>()
         var usage: ProviderUsage? = null
+        var isPartial = false
         val text = executeSse(
             request = request,
             extractText = ::extractGeminiStreamText,
             isComplete = ::isGeminiStreamComplete,
             onTextDelta = onTextDelta,
             onEvent = { event ->
+                if (isGeminiPartialFinishReason(extractGeminiFinishReason(event))) {
+                    isPartial = true
+                }
                 extractGeminiReplayContent(event)?.let(replayContents::add)
                 usage = mergeProviderUsage(usage, extractGeminiUsage(event))
             }
         )
         return GeminiGenerationResult(
             text = text.ifEmpty { "Received empty content response from Gemini." },
-            replayState = encodeGeminiReplayState(replayContents),
+            replayState = if (isPartial) null else encodeGeminiReplayState(replayContents),
+            isPartial = isPartial,
             usage = usage
         )
     }
@@ -3008,11 +3051,22 @@ class AiChatService(
             ?: extractTypedStreamError(event)
             ?: event.takeIf { it.containsKey(STREAM_ERROR_KEY) }?.let(::extractGenericStreamError)
 
+    private fun extractGeminiFinishReason(event: JsonObject): String? =
+        ((event[JSON_CANDIDATES_KEY] as? JsonArray)?.firstOrNull() as? JsonObject)
+            ?.get(GEMINI_FINISH_REASON_KEY)
+            ?.jsonPrimitive?.contentOrNull
+
+    private fun isGeminiPartialFinishReason(finishReason: String?): Boolean =
+        finishReason == GEMINI_FINISH_MAX_TOKENS
+
     private fun extractGeminiStreamError(event: JsonObject): String? {
-        val candidate = event[JSON_CANDIDATES_KEY]?.jsonArray?.firstOrNull() as? JsonObject
-        val finishReason = candidate?.get("finishReason")?.jsonPrimitive?.contentOrNull ?: return null
-        if (finishReason == "STOP") return null
-        val finishMessage = candidate["finishMessage"]?.jsonPrimitive?.contentOrNull
+        val candidate = (event[JSON_CANDIDATES_KEY] as? JsonArray)?.firstOrNull() as? JsonObject
+        val finishReason = candidate?.get(GEMINI_FINISH_REASON_KEY)?.jsonPrimitive?.contentOrNull
+            ?: return null
+        if (finishReason == GEMINI_FINISH_STOP || isGeminiPartialFinishReason(finishReason)) {
+            return null
+        }
+        val finishMessage = candidate[GEMINI_FINISH_MESSAGE_KEY]?.jsonPrimitive?.contentOrNull
         return buildString {
             append("Gemini stopped with ").append(finishReason)
             if (!finishMessage.isNullOrBlank()) append(": ").append(finishMessage)
@@ -3043,10 +3097,10 @@ class AiChatService(
         }
     }
 
-    internal fun isGeminiStreamComplete(event: JsonObject): Boolean =
-        event[JSON_CANDIDATES_KEY]?.jsonArray
-            ?.firstOrNull()?.jsonObject
-            ?.get("finishReason")?.jsonPrimitive?.contentOrNull == "STOP"
+    internal fun isGeminiStreamComplete(event: JsonObject): Boolean {
+        val finishReason = extractGeminiFinishReason(event) ?: return false
+        return finishReason == GEMINI_FINISH_STOP || isGeminiPartialFinishReason(finishReason)
+    }
 
     internal fun isOpenAiStreamComplete(event: JsonObject): Boolean =
         event[STREAM_TYPE_KEY]?.jsonPrimitive?.contentOrNull == OPENAI_RESPONSE_COMPLETED

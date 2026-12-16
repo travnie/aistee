@@ -8,6 +8,7 @@ const val CHAT_CONTEXT_OUTPUT_RESERVE_TOKENS = 4_096
 private data class ModelContextLimits(val window: Int, val maxInput: Int? = null)
 
 private val gpt56Limits = ModelContextLimits(window = 1_050_000, maxInput = 922_000)
+private val gemini1MLimits = ModelContextLimits(window = 1_048_576)
 
 /** Published direct API limits; unknown models get no guessed warning. */
 private val knownContextWindows: Map<AiProvider, Map<String, ModelContextLimits>> = mapOf(
@@ -28,6 +29,14 @@ private val knownContextWindows: Map<AiProvider, Map<String, ModelContextLimits>
         "claude-fable-5" to ModelContextLimits(1_000_000),
         "claude-opus-5" to ModelContextLimits(1_000_000),
         "claude-haiku-4-5-20251001" to ModelContextLimits(200_000),
+    ),
+    // https://aistudio.google.com/docs/models — 1M context window for current Gemini 3.x and 4 models.
+    AiProvider.GEMINI to mapOf(
+        "gemini-4-hydrogen" to gemini1MLimits,
+        "gemini-4-neon" to gemini1MLimits,
+        "gemini-4-carbon" to gemini1MLimits,
+        "gemini-3.8-flash" to gemini1MLimits,
+        "gemini-3.5-flash-lite" to gemini1MLimits,
     ),
 )
 

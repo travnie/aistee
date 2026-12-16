@@ -18,6 +18,9 @@ class ChatContextBudgetTest {
     fun onlyPublishedWindowsAreKnown() {
         assertEquals(200_000, knownChatContextWindowTokens(AiProvider.CLAUDE, "claude-haiku-4-5-20251001"))
         assertEquals(1_000_000, knownChatContextWindowTokens(AiProvider.CLAUDE, "claude-sonnet-5"))
+        for (model in AiProvider.GEMINI.availableModels) {
+            assertEquals(1_048_576, knownChatContextWindowTokens(AiProvider.GEMINI, model))
+        }
         for (model in AiProvider.CHATGPT.availableModels) {
             assertEquals(1_050_000, knownChatContextWindowTokens(AiProvider.CHATGPT, model))
         }
