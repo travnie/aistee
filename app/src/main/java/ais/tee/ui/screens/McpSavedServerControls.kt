@@ -99,15 +99,14 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                                     )
                                 }
                             } else McpOAuthResult.Failed
+                            val selectedEndpoint = validatedMcpEndpoint(state.endpoint)
+                            var grantToInstall: McpOAuthGrant? = null
                             val notice = withContext(Dispatchers.IO) {
                                 when (result) {
                                     is McpOAuthResult.Connected -> {
                                         val grant = result.grant
-                                        // Install the refreshed grant for the still-selected endpoint.
-                                        if (validatedMcpEndpoint(state.endpoint) == endpoint) {
-                                            state.oauthGrant?.discard()
-                                            state.oauthGrant = grant
-                                        }
+                                        // Install the refreshed grant only for the still-selected endpoint.
+                                        if (selectedEndpoint == endpoint) grantToInstall = grant
                                         // Rotation: store the new refresh token if the server sent one.
                                         val stored = store.saveOAuthGrant(
                                             server.id,
@@ -135,6 +134,17 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                                             "Refresh failed. The stored grant was kept; try again or sign in again."
                                         }
                                     }
+                                }
+                            }
+                            // Compose state writes stay off the IO dispatcher.
+                            val installed = grantToInstall
+                            if (installed != null) {
+                                state.oauthGrant?.discard()
+                                state.oauthGrant = installed
+                                val current = state.outcome
+                                if (current is McpDiscoveryOutcome.AuthorizationRequired &&
+                                    validatedMcpEndpoint(current.challenge.endpoint) == endpoint) {
+                                    state.outcome = null
                                 }
                             }
                             state.savedServers.reload(store)
