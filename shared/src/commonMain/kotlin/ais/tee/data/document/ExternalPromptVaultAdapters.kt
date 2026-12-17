@@ -272,8 +272,14 @@ private fun sanitizeExternalFolder(obj: JsonObject): String? {
         .joinToString("")
         .trim()
         .replace(Regex("\\s+"), " ")
-        .take(MAX_EXTERNAL_FOLDER_CHARS)
-    return cleaned.ifEmpty { null }
+    // Truncate without splitting a surrogate pair.
+    val capped = if (cleaned.length <= MAX_EXTERNAL_FOLDER_CHARS) {
+        cleaned
+    } else {
+        val cut = cleaned.take(MAX_EXTERNAL_FOLDER_CHARS)
+        if (cut.last().isHighSurrogate()) cut.dropLast(1) else cut
+    }
+    return capped.ifEmpty { null }
 }
 
 /** Tags have no Aistee store; only a bounded count is kept so the import can report them. */

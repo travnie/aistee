@@ -1307,7 +1307,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     .firstOrNull { it.name.equals(folder, ignoreCase = true) }
                 val project = existing ?: projectLibraryStore.createProject(folder)?.also { projectsCreated++ }
                 if (project == null) {
+                    // Never drop a folder silently: count its prompts as skipped.
                     destinationMissing = true
+                    skipped += prompts.size
                     continue
                 }
                 val result = projectLibraryStore.importPrompts(

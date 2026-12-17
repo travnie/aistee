@@ -41,6 +41,17 @@ class ExternalPromptVaultAdaptersTest {
     }
 
     @Test
+    fun folderTruncationNeverSplitsASurrogatePair() {
+        val raw = """{"prompts": [
+          {"title": "A", "content": "a", "folder": "${"😀".repeat(41)}"}
+        ]}"""
+        val import = requireNotNull(ExternalPromptVaultAdapters.decode(raw))
+        val folder = import.prompts.single().folder
+        assertNotNull(folder)
+        assertEquals("😀".repeat(40), folder)
+    }
+
+    @Test
     fun importPlanMapsFoldersAndCountsTagsWithACap() {
         val prompts = List(60) { index ->
             ExternalVaultPrompt(
