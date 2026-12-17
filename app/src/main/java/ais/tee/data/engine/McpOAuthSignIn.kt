@@ -36,7 +36,7 @@ private const val MAX_SESSION_SECONDS = 3_600L
 private const val DEFAULT_SESSION_SECONDS = 900L
 private val bearerTokenPattern = Regex("^[A-Za-z0-9._~+/-]+={0,}$")
 // RFC 6749 refresh tokens allow every printable ASCII char except space, quote and backslash.
-private val refreshTokenPattern = Regex("^[\x21\x23-\x5B\x5D-\x7E]+$")
+private val refreshTokenPattern = Regex("^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$")
 
 /** Volatile, exact-resource bearer grant. Never persisted, exported, or shared with providers. */
 internal class McpOAuthGrant private constructor(
@@ -240,7 +240,7 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                             }
                         }.getOrNull()
                         if (continuation.isActive) {
-                            if (invalidGrant) continuation.resumeWithException(InvalidGrantException())
+                            if (invalidGrant) continuation.resume(Result.failure(InvalidGrantException()))
                             else continuation.resume(grant)
                         }
                     }
