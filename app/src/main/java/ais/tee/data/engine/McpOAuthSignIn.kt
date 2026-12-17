@@ -81,8 +81,14 @@ internal class McpOAuthGrant private constructor(
             } ?: DEFAULT_SESSION_SECONDS
             // Optional per MCP 2026-07-28: refresh tokens are not guaranteed. When present,
             // capture it for explicit, user-initiated refresh only; never replay automatically.
-            val refresh = (obj["refresh_token"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                ?.takeIf { it.length in 1..8_192 && bearerToken.matches(it) }
+            val refreshElement = obj["refresh_token"]
+            val refresh = when {
+                refreshElement == null -> null
+                refreshElement is JsonPrimitive && refreshElement.isString ->
+                    refreshElement.content.takeIf { it.length in 1..8_192 && bearerToken.matches(it) }
+                        ?: return null
+                else -> return null
+            }
             // Local cap even if the server offers a longer/unspecified lifetime.
             return McpOAuthGrant(resource, token, startedAtNanos + seconds.coerceAtMost(MAX_SESSION_SECONDS) * 1_000_000_000L, clock, refresh)
         }
