@@ -263,14 +263,17 @@ internal fun WebChatScreen(
         WebChatPreferencesStore(context.applicationContext)
     }
     val recentWebServices = remember(selectedService) { webPreferences.loadRecentWebServices() }
-    var preferredIdentityMethod by remember { mutableStateOf(webPreferences.loadPreferredIdentityMethod()) }
-    var comfortableWidth by remember(selectedService) {
+    var webSettingsRevision by remember { mutableIntStateOf(0) }
+    var preferredIdentityMethod by remember(webSettingsRevision) {
+        mutableStateOf(webPreferences.loadPreferredIdentityMethod())
+    }
+    var comfortableWidth by remember(selectedService, webSettingsRevision) {
         mutableStateOf(webPreferences.loadComfortableWidth(selectedService))
     }
-    var webTextZoom by remember(selectedService) {
+    var webTextZoom by remember(selectedService, webSettingsRevision) {
         mutableStateOf(webPreferences.loadTextZoom(selectedService))
     }
-    var trackerBlockingEnabled by remember(selectedService) {
+    var trackerBlockingEnabled by remember(selectedService, webSettingsRevision) {
         mutableStateOf(webPreferences.loadTrackerBlocking(selectedService))
     }
     val browserLaunchFailure = stringResource(R.string.web_sign_in_browser_failure)
@@ -287,6 +290,13 @@ internal fun WebChatScreen(
     var showDraftVault by rememberSaveable(selectedService, isActive) { mutableStateOf(false) }
     var bookmarksServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     val bookmarkBackup = rememberWebChatBookmarkBackupActions(viewModel::showSnackbar)
+    val settingsBackup = rememberWebChatSettingsBackupActions(
+        onMessage = viewModel::showSnackbar,
+        onRestored = {
+            webSettingsRevision++
+            viewModel.saveWebProviderLayout(webPreferences.loadProviderLayout())
+        },
+    )
     val promptVaultTransfer = rememberWebPromptVaultTransfer(viewModel)
     var showProviderDiagnosticsDialog by remember { mutableStateOf(false) }
     var diagnosticLogEnabled by remember { mutableStateOf(webPreferences.loadDiagnosticLogEnabled()) }
@@ -1380,6 +1390,7 @@ internal fun WebChatScreen(
                                 comfortableWidth = enabled
                             },
                             webTextZoom = webTextZoom,
+                            webSettingsRevision = webSettingsRevision,
                             onTextZoomChanged = { percent ->
                                 webPreferences.saveTextZoom(selectedService, percent)
                                 webTextZoom = percent
@@ -1389,6 +1400,8 @@ internal fun WebChatScreen(
                                 webPreferences.saveTrackerBlocking(selectedService, enabled)
                                 trackerBlockingEnabled = enabled
                             },
+                            onBackupWebSettings = { settingsBackup.export() },
+                            onRestoreWebSettings = { settingsBackup.importBackup() },
                             onShowSnackbar = viewModel::showSnackbar
                         )
                         findSession?.takeIf { it.webView === activeWebView }?.let {
@@ -2147,9 +2160,12 @@ private fun WebChatToolbar(
     comfortableWidth: Boolean,
     onToggleComfortableWidth: () -> Unit,
     webTextZoom: Int?,
+    webSettingsRevision: Int,
     onTextZoomChanged: (Int?) -> Unit,
     trackerBlockingEnabled: Boolean,
     onTrackerBlockingChanged: (Boolean) -> Unit,
+    onBackupWebSettings: () -> Unit,
+    onRestoreWebSettings: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -2177,6 +2193,8 @@ private fun WebChatToolbar(
                 showWebTools = false
                 onShowDraftVault()
             },
+            onBackupSettings = onBackupWebSettings,
+            onRestoreSettings = onRestoreWebSettings,
             onDismiss = { showWebTools = false },
         )
     }
@@ -2194,7 +2212,7 @@ private fun WebChatToolbar(
     val turnPreferences = remember(context.applicationContext) {
         WebChatPreferencesStore(context.applicationContext)
     }
-    var disabledTurnNavigationServices by remember {
+    var disabledTurnNavigationServices by remember(webSettingsRevision) {
         mutableStateOf(turnPreferences.loadDisabledTurnNavigationServices())
     }
     var showTimeline by remember(selectedService, activeWebView, currentUrl) { mutableStateOf(false) }
