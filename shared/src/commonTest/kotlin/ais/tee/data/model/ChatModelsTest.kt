@@ -163,7 +163,8 @@ class ChatModelsTest {
                 AiProvider.CHATGPT,
                 AiProvider.GEMINI,
                 AiProvider.DEEPSEEK,
-                AiProvider.KIMI
+                AiProvider.KIMI,
+                AiProvider.XAI
             ),
             AiProvider.concreteProviders.toSet()
         )
@@ -270,6 +271,8 @@ class ChatModelsTest {
         assertTrue(config.hasKeyFor(AiProvider.VERCEL))
         assertTrue(config.hasKeyFor(AiProvider.MISTRAL))
         assertFalse(config.hasKeyFor(AiProvider.ALL))
+        assertFalse(config.hasKeyFor(AiProvider.XAI))
+        assertTrue(ApiKeyConfig(xaiKey = "xai-key").hasKeyFor(AiProvider.XAI))
         assertTrue(config.configuredDirectProviders().isEmpty())
         assertTrue(config.canRunDirect(AiProvider.MISTRAL, null))
     }

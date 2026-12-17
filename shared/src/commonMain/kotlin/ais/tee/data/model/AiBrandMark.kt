@@ -18,6 +18,7 @@ fun AiProvider.brandMark(): AiBrandMark = when (this) {
     AiProvider.OPENROUTER -> AiBrandMark.OPENROUTER
     AiProvider.AIHUBMIX -> AiBrandMark.AIHUBMIX
     AiProvider.VERCEL -> AiBrandMark.VERCEL
+    AiProvider.XAI -> AiBrandMark.GROK
     AiProvider.CUSTOM -> AiBrandMark.CUSTOM
     AiProvider.ALL -> AiBrandMark.COMPARE
 }

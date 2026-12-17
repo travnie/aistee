@@ -161,6 +161,7 @@ private const val OPENAI_OUTPUT_TEXT_DELTA = "response.output_text.delta"
 private const val OPENAI_REASONING_ENCRYPTED_CONTENT = "reasoning.encrypted_content"
 private const val OPENAI_RESPONSES_API_URL = "https://api.openai.com/v1/responses"
 private const val OPENAI_MODELS_API_URL = "https://api.openai.com/v1/models"
+private const val XAI_RESPONSES_API_URL = "https://api.x.ai/v1/responses"
 private const val OPENAI_REPLAY_SCOPE_KEY = "scope"
 private const val OPENAI_REPLAY_ITEMS_KEY = "items"
 private const val CHATGPT_PLAN_REPLAY_SCOPE_PREFIX = "chatgpt_plan:"
@@ -187,6 +188,7 @@ private const val CLAUDE_METADATA_TIMEOUT_SECONDS = 2L
 private const val CLAUDE_ALIAS_CACHE_TTL_MILLIS = 5 * 60 * 1000L
 private const val CLAUDE_METADATA_FAILURE_TTL_MILLIS = 30 * 1000L
 private const val OPENAI_FLEX_TIMEOUT_MINUTES = 15L
+private const val XAI_BUFFERED_TIMEOUT_MINUTES = 15L
 
 internal data class OpenAiBackgroundResponseSnapshot(
     val remoteId: String,
@@ -320,6 +322,12 @@ class AiChatService(
     private val streamingHttpClient: OkHttpClient = httpClient.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
+
+    /** Buffered xAI Responses calls can run long; do not cut them at the default 60 s read timeout. */
+    private val xaiHttpClient: OkHttpClient = httpClient.newBuilder()
+        .callTimeout(XAI_BUFFERED_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+        .readTimeout(XAI_BUFFERED_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+        .build()
     // Bound total Mistral request time without cutting off long quiet periods during reasoning.
     private val mistralStreamingHttpClient: OkHttpClient =
         buildMistralStreamingHttpClient(streamingHttpClient)
@@ -376,6 +384,7 @@ class AiChatService(
             AiProvider.OPENROUTER -> apiKeys.openRouterKey
             AiProvider.AIHUBMIX -> apiKeys.aiHubMixKey
             AiProvider.VERCEL -> apiKeys.vercelAiGatewayKey
+            AiProvider.XAI -> apiKeys.xaiKey
             AiProvider.CUSTOM -> apiKeys.customEndpointKey
             else -> ""
         }.trim()
@@ -1047,7 +1056,8 @@ class AiChatService(
                                 supportsText
                     )
                 }
-                // Plain OpenAI `/models`: ids only, no modality or price metadata to filter on.
+                // Plain OpenAI-style `/models` catalogs (xAI): ids only, no metadata to filter on.
+                AiProvider.XAI,
                 AiProvider.CUSTOM -> {
                     val id = model["id"]?.jsonPrimitive?.contentOrNull
                         ?.takeIf { it.length <= MAX_CUSTOM_ENDPOINT_MODEL_ID_CHARS }
@@ -1219,6 +1229,7 @@ class AiChatService(
             AiProvider.OPENROUTER -> Pair(apiKeys.openRouterKey.trim(), apiKeys.openRouterKey.isNotBlank())
             AiProvider.AIHUBMIX -> Pair(apiKeys.aiHubMixKey.trim(), apiKeys.aiHubMixKey.isNotBlank())
             AiProvider.VERCEL -> Pair(apiKeys.vercelAiGatewayKey.trim(), apiKeys.vercelAiGatewayKey.isNotBlank())
+            AiProvider.XAI -> Pair(apiKeys.xaiKey.trim(), apiKeys.xaiKey.isNotBlank())
             // Configured by its URL; the key is optional.
             AiProvider.CUSTOM -> Pair(apiKeys.customEndpointKey.trim(), apiKeys.hasKeyFor(AiProvider.CUSTOM))
             AiProvider.ALL -> Pair("", false)
@@ -1315,6 +1326,19 @@ class AiChatService(
                         isPartial = result.isPartial
                         providerUsage = result.usage
                         claudeDocumentAnswer = result.documentAnswer
+                        result.text
+                    }
+                    AiProvider.XAI -> {
+                        val result = if (onTextDelta != null) {
+                            callXaiStreamApi(
+                                prompt, effectiveModel, key, systemInstruction, conversationHistory, onTextDelta
+                            )
+                        } else {
+                            callXaiApi(
+                                prompt, effectiveModel, key, systemInstruction, conversationHistory
+                            )
+                        }
+                        providerUsage = result.usage
                         result.text
                     }
                     AiProvider.DEEPSEEK, AiProvider.KIMI, AiProvider.MISTRAL, AiProvider.OPENROUTER,
@@ -1583,11 +1607,12 @@ class AiChatService(
         systemInstruction: String? = null,
         modelName: String? = null,
         replayScope: String? = null,
+        provider: AiProvider = AiProvider.CHATGPT,
     ): JsonArray = buildJsonArray {
         buildBoundedProviderTextTurns(
             prompt = prompt,
             conversationHistory = conversationHistory,
-            provider = AiProvider.CHATGPT,
+            provider = provider,
             systemInstruction = systemInstruction,
             replayStateModelName = modelName,
             replayStateValidator = { state -> parseOpenAiReplayState(state, replayScope).isNotEmpty() }
@@ -2909,6 +2934,94 @@ class AiChatService(
         )
     }
 
+    // --- xAI Responses API (direct provider, own key and billing) ---
+
+    /** Minimal Responses payload for xAI: no OpenAI service tiers, web search or stored reasoning. */
+    internal fun buildXaiRequestPayload(
+        model: String,
+        stream: Boolean,
+        systemInstruction: String?,
+        input: JsonArray,
+    ): JsonObject = buildJsonObject {
+        put(JSON_MODEL_KEY, model)
+        put(JSON_INPUT_KEY, input)
+        put(JSON_STORE_KEY, false)
+        if (stream) put(JSON_STREAM_KEY, true)
+        if (!systemInstruction.isNullOrBlank()) put(JSON_INSTRUCTIONS_KEY, systemInstruction)
+    }
+
+    private suspend fun callXaiApi(
+        prompt: String,
+        model: String,
+        apiKey: String,
+        systemInstruction: String?,
+        conversationHistory: List<ModelChatMessage>,
+    ): OpenAiGenerationResult {
+        require(apiKey.isNotBlank()) { "xAI API key is required" }
+        val input = buildOpenAiResponseInput(
+            prompt = prompt,
+            conversationHistory = conversationHistory,
+            systemInstruction = systemInstruction,
+            modelName = model,
+            provider = AiProvider.XAI,
+        )
+        val payload = buildXaiRequestPayload(model, stream = false, systemInstruction, input)
+        val request = Request.Builder()
+            .url(XAI_RESPONSES_API_URL)
+            .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
+            .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+            .build()
+        val parsed = json.parseToJsonElement(
+            executeCancellableJson(request, "Empty response from xAI server", client = xaiHttpClient)
+        ).jsonObject
+        return OpenAiGenerationResult(
+            text = extractOpenAiResponseText(parsed)
+                ?: "Received empty message content from xAI.",
+            replayState = null,
+            usage = extractOpenAiUsage(parsed),
+        )
+    }
+
+    private suspend fun callXaiStreamApi(
+        prompt: String,
+        model: String,
+        apiKey: String,
+        systemInstruction: String?,
+        conversationHistory: List<ModelChatMessage>,
+        onTextDelta: (String) -> Unit,
+    ): OpenAiGenerationResult {
+        require(apiKey.isNotBlank()) { "xAI API key is required" }
+        val input = buildOpenAiResponseInput(
+            prompt = prompt,
+            conversationHistory = conversationHistory,
+            systemInstruction = systemInstruction,
+            modelName = model,
+            provider = AiProvider.XAI,
+        )
+        val payload = buildXaiRequestPayload(model, stream = true, systemInstruction, input)
+        val request = Request.Builder()
+            .url(XAI_RESPONSES_API_URL)
+            .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
+            .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
+            .build()
+        var usage: ProviderUsage? = null
+        val text = executeSse(
+            request = request,
+            extractText = ::extractOpenAiStreamText,
+            isComplete = ::isOpenAiStreamComplete,
+            onTextDelta = onTextDelta,
+            client = streamingHttpClient,
+            onEvent = { event -> usage = mergeProviderUsage(usage, extractOpenAiCompletedUsage(event)) },
+        )
+        return OpenAiGenerationResult(
+            text = text.ifEmpty { "Received empty message content from xAI." },
+            replayState = null,
+            usage = usage,
+        )
+    }
+
     /** Namespaced client function tools run on Android using the existing consent and receipt boundary. */
     private suspend fun callOpenAiPlanToolApi(
         prompt: String,
@@ -3719,6 +3832,10 @@ class AiChatService(
 
             AiProvider.VERCEL -> {
                 "**Vercel AI Gateway ($model)**: Gateway simulation for '$prompt'. Add a Vercel AI Gateway key to use the live model catalog while keeping gateway traffic outside the default multi-provider compare."
+            }
+
+            AiProvider.XAI -> {
+                "**xAI Grok ($model)**: Simulation for '$prompt'. Add an xAI API key to use the live Responses API and model catalog."
             }
 
             AiProvider.CUSTOM -> {

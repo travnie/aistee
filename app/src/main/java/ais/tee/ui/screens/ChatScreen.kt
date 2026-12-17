@@ -868,6 +868,7 @@ private fun NativeChatDetailPane(
                                             uiState.apiKeyConfig.kimiKey.isNotBlank() ||
                                             uiState.apiKeyConfig.mistralKey.isNotBlank() ||
                                             uiState.apiKeyConfig.openRouterKey.isNotBlank() ||
+                                            uiState.apiKeyConfig.xaiKey.isNotBlank() ||
                                             uiState.apiKeyConfig.aiHubMixKey.isNotBlank() ||
                                             uiState.apiKeyConfig.vercelAiGatewayKey.isNotBlank() ||
                                             uiState.apiKeyConfig.customEndpointUrl.isNotBlank()
@@ -1433,6 +1434,7 @@ private fun NativeChatDetailPane(
                                     AiProvider.OPENROUTER -> "Ask a free OpenRouter model..."
                                     AiProvider.AIHUBMIX -> "Ask a free AIHubMix model..."
                                     AiProvider.VERCEL -> "Ask via Vercel AI Gateway..."
+                                    AiProvider.XAI -> "Ask xAI Grok..."
                                     AiProvider.CUSTOM -> "Ask your custom endpoint..."
                                 }
                                 Text(
@@ -1720,10 +1722,10 @@ private fun NativeChatDetailPane(
         ApiKeySettingsDialog(
             currentKeys = uiState.apiKeyConfig,
             onDismiss = { viewModel.setShowApiKeyDialog(false) },
-            onSave = { gemini, openAi, claude, deepseek, kimi, mistral, openRouter, aiHubMix, vercel,
+            onSave = { gemini, openAi, claude, deepseek, kimi, mistral, openRouter, aiHubMix, vercel, xai,
                 customUrl, customKey, customModel ->
                 viewModel.saveApiKeys(
-                    gemini, openAi, claude, deepseek, kimi, openRouter, aiHubMix, vercel,
+                    gemini, openAi, claude, deepseek, kimi, openRouter, aiHubMix, vercel, xai,
                     customUrl, customKey, customModel, mistralKey = mistral,
                 )
             },
@@ -2449,6 +2451,7 @@ fun ApiKeySettingsDialog(
         openRouter: String,
         aiHubMix: String,
         vercel: String,
+        xai: String,
         customEndpointUrl: String,
         customEndpointKey: String,
         customEndpointModel: String,
@@ -2463,6 +2466,7 @@ fun ApiKeySettingsDialog(
     var openRouterKey by remember { mutableStateOf(currentKeys.openRouterKey) }
     var aiHubMixKey by remember { mutableStateOf(currentKeys.aiHubMixKey) }
     var vercelAiGatewayKey by remember { mutableStateOf(currentKeys.vercelAiGatewayKey) }
+    var xaiKey by remember { mutableStateOf(currentKeys.xaiKey) }
     var customEndpointUrl by remember { mutableStateOf(currentKeys.customEndpointUrl) }
     var customEndpointKey by remember { mutableStateOf(currentKeys.customEndpointKey) }
     var customEndpointModel by remember { mutableStateOf(currentKeys.customEndpointModel) }
@@ -2632,6 +2636,21 @@ fun ApiKeySettingsDialog(
                         .testTag("input_vercel_ai_gateway_key"),
                 )
 
+                OutlinedTextField(
+                    value = xaiKey,
+                    onValueChange = { xaiKey = it },
+                    label = { Text("xAI API Key (Grok)") },
+                    placeholder = { Text("xai-...") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    leadingIcon = {
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFF111827))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_xai_api_key"),
+                )
+
                 Text(
                     text = "Custom OpenAI-compatible endpoint. HTTPS only; for a local server " +
                         "(Ollama, LM Studio, llama.cpp) put it behind an HTTPS tunnel or proxy.",
@@ -2692,7 +2711,7 @@ fun ApiKeySettingsDialog(
                     onSave(
                         geminiKey, openAiKey, claudeKey, deepseekKey, kimiKey, mistralKey,
                         openRouterKey, aiHubMixKey,
-                        vercelAiGatewayKey, customEndpointUrl, customEndpointKey, customEndpointModel,
+                        vercelAiGatewayKey, xaiKey, customEndpointUrl, customEndpointKey, customEndpointModel,
                     )
                 },
                 enabled = customEndpointUrlIsValid,
@@ -2727,6 +2746,7 @@ fun getProviderColor(provider: AiProvider): Color {
         AiProvider.OPENROUTER -> Color(0xFF6366F1)
         AiProvider.AIHUBMIX -> Color(0xFF14B8A6)
         AiProvider.VERCEL -> Color(0xFF334155)
+        AiProvider.XAI -> Color(0xFF111827)
         AiProvider.CUSTOM -> Color(0xFF0F766E)
         AiProvider.ALL -> Color(0xFF8B5CF6)
     }
