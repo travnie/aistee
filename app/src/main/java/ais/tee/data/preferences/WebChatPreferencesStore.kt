@@ -125,6 +125,8 @@ internal class WebChatPreferencesStore(context: Context) {
 
     fun saveDiagnosticLogEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(DIAGNOSTIC_LOG_ENABLED_KEY, enabled).apply()
+    }
+
     /** Plaintext portable snapshot of Aistee-owned Web chat settings. Caller must disclose scope. */
     fun exportSettingsArchive(): String {
         val layout = loadProviderLayout()
