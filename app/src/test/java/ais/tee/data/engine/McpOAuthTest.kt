@@ -276,7 +276,48 @@ class McpOAuthTest {
         assertEquals(3, requests.get())
     }
 
-    private fun response(request: Request, json: String) = Response.Builder().request(request)
-        .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+    @Test fun tokenResponseCapturesOptionalRefreshTokenAndRejectsUnsafeOnes() {
+        val endpoint = MCP_RESOURCE.toHttpUrl()
+        val withRefresh = requireNotNull(McpOAuthGrant.fromResponse(endpoint,
+            """{"access_token":"example-access-token","token_type":"Bearer","expires_in":120,"refresh_token":"refresh-value-123"}""", 0L))
+        assertEquals("refresh-value-123", withRefresh.refreshToken)
+        assertNull(requireNotNull(McpOAuthGrant.fromResponse(endpoint, TOKEN_RESPONSE, 0L)).refreshToken)
+        assertNull(McpOAuthGrant.fromResponse(endpoint,
+            """{"access_token":"example-access-token","token_type":"Bearer","expires_in":120,"refresh_token":"bad\nvalue"}""", 0L))
+    }
+
+    @Test fun refreshDistinguishesInvalidGrantFromTransientFailure() = runBlocking {
+        val tokenEndpoint = "https://auth.example.org/token".toHttpUrl()
+        val resource = MCP_RESOURCE.toHttpUrl()
+        val invalidGrant = McpOAuthTokenExchange(OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), 400, """{"error":"invalid_grant"}""")
+        }.build(), clock = System::nanoTime)
+        assertEquals(McpOAuthResult.InvalidGrant,
+            invalidGrant.refreshGrant(tokenEndpoint, "client-1", "refresh-secret", resource))
+        val serverError = McpOAuthTokenExchange(OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), 500, "oops")
+        }.build(), clock = System::nanoTime)
+        assertEquals(McpOAuthResult.Failed,
+            serverError.refreshGrant(tokenEndpoint, "client-1", "refresh-secret", resource))
+    }
+
+    @Test fun refreshRequestUsesRefreshGrantTypeAndKeepsSecretsInTheBody() {
+        val tokenEndpoint = "https://auth.example.org/token".toHttpUrl()
+        val resource = MCP_RESOURCE.toHttpUrl()
+        val request = McpOAuthTokenExchange.buildRefreshRequest(tokenEndpoint, "client-1", "refresh-secret", resource)
+        assertEquals(tokenEndpoint, request.url)
+        assertEquals("POST", request.method)
+        assertFalse(request.url.toString().contains("refresh-secret"))
+        val body = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+        assertTrue(body.contains("grant_type=refresh_token"))
+        assertTrue(body.contains("client_id=client-1"))
+        assertTrue(body.contains("refresh_token=refresh-secret"))
+        assertTrue(body.contains("resource=" + java.net.URLEncoder.encode(resource.toString(), "UTF-8")))
+    }
+
+    private fun response(request: Request, json: String) = response(request, 200, json)
+
+    private fun response(request: Request, code: Int, json: String) = Response.Builder().request(request)
+        .protocol(Protocol.HTTP_1_1).code(code).message("OK")
         .body(json.toResponseBody("application/json".toMediaType())).build()
 }

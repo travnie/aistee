@@ -30,8 +30,9 @@ internal class McpOAuthPending private constructor(
     internal val resource: HttpUrl,
     private val resourceIdentifier: String,
     private val issuer: String,
-    private val tokenEndpoint: HttpUrl,
-    private val clientId: String,
+    /** Public token endpoint and public client id; needed to redeem a refresh grant later. */
+    internal val tokenEndpoint: HttpUrl,
+    internal val clientId: String,
     private val state: String,
     private val verifier: String,
 ) {
