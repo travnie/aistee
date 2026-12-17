@@ -162,7 +162,6 @@ private const val OPENAI_REASONING_ENCRYPTED_CONTENT = "reasoning.encrypted_cont
 private const val OPENAI_RESPONSES_API_URL = "https://api.openai.com/v1/responses"
 private const val OPENAI_MODELS_API_URL = "https://api.openai.com/v1/models"
 private const val XAI_RESPONSES_API_URL = "https://api.x.ai/v1/responses"
-private const val XAI_MODELS_API_URL = "https://api.x.ai/v1/models"
 private const val OPENAI_REPLAY_SCOPE_KEY = "scope"
 private const val OPENAI_REPLAY_ITEMS_KEY = "items"
 private const val CHATGPT_PLAN_REPLAY_SCOPE_PREFIX = "chatgpt_plan:"
@@ -326,6 +325,7 @@ class AiChatService(
 
     /** Buffered xAI Responses calls can run long; do not cut them at the default 60 s read timeout. */
     private val xaiHttpClient: OkHttpClient = httpClient.newBuilder()
+        .callTimeout(XAI_BUFFERED_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .readTimeout(XAI_BUFFERED_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
     // Bound total Mistral request time without cutting off long quiet periods during reasoning.
@@ -1607,11 +1607,12 @@ class AiChatService(
         systemInstruction: String? = null,
         modelName: String? = null,
         replayScope: String? = null,
+        provider: AiProvider = AiProvider.CHATGPT,
     ): JsonArray = buildJsonArray {
         buildBoundedProviderTextTurns(
             prompt = prompt,
             conversationHistory = conversationHistory,
-            provider = AiProvider.CHATGPT,
+            provider = provider,
             systemInstruction = systemInstruction,
             replayStateModelName = modelName,
             replayStateValidator = { state -> parseOpenAiReplayState(state, replayScope).isNotEmpty() }
@@ -2962,6 +2963,7 @@ class AiChatService(
             conversationHistory = conversationHistory,
             systemInstruction = systemInstruction,
             modelName = model,
+            provider = AiProvider.XAI,
         )
         val payload = buildXaiRequestPayload(model, stream = false, systemInstruction, input)
         val request = Request.Builder()
@@ -2995,6 +2997,7 @@ class AiChatService(
             conversationHistory = conversationHistory,
             systemInstruction = systemInstruction,
             modelName = model,
+            provider = AiProvider.XAI,
         )
         val payload = buildXaiRequestPayload(model, stream = true, systemInstruction, input)
         val request = Request.Builder()

@@ -530,6 +530,8 @@ fun gatewayModelOptions(
         )
         // The user's own endpoint: no price data, every listed model is theirs to pick.
         AiProvider.CUSTOM -> textModels.sortedBy { it.id.trim() }
+        // xAI's /v1/models returns bare ids without gateway pricing; every text model is eligible.
+        AiProvider.XAI -> textModels.sortedBy { it.id.trim() }
         else -> textModels.filter { entry ->
             entry.inputPriceUsd == 0.0 && entry.outputPriceUsd == 0.0
         }
