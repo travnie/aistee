@@ -105,6 +105,60 @@ class OpenAiCompatibleProtocolTest {
     }
 
     @Test
+    fun deepSeekLegacyAliasesMapToV4FlashWithImpliedEffort() {
+        val messages = buildJsonArray { }
+        val chat = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.DEEPSEEK, "deepseek-chat", messages, stream = false
+        )
+        assertEquals("deepseek-v4-flash", chat.getValue("model").jsonPrimitive.content)
+        assertEquals("none", chat.getValue("reasoning_effort").jsonPrimitive.content)
+
+        val reasoner = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.DEEPSEEK, "deepseek-reasoner", messages, stream = true
+        )
+        assertEquals("deepseek-v4-flash", reasoner.getValue("model").jsonPrimitive.content)
+        assertEquals("high", reasoner.getValue("reasoning_effort").jsonPrimitive.content)
+
+        assertEquals("deepseek-v4-flash", OpenAiCompatibleProtocol.deepSeekCanonicalModel("deepseek-chat"))
+        assertEquals("deepseek-v4-pro", OpenAiCompatibleProtocol.deepSeekCanonicalModel("deepseek-v4-pro"))
+        assertTrue(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("deepseek-reasoner"))
+        assertFalse(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("gpt-5"))
+        assertFalse(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("deepseek-v4-"))
+    }
+
+    @Test
+    fun deepSeekV4ModelsAcceptExplicitReasoningEffortOnly() {
+        val messages = buildJsonArray { }
+        val low = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.DEEPSEEK, "deepseek-v4-pro", messages, stream = false, reasoningEffort = "low"
+        )
+        assertEquals("low", low.getValue("reasoning_effort").jsonPrimitive.content)
+
+        val v4Flash = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.DEEPSEEK, "deepseek-v4-flash", messages, stream = false
+        )
+        assertFalse("reasoning_effort" in v4Flash)
+
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            OpenAiCompatibleProtocol.buildRequestPayload(
+                AiProvider.DEEPSEEK, "deepseek-v4-flash", messages, stream = false, reasoningEffort = "ultra"
+            )
+        }
+        // An explicit empty effort must not fall back to the legacy alias default.
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            OpenAiCompatibleProtocol.buildRequestPayload(
+                AiProvider.DEEPSEEK, "deepseek-chat", messages, stream = false, reasoningEffort = ""
+            )
+        }
+        // Other providers never receive reasoning_effort.
+        val kimi = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.KIMI, "kimi-k2.6", messages, stream = false, reasoningEffort = "high"
+        )
+        assertFalse("reasoning_effort" in kimi)
+        assertEquals("kimi-k2.6", kimi.getValue("model").jsonPrimitive.content)
+    }
+
+    @Test
     fun decodesCompatibleStreamingMetadata() {
         val event = buildJsonObject {
             put("model", "anthropic/claude-sonnet-5")

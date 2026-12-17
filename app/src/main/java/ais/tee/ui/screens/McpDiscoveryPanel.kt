@@ -34,6 +34,7 @@ import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallFailure
 import ais.tee.share.copyPlainTextToClipboard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -279,7 +280,27 @@ internal fun McpDiscoveryPanel(
                     }
                 }
                 is McpDiscoveryOutcome.AuthorizationRequired -> item {
-                    McpAuthorizationControls(state, response.challenge, scope, authInspector, signIn)
+                    McpAuthorizationControls(state, response.challenge, scope, authInspector, signIn,
+                        onGrantConnected = { grant ->
+                            // Store the optional refresh grant on the matching saved server,
+                            // encrypted at rest; the bearer token itself is never persisted.
+                            val refresh = grant.refreshToken ?: return@McpAuthorizationControls
+                            scope.launch(Dispatchers.IO) {
+                                val endpoint = validatedMcpEndpoint(response.challenge.endpoint) ?: return@launch
+                                val server = store.load().servers.firstOrNull { saved ->
+                                    validatedMcpEndpoint(saved.endpoint) == endpoint
+                                } ?: return@launch
+                                val stored = store.saveOAuthGrant(
+                                    id = server.id,
+                                    endpoint = server.endpoint,
+                                    refreshToken = refresh,
+                                    tokenEndpoint = grant.tokenEndpoint,
+                                    clientId = grant.clientId,
+                                )
+                                if (!stored) store.clearOAuthGrant(server.id)
+                                state.savedServers.reload(store)
+                            }
+                        })
                 }
                 is McpDiscoveryOutcome.Failure -> item {
                     Text(

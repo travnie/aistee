@@ -25,6 +25,27 @@ data class OpenAiCompatibleProviderConfig(
 )
 
 object OpenAiCompatibleProtocol {
+    /**
+     * Legacy DeepSeek API model names, retired 2026-07-24: they route to V4 Flash,
+     * `deepseek-chat` in non-thinking mode and `deepseek-reasoner` in thinking mode.
+     * The implied [reasoning_effort] is applied unless the caller sets one explicitly.
+     */
+    val deepSeekLegacyAliases: Map<String, String> = mapOf(
+        "deepseek-chat" to "none",
+        "deepseek-reasoner" to "high",
+    )
+
+    val deepSeekReasoningEfforts: List<String> = listOf("none", "low", "high", "max")
+
+    /** Canonical V4 model id for a requested DeepSeek model; unknown ids pass through. */
+    fun deepSeekCanonicalModel(model: String): String =
+        if (model in deepSeekLegacyAliases) "deepseek-v4-flash" else model
+
+    /** Documented thinking effort is supported on the V4 family and the legacy aliases. */
+    fun deepSeekSupportsReasoningEffort(model: String): Boolean =
+        (model.startsWith("deepseek-v4-") && model.length > "deepseek-v4-".length) ||
+            model in deepSeekLegacyAliases
+
     private val providerConfigs = mapOf(
         AiProvider.DEEPSEEK to OpenAiCompatibleProviderConfig(
             endpointUrl = "https://api.deepseek.com/chat/completions"
@@ -105,9 +126,24 @@ object OpenAiCompatibleProtocol {
         provider: AiProvider,
         model: String,
         messages: JsonArray,
-        stream: Boolean
+        stream: Boolean,
+        reasoningEffort: String? = null,
     ): JsonObject = buildJsonObject {
-        put("model", model)
+        if (provider == AiProvider.DEEPSEEK) {
+            put("model", deepSeekCanonicalModel(model))
+            val effort = if (reasoningEffort != null) reasoningEffort else deepSeekLegacyAliases[model]
+            if (effort != null) {
+                require(effort in deepSeekReasoningEfforts) {
+                    "Invalid reasoning_effort '$effort'. Must be one of: ${deepSeekReasoningEfforts.joinToString()}"
+                }
+                require(deepSeekSupportsReasoningEffort(model)) {
+                    "Model $model does not support reasoning_effort (only the DeepSeek V4 family and legacy aliases)."
+                }
+                put("reasoning_effort", effort)
+            }
+        } else {
+            put("model", model)
+        }
         put("messages", messages)
         if (stream) put("stream", true)
         if (provider == AiProvider.OPENROUTER) {

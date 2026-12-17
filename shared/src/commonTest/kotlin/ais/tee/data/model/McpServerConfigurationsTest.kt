@@ -36,6 +36,35 @@ class McpServerConfigurationsTest {
         assertEquals(listOf(changed, second), McpServerConfigurations.replace(listOf(first, second), changed))
         assertFalse(McpServerConfigurations.validArchive(listOf(first, second.copy(label = "work"))))
     }
+
+    @Test
+    fun oauthGrantFieldsAreBoundedAndPreservedOnUpdate() {
+        val base = McpServerConfiguration("id-1", "Work", "https://tools.example.org/mcp")
+        assertTrue(McpServerConfigurations.validArchive(listOf(base)))
+        val granted = base.copy(
+            refreshToken = "r".repeat(100), tokenEndpoint = "https://auth.example.org/token", clientId = "client-1"
+        )
+        assertTrue(McpServerConfigurations.validArchive(listOf(granted)))
+        assertFalse(McpServerConfigurations.validArchive(listOf(granted.copy(refreshToken = "x\ny"))))
+        assertFalse(McpServerConfigurations.validArchive(listOf(granted.copy(tokenEndpoint = "http://insecure.example.org"))))
+        assertFalse(McpServerConfigurations.validArchive(listOf(granted.copy(clientId = "a b"))))
+        assertFalse(McpServerConfigurations.validArchive(listOf(granted.copy(refreshToken = "r".repeat(8_193)))))
+
+        val updated = McpServerConfigurations.upsert(
+            listOf(granted), granted.id, "Renamed", granted.endpoint, createId = { "new" }
+        ) as McpServerSaveResult.Saved
+        assertEquals(granted.refreshToken, updated.server.refreshToken)
+        assertEquals(granted.tokenEndpoint, updated.server.tokenEndpoint)
+        assertEquals(granted.clientId, updated.server.clientId)
+
+        // Changing the endpoint drops the OAuth binding; it belongs to the old endpoint.
+        val moved = McpServerConfigurations.upsert(
+            listOf(granted), granted.id, "Renamed", OTHER_ENDPOINT, createId = { "new" }
+        ) as McpServerSaveResult.Saved
+        assertEquals("", moved.server.refreshToken)
+        assertEquals("", moved.server.tokenEndpoint)
+        assertEquals("", moved.server.clientId)
+    }
 }
 
 private const val FIRST_ID = "first"
