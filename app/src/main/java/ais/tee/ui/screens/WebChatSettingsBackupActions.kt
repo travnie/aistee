@@ -87,8 +87,9 @@ internal fun rememberWebChatSettingsBackupActions(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             transfer(uri, "Could not read Web chat settings backup") { source ->
-                val input = requireNotNull(context.contentResolver.openInputStream(source))
-                val raw = requireNotNull(readWebChatBookmarkBackup(input))
+                val raw = context.contentResolver.openInputStream(source).use { input ->
+                    requireNotNull(readWebChatBookmarkBackup(requireNotNull(input)))
+                }
                 when (val result = WebChatPreferencesStore(context).importSettingsArchive(raw)) {
                     is WebChatSettingsImportResult.Imported -> {
                         restored()

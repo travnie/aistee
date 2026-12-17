@@ -166,8 +166,15 @@ internal class WebChatPreferencesStore(context: Context) {
             editor.putString(PREFERRED_IDENTITY_METHOD_KEY, archive.preferredIdentityMethod)
         }
         val disabledTurnNavigation = mutableSetOf<String>()
+        // True snapshot replace: clear every per-provider key first so providers missing
+        // from the archive do not keep stale values.
+        WebAiService.entries.forEach { service ->
+            editor.remove(COMFORTABLE_WIDTH_PREFIX + service.id)
+                .remove(TRACKER_BLOCKING_PREFIX + service.id)
+                .remove(TEXT_ZOOM_PREFIX + service.id)
+        }
         archive.providers.forEach { provider ->
-            val id = WebAiService.entries.first { it.id == provider.provider }.id
+            val id = WebAiService.entries.first { it.id.equals(provider.provider, ignoreCase = true) }.id
             editor.putBoolean(COMFORTABLE_WIDTH_PREFIX + id, provider.comfortableWidth)
                 .putBoolean(TRACKER_BLOCKING_PREFIX + id, provider.trackerBlocking)
             if (provider.textZoom == null) {

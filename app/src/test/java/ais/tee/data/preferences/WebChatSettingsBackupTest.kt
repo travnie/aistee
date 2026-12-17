@@ -106,4 +106,16 @@ class WebChatSettingsBackupTest {
         val encoded = kotlinx.serialization.json.Json.encodeToString(valid)
         assertEquals(valid, validateSettingsArchive(encoded))
     }
+
+    @Test
+    fun importResolvesProviderIdsCaseInsensitivelyAndReplacesMissingProviders() {
+        store.saveComfortableWidth(WebAiService.GEMINI, true)
+        val raw = """{"version":1,"favorites":[],"hidden":[],"order":[],
+            "providers":[{"provider":"CLAUDE","comfortableWidth":true,"trackerBlocking":false,"textZoom":null,"turnNavigationDisabled":false}]}"""
+        val result = store.importSettingsArchive(raw)
+        assertEquals(WebChatSettingsImportResult.Imported(providers = 1), result)
+        assertEquals(true, store.loadComfortableWidth(WebAiService.CLAUDE))
+        assertEquals(false, store.loadComfortableWidth(WebAiService.GEMINI))
+        assertNull(store.loadTextZoom(WebAiService.GEMINI))
+    }
 }

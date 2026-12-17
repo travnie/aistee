@@ -263,8 +263,10 @@ internal fun WebChatScreen(
         WebChatPreferencesStore(context.applicationContext)
     }
     val recentWebServices = remember(selectedService) { webPreferences.loadRecentWebServices() }
-    var preferredIdentityMethod by remember { mutableStateOf(webPreferences.loadPreferredIdentityMethod()) }
     var webSettingsRevision by remember { mutableIntStateOf(0) }
+    var preferredIdentityMethod by remember(webSettingsRevision) {
+        mutableStateOf(webPreferences.loadPreferredIdentityMethod())
+    }
     var comfortableWidth by remember(selectedService, webSettingsRevision) {
         mutableStateOf(webPreferences.loadComfortableWidth(selectedService))
     }
