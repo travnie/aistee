@@ -1388,6 +1388,7 @@ internal fun WebChatScreen(
                                 comfortableWidth = enabled
                             },
                             webTextZoom = webTextZoom,
+                            webSettingsRevision = webSettingsRevision,
                             onTextZoomChanged = { percent ->
                                 webPreferences.saveTextZoom(selectedService, percent)
                                 webTextZoom = percent
@@ -2157,6 +2158,7 @@ private fun WebChatToolbar(
     comfortableWidth: Boolean,
     onToggleComfortableWidth: () -> Unit,
     webTextZoom: Int?,
+    webSettingsRevision: Int,
     onTextZoomChanged: (Int?) -> Unit,
     trackerBlockingEnabled: Boolean,
     onTrackerBlockingChanged: (Boolean) -> Unit,
