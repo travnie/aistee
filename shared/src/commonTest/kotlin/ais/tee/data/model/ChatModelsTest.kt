@@ -163,7 +163,8 @@ class ChatModelsTest {
                 AiProvider.CHATGPT,
                 AiProvider.GEMINI,
                 AiProvider.DEEPSEEK,
-                AiProvider.KIMI
+                AiProvider.KIMI,
+                AiProvider.XAI
             ),
             AiProvider.concreteProviders.toSet()
         )
