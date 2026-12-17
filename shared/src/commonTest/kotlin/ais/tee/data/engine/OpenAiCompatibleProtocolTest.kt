@@ -123,6 +123,7 @@ class OpenAiCompatibleProtocolTest {
         assertEquals("deepseek-v4-pro", OpenAiCompatibleProtocol.deepSeekCanonicalModel("deepseek-v4-pro"))
         assertTrue(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("deepseek-reasoner"))
         assertFalse(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("gpt-5"))
+        assertFalse(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("deepseek-v4-"))
     }
 
     @Test
@@ -141,6 +142,12 @@ class OpenAiCompatibleProtocolTest {
         kotlin.test.assertFailsWith<IllegalArgumentException> {
             OpenAiCompatibleProtocol.buildRequestPayload(
                 AiProvider.DEEPSEEK, "deepseek-v4-flash", messages, stream = false, reasoningEffort = "ultra"
+            )
+        }
+        // An explicit empty effort must not fall back to the legacy alias default.
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            OpenAiCompatibleProtocol.buildRequestPayload(
+                AiProvider.DEEPSEEK, "deepseek-chat", messages, stream = false, reasoningEffort = ""
             )
         }
         // Other providers never receive reasoning_effort.

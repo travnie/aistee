@@ -43,7 +43,8 @@ object OpenAiCompatibleProtocol {
 
     /** Documented thinking effort is supported on the V4 family and the legacy aliases. */
     fun deepSeekSupportsReasoningEffort(model: String): Boolean =
-        model.startsWith("deepseek-v4-") || model in deepSeekLegacyAliases
+        (model.startsWith("deepseek-v4-") && model.length > "deepseek-v4-".length) ||
+            model in deepSeekLegacyAliases
 
     private val providerConfigs = mapOf(
         AiProvider.DEEPSEEK to OpenAiCompatibleProviderConfig(
@@ -124,10 +125,13 @@ object OpenAiCompatibleProtocol {
     ): JsonObject = buildJsonObject {
         if (provider == AiProvider.DEEPSEEK) {
             put("model", deepSeekCanonicalModel(model))
-            val effort = reasoningEffort ?: deepSeekLegacyAliases[model]
+            val effort = if (reasoningEffort != null) reasoningEffort else deepSeekLegacyAliases[model]
             if (effort != null) {
-                require(effort in deepSeekReasoningEfforts && deepSeekSupportsReasoningEffort(model)) {
-                    "Unsupported DeepSeek reasoning_effort for model $model."
+                require(effort in deepSeekReasoningEfforts) {
+                    "Invalid reasoning_effort '$effort'. Must be one of: ${deepSeekReasoningEfforts.joinToString()}"
+                }
+                require(deepSeekSupportsReasoningEffort(model)) {
+                    "Model $model does not support reasoning_effort (only the DeepSeek V4 family and legacy aliases)."
                 }
                 put("reasoning_effort", effort)
             }
