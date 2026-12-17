@@ -189,6 +189,7 @@ private const val CLAUDE_METADATA_TIMEOUT_SECONDS = 2L
 private const val CLAUDE_ALIAS_CACHE_TTL_MILLIS = 5 * 60 * 1000L
 private const val CLAUDE_METADATA_FAILURE_TTL_MILLIS = 30 * 1000L
 private const val OPENAI_FLEX_TIMEOUT_MINUTES = 15L
+private const val XAI_BUFFERED_TIMEOUT_MINUTES = 15L
 
 internal data class OpenAiBackgroundResponseSnapshot(
     val remoteId: String,
@@ -321,6 +322,11 @@ class AiChatService(
 
     private val streamingHttpClient: OkHttpClient = httpClient.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    /** Buffered xAI Responses calls can run long; do not cut them at the default 60 s read timeout. */
+    private val xaiHttpClient: OkHttpClient = httpClient.newBuilder()
+        .readTimeout(XAI_BUFFERED_TIMEOUT_MINUTES, TimeUnit.MINUTES)
         .build()
     // Bound total Mistral request time without cutting off long quiet periods during reasoning.
     private val mistralStreamingHttpClient: OkHttpClient =
@@ -2965,7 +2971,7 @@ class AiChatService(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
         val parsed = json.parseToJsonElement(
-            executeCancellableJson(request, "Empty response from xAI server", client = httpClient)
+            executeCancellableJson(request, "Empty response from xAI server", client = xaiHttpClient)
         ).jsonObject
         return OpenAiGenerationResult(
             text = extractOpenAiResponseText(parsed)
