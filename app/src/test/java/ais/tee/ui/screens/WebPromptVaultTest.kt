@@ -10,6 +10,7 @@ import ais.tee.data.security.TextFindingSeverity
 import ais.tee.data.security.TextInspectionResult
 import ais.tee.data.security.TextInspector
 import ais.tee.data.security.TextSafetyFinding
+import ais.tee.ui.viewmodel.StudioViewModel
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -135,6 +136,26 @@ class WebPromptVaultTest {
         assertEquals(
             "Exported 5 prompts as JSON. 2 unreadable or non-portable left out.",
             promptBackupExportMessage(5, 2),
+        )
+    }
+
+    @Test
+    fun externalVaultMessagesReportFolderMappingAndDroppedTags() {
+        val summary = StudioViewModel.ExternalVaultImportSummary(
+            result = PromptImportResult(4, 1, complete = true),
+            foldersMapped = 2,
+            projectsCreated = 1,
+            tagsDropped = 3,
+            dropped = 1,
+        )
+        assertEquals(
+            "Imported 4 prompts from external prompt list into Project Library Inbox, 1 already saved, 1 rejected. 2 folders mapped to projects, 1 created; 3 tags dropped (no local tag store).",
+            externalVaultImportMessage(summary, "external prompt list", DEFAULT_PROJECT_ID),
+        )
+        val plain = summary.copy(foldersMapped = 0, tagsDropped = 0, dropped = 0)
+        assertEquals(
+            "Imported 4 prompts from external prompt list into Project Library Inbox, 1 already saved.",
+            externalVaultImportMessage(plain, "external prompt list", DEFAULT_PROJECT_ID),
         )
     }
 
