@@ -286,6 +286,21 @@ class McpOAuthTest {
             """{"access_token":"example-access-token","token_type":"Bearer","expires_in":120,"refresh_token":"bad\nvalue"}""", 0L))
     }
 
+    @Test fun refreshDistinguishesInvalidGrantFromTransientFailure() = runBlocking {
+        val tokenEndpoint = "https://auth.example.org/token".toHttpUrl()
+        val resource = MCP_RESOURCE.toHttpUrl()
+        val invalidGrant = McpOAuthTokenExchange(OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), 400, """{"error":"invalid_grant"}""")
+        }.build(), clock = System::nanoTime)
+        assertEquals(McpOAuthResult.InvalidGrant,
+            invalidGrant.refreshGrant(tokenEndpoint, "client-1", "refresh-secret", resource))
+        val serverError = McpOAuthTokenExchange(OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), 500, "oops")
+        }.build(), clock = System::nanoTime)
+        assertEquals(McpOAuthResult.Failed,
+            serverError.refreshGrant(tokenEndpoint, "client-1", "refresh-secret", resource))
+    }
+
     @Test fun refreshRequestUsesRefreshGrantTypeAndKeepsSecretsInTheBody() {
         val tokenEndpoint = "https://auth.example.org/token".toHttpUrl()
         val resource = MCP_RESOURCE.toHttpUrl()
@@ -300,7 +315,9 @@ class McpOAuthTest {
         assertTrue(body.contains("resource=" + java.net.URLEncoder.encode(resource.toString(), "UTF-8")))
     }
 
-    private fun response(request: Request, json: String) = Response.Builder().request(request)
-        .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+    private fun response(request: Request, json: String) = response(request, 200, json)
+
+    private fun response(request: Request, code: Int, json: String) = Response.Builder().request(request)
+        .protocol(Protocol.HTTP_1_1).code(code).message("OK")
         .body(json.toResponseBody("application/json".toMediaType())).build()
 }

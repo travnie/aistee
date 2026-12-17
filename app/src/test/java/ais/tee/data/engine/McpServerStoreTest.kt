@@ -127,7 +127,7 @@ class McpServerStoreTest {
 
     @Test fun oauthGrantRoundTripsEncryptedAndClearsOnInvalidGrant() {
         val server = saved()
-        assertTrue(store.saveOAuthGrant(server.id, "refresh-token-value", "https://auth.example.org/token", "client-1"))
+        assertTrue(store.saveOAuthGrant(server.id, endpoint, "refresh-token-value", "https://auth.example.org/token", "client-1"))
         val stored = store.load().servers.single()
         assertEquals("refresh-token-value", stored.refreshToken)
         assertEquals("https://auth.example.org/token", stored.tokenEndpoint)
@@ -145,10 +145,14 @@ class McpServerStoreTest {
         assertEquals("", cleared.clientId)
 
         // Invalid values are rejected without touching the stored record.
-        assertTrue(store.saveOAuthGrant(server.id, "ok-token", "https://auth.example.org/token", "client-1"))
-        assertFalse(store.saveOAuthGrant(server.id, "bad\ncontrol", "https://auth.example.org/token", "client-1"))
-        assertFalse(store.saveOAuthGrant(server.id, "ok", "http://insecure.example.org/token", "client-1"))
+        assertTrue(store.saveOAuthGrant(server.id, endpoint, "ok-token", "https://auth.example.org/token", "client-1"))
+        assertFalse(store.saveOAuthGrant(server.id, endpoint, "bad\ncontrol", "https://auth.example.org/token", "client-1"))
+        assertFalse(store.saveOAuthGrant(server.id, endpoint, "ok", "http://insecure.example.org/token", "client-1"))
         assertEquals("ok-token", store.load().servers.single().refreshToken)
-        assertFalse(store.saveOAuthGrant("missing", "t", "https://a.example.org", "c"))
+        assertFalse(store.saveOAuthGrant("missing", endpoint, "t", "https://a.example.org", "c"))
+        // A refreshed grant is never bound to a record whose endpoint changed meanwhile.
+        assertFalse(store.saveOAuthGrant(server.id, "https://changed.example.org/mcp",
+            "other", "https://auth.example.org/token", "c"))
+        assertEquals("ok-token", store.load().servers.single().refreshToken)
     }
 }

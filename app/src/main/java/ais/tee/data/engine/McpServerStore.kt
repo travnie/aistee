@@ -49,11 +49,19 @@ internal class McpServerStore(private val persistence: McpServerPersistence) {
      * Persist the OAuth grant fields captured at explicit sign-in or refresh.
      * The store is encrypted and excluded from Android backup; secrets are never logged.
      */
-    fun saveOAuthGrant(id: String, refreshToken: String, tokenEndpoint: String, clientId: String): Boolean =
+    fun saveOAuthGrant(
+        id: String,
+        endpoint: String,
+        refreshToken: String,
+        tokenEndpoint: String,
+        clientId: String,
+    ): Boolean =
         synchronized(lock) {
             val snapshot = readSnapshot()
             if (!snapshot.readable) return@synchronized false
             val server = snapshot.servers.firstOrNull { it.id == id } ?: return@synchronized false
+            // Never bind a refreshed grant to a record whose endpoint changed meanwhile.
+            if (server.endpoint != endpoint) return@synchronized false
             if (!McpServerConfigurations.validRefreshToken(refreshToken) ||
                 !McpServerConfigurations.validTokenEndpoint(tokenEndpoint) ||
                 !McpServerConfigurations.validClientId(clientId)

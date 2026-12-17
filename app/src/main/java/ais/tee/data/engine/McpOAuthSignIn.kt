@@ -104,7 +104,12 @@ internal sealed interface McpOAuthResult {
     data object Denied : McpOAuthResult
     data object Failed : McpOAuthResult
     data object TimedOut : McpOAuthResult
+    /** Server rejected the refresh grant (HTTP 400 invalid_grant); the stored grant must be cleared. */
+    data object InvalidGrant : McpOAuthResult
 }
+
+/** Internal signal: token endpoint answered 400 with an invalid_grant error body. */
+private class InvalidGrantException : Exception()
 
 /** Isolated public-HTTPS token exchange. No redirect, retry, cookies, or persisted refresh token. */
 internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcpHttpClient(),
@@ -113,15 +118,19 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
         currentCoroutineContext().ensureActive()
         val request = pending.takeExchangeRequest(callbackUrl) ?: return McpOAuthResult.Failed
         val started = clock()
-        return withTimeoutOrNull(25_000L) {
-            val grant = requestGrant(request, pending.resource, started)
-            if (grant == null || grant.authorizationFor(pending.resource) == null) McpOAuthResult.Failed
-            else {
-                grant?.tokenEndpoint = pending.tokenEndpoint.toString()
-                grant?.clientId = pending.clientId
-                McpOAuthResult.Connected(grant)
-            }
-        } ?: McpOAuthResult.TimedOut
+        return try {
+            withTimeoutOrNull(25_000L) {
+                val grant = requestGrant(request, pending.resource, started)
+                if (grant == null || grant.authorizationFor(pending.resource) == null) McpOAuthResult.Failed
+                else {
+                    grant?.tokenEndpoint = pending.tokenEndpoint.toString()
+                    grant?.clientId = pending.clientId
+                    McpOAuthResult.Connected(grant)
+                }
+            } ?: McpOAuthResult.TimedOut
+        } catch (_: InvalidGrantException) {
+            McpOAuthResult.Failed
+        }
     }
 
     /**
@@ -138,15 +147,21 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
         currentCoroutineContext().ensureActive()
         val request = buildRefreshRequest(tokenEndpoint, clientId, refreshToken, resource)
         val started = clock()
-        return withTimeoutOrNull(25_000L) {
-            val grant = requestGrant(request, resource, started)
-            if (grant == null || grant.authorizationFor(resource) == null) McpOAuthResult.Failed
-            else {
-                grant.tokenEndpoint = tokenEndpoint.toString()
-                grant.clientId = clientId
-                McpOAuthResult.Connected(grant)
-            }
-        } ?: McpOAuthResult.TimedOut
+        return try {
+            withTimeoutOrNull(25_000L) {
+                val grant = requestGrant(request, resource, started)
+                if (grant == null || grant.authorizationFor(resource) == null) McpOAuthResult.Failed
+                else {
+                    grant.tokenEndpoint = tokenEndpoint.toString()
+                    grant.clientId = clientId
+                    McpOAuthResult.Connected(grant)
+                }
+            } ?: McpOAuthResult.TimedOut
+        } catch (_: InvalidGrantException) {
+            // Only a definitive invalid_grant clears the stored grant; transient
+            // network/parse failures stay McpOAuthResult.Failed and keep it.
+            McpOAuthResult.InvalidGrant
+        }
     }
 
     companion object {
@@ -181,9 +196,30 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                     }
 
                     override fun onResponse(call: Call, response: Response) {
+                        var invalidGrant = false
                         val grant = runCatching {
                             response.use {
-                                if (it.code != 200) return@use null
+                                if (it.code != 200) {
+                                    if (it.code == 400) {
+                                        val errorBody = it.body
+                                        if (errorBody != null) {
+                                            val stream = errorBody.byteStream()
+                                            val bytes = ByteArray(TOKEN_BYTES + 1)
+                                            var size = 0
+                                            while (size < bytes.size) {
+                                                val n = stream.read(bytes, size, bytes.size - size)
+                                                if (n == -1) break
+                                                size += n
+                                            }
+                                            val text = Charsets.UTF_8.newDecoder()
+                                                .onMalformedInput(CodingErrorAction.REPLACE)
+                                                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+                                                .decode(ByteBuffer.wrap(bytes, 0, size)).toString()
+                                            if (text.contains("invalid_grant")) invalidGrant = true
+                                        }
+                                    }
+                                    return@use null
+                                }
                                 val body = it.body ?: return@use null
                                 val mime = body.contentType() ?: return@use null
                                 if (mime.type != "application" || mime.subtype != "json") return@use null
@@ -203,7 +239,10 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                                 McpOAuthGrant.fromResponse(resource, text, started, clock)
                             }
                         }.getOrNull()
-                        if (continuation.isActive) continuation.resume(grant)
+                        if (continuation.isActive) {
+                            if (invalidGrant) continuation.resumeWithException(InvalidGrantException())
+                            else continuation.resume(grant)
+                        }
                     }
                 })
             } catch (cancelled: CancellationException) {

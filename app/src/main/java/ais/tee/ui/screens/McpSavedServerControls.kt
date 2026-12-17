@@ -111,6 +111,7 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                                         // Rotation: store the new refresh token if the server sent one.
                                         val stored = store.saveOAuthGrant(
                                             server.id,
+                                            server.endpoint,
                                             grant.refreshToken ?: server.refreshToken,
                                             grant.tokenEndpoint.ifEmpty { server.tokenEndpoint },
                                             grant.clientId.ifEmpty { server.clientId },
@@ -121,13 +122,17 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                                             "Refreshed, but the rotated grant could not be stored; sign in again next time."
                                         }
                                     }
-                                    // invalid_grant or failure: drop the stored grant, never retry silently.
-                                    else -> {
+                                    // Only a definitive invalid_grant clears the stored grant.
+                                    is McpOAuthResult.InvalidGrant -> {
                                         store.clearOAuthGrant(server.id)
+                                        "Refresh rejected (invalid_grant). The stored grant was cleared; sign in again."
+                                    }
+                                    // Transient network/server failures keep the stored grant.
+                                    else -> {
                                         if (result is McpOAuthResult.TimedOut) {
-                                            "Refresh timed out. The stored grant was cleared; sign in again."
+                                            "Refresh timed out. The stored grant was kept; try again or sign in again."
                                         } else {
-                                            "Refresh failed. The stored grant was cleared; sign in again."
+                                            "Refresh failed. The stored grant was kept; try again or sign in again."
                                         }
                                     }
                                 }

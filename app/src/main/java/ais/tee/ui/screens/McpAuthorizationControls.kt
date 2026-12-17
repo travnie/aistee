@@ -294,6 +294,7 @@ internal fun McpPreviewState.startMcpOAuth(
                 McpOAuthResult.Denied -> oauthNotice = "Sign-in denied by the user."
                 McpOAuthResult.Failed -> oauthNotice = "Sign-in failed. Check the public client registration and issuer."
                 McpOAuthResult.TimedOut -> oauthNotice = "Sign-in timed out."
+                McpOAuthResult.InvalidGrant -> oauthNotice = "Sign-in rejected by the server; sign in again."
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

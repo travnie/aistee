@@ -292,6 +292,7 @@ internal fun McpDiscoveryPanel(
                                 } ?: return@launch
                                 val stored = store.saveOAuthGrant(
                                     id = server.id,
+                                    endpoint = server.endpoint,
                                     refreshToken = refresh,
                                     tokenEndpoint = grant.tokenEndpoint,
                                     clientId = grant.clientId,
