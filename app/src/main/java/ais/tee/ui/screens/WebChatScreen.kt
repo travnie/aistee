@@ -290,7 +290,9 @@ internal fun WebChatScreen(
     val promptVaultTransfer = rememberWebPromptVaultTransfer(viewModel)
     var showProviderDiagnosticsDialog by remember { mutableStateOf(false) }
     var diagnosticLogEnabled by remember { mutableStateOf(webPreferences.loadDiagnosticLogEnabled()) }
-    LaunchedEffect(diagnosticLogEnabled) { ProviderDiagnosticLogStore.syncEnabled(diagnosticLogEnabled) }
+    // Sync synchronously during composition: WebView creation and loadUrl run in the same
+    // composition pass, so a LaunchedEffect would drop the first page events.
+    ProviderDiagnosticLogStore.syncEnabled(diagnosticLogEnabled)
     var showClearProviderSessionsDialog by remember { mutableStateOf(false) }
     var diagnosticsProbeResult by remember { mutableStateOf<ProviderDiagnosticsProbeResult?>(null) }
     var diagnosticsProbeRequestId by remember { mutableIntStateOf(0) }
