@@ -45,6 +45,32 @@ internal class McpServerStore(private val persistence: McpServerPersistence) {
             write(snapshot.servers.filterNot { it.id == id })
     }
 
+    /**
+     * Persist the OAuth grant fields captured at explicit sign-in or refresh.
+     * The store is encrypted and excluded from Android backup; secrets are never logged.
+     */
+    fun saveOAuthGrant(id: String, refreshToken: String, tokenEndpoint: String, clientId: String): Boolean =
+        synchronized(lock) {
+            val snapshot = readSnapshot()
+            if (!snapshot.readable) return@synchronized false
+            val server = snapshot.servers.firstOrNull { it.id == id } ?: return@synchronized false
+            if (!McpServerConfigurations.validRefreshToken(refreshToken) ||
+                !McpServerConfigurations.validTokenEndpoint(tokenEndpoint) ||
+                !McpServerConfigurations.validClientId(clientId)
+            ) return@synchronized false
+            write(snapshot.servers.map { if (it.id == id) it.copy(
+                refreshToken = refreshToken, tokenEndpoint = tokenEndpoint, clientId = clientId
+            ) else it })
+        }
+
+    /** Clear the stored refresh grant (e.g. after invalid_grant); the access grant stays volatile. */
+    fun clearOAuthGrant(id: String): Boolean = synchronized(lock) {
+        val snapshot = readSnapshot()
+        if (!snapshot.readable) return@synchronized false
+        snapshot.servers.any { it.id == id && it.refreshToken.isNotEmpty() } &&
+            write(snapshot.servers.map { if (it.id == id) it.copy(refreshToken = "", tokenEndpoint = "", clientId = "") else it })
+    }
+
     /** Explicit recovery only: unreadable records are never silently overwritten. */
     fun clear(): Boolean = synchronized(lock) { runCatching { persistence.clear() }.getOrDefault(false) }
 

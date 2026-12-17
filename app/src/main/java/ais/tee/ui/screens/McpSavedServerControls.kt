@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import ais.tee.data.engine.*
 import ais.tee.data.model.*
 import kotlinx.coroutines.*
+import okhttp3.toHttpUrl
 
 /** Selecting and saving are local operations; only the separate Discover action contacts a server. */
 @Composable
@@ -75,6 +76,57 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                 TextButton(
                     onClick = { saved.remove(scope, store, state) }, enabled = writable, modifier = Modifier.testTag("mcp_remove_server"),
                 ) { Text("Remove") }
+            }
+            val selected = servers.firstOrNull { it.id == state.serverId }
+            if (selected != null && selected.refreshToken.isNotEmpty()) {
+                var refreshing by remember { mutableStateOf(false) }
+                var refreshNotice by remember { mutableStateOf<String?>(null) }
+                TextButton(
+                    onClick = {
+                        if (refreshing) return@TextButton
+                        refreshing = true
+                        refreshNotice = null
+                        scope.launch {
+                            val endpoint = validatedMcpEndpoint(selected.endpoint)
+                            val tokenUrl = runCatching { selected.tokenEndpoint.toHttpUrl() }.getOrNull()
+                            val result = if (endpoint != null && tokenUrl != null && selected.clientId.isNotBlank()) {
+                                withContext(Dispatchers.IO) {
+                                    McpOAuthTokenExchange().refreshGrant(
+                                        tokenUrl, selected.clientId, selected.refreshToken, endpoint
+                                    )
+                                }
+                            } else McpOAuthResult.Failed
+                            withContext(Dispatchers.IO) {
+                                when (result) {
+                                    is McpOAuthResult.Connected -> {
+                                        val grant = result.grant
+                                        // Rotation: store the new refresh token if the server sent one.
+                                        store.saveOAuthGrant(
+                                            selected.id,
+                                            grant.refreshToken ?: selected.refreshToken,
+                                            selected.tokenEndpoint,
+                                            selected.clientId,
+                                        )
+                                    }
+                                    // invalid_grant or failure: drop the stored grant, never retry silently.
+                                    else -> store.clearOAuthGrant(selected.id)
+                                }
+                                state.savedServers.load(store)
+                            }
+                            refreshNotice = when (result) {
+                                is McpOAuthResult.Connected -> "Sign-in refreshed."
+                                McpOAuthResult.TimedOut -> "Refresh timed out. The stored grant was cleared; sign in again."
+                                else -> "Refresh failed. The stored grant was cleared; sign in again."
+                            }
+                            refreshing = false
+                        }
+                    },
+                    enabled = writable && !refreshing,
+                    modifier = Modifier.testTag("mcp_refresh_grant"),
+                ) { Text(if (refreshing) "Refreshing…" else "Refresh sign-in") }
+                refreshNotice?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("mcp_refresh_notice"))
+                }
             }
         }
         if (snapshot == null) Text("Loading saved servers…", style = MaterialTheme.typography.bodySmall)

@@ -124,4 +124,31 @@ class McpServerStoreTest {
         assertEquals("McpServerConfiguration([redacted])", config.toString())
         assertFalse(McpServerSaveResult.Saved(config).toString().contains("secret"))
     }
+
+    @Test fun oauthGrantRoundTripsEncryptedAndClearsOnInvalidGrant() {
+        val server = saved()
+        assertTrue(store.saveOAuthGrant(server.id, "refresh-token-value", "https://auth.example.org/token", "client-1"))
+        val stored = store.load().servers.single()
+        assertEquals("refresh-token-value", stored.refreshToken)
+        assertEquals("https://auth.example.org/token", stored.tokenEndpoint)
+        assertEquals("client-1", stored.clientId)
+
+        // Update keeps the grant fields.
+        val updated = (store.save(server.id, "Renamed", endpoint) as McpServerSaveResult.Saved).server
+        assertEquals("refresh-token-value", updated.refreshToken)
+        assertEquals("https://auth.example.org/token", updated.tokenEndpoint)
+
+        assertTrue(store.clearOAuthGrant(server.id))
+        val cleared = store.load().servers.single()
+        assertEquals("", cleared.refreshToken)
+        assertEquals("", cleared.tokenEndpoint)
+        assertEquals("", cleared.clientId)
+
+        // Invalid values are rejected without touching the stored record.
+        assertTrue(store.saveOAuthGrant(server.id, "ok-token", "https://auth.example.org/token", "client-1"))
+        assertFalse(store.saveOAuthGrant(server.id, "bad\ncontrol", "https://auth.example.org/token", "client-1"))
+        assertFalse(store.saveOAuthGrant(server.id, "ok", "http://insecure.example.org/token", "client-1"))
+        assertEquals("ok-token", store.load().servers.single().refreshToken)
+        assertFalse(store.saveOAuthGrant("missing", "t", "https://a.example.org", "c"))
+    }
 }

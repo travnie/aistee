@@ -34,6 +34,7 @@ internal fun McpAuthorizationControls(
     scope: CoroutineScope,
     inspector: McpAuthorizationInspector,
     signIn: McpOAuthSignIn,
+    onGrantConnected: (McpOAuthGrant) -> Unit = {},
 ) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().testTag("mcp_authorization"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -278,6 +279,9 @@ internal fun McpPreviewState.startMcpOAuth(
                 is McpOAuthResult.Connected -> {
                     oauthGrant?.discard()
                     oauthGrant = result.grant
+                    // Persist only the optional refresh grant for an explicitly saved server;
+                    // the access token itself stays volatile in memory.
+                    onGrantConnected(result.grant)
                     lastOAuthChallenge = challenge.copy(scopes = resource.scopes, insufficientScope = false)
                     outcome = null
                     resourceInspection = null

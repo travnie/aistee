@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.Request
 import okhttp3.Response
@@ -41,6 +42,11 @@ internal class McpOAuthGrant private constructor(
     private val token: String,
     private val expiresAtNanos: Long,
     private val clock: () -> Long,
+    /** Present only when the authorization server issued one; persisted encrypted per server. */
+    val refreshToken: String? = null,
+    /** Public token endpoint / client id captured with the grant, for explicit refresh only. */
+    internal var tokenEndpoint: String = ""
+    internal var clientId: String = ""
 ) {
     private val discarded = AtomicBoolean(false)
 
@@ -73,8 +79,12 @@ internal class McpOAuthGrant private constructor(
                 (it as? JsonPrimitive)?.takeUnless { value -> value.isString }?.longOrNull
                     ?.takeIf { value -> value > 0 } ?: return null
             } ?: DEFAULT_SESSION_SECONDS
-            // Local cap even if the server offers a longer/unspecified lifetime. No refresh.
-            return McpOAuthGrant(resource, token, startedAtNanos + seconds.coerceAtMost(MAX_SESSION_SECONDS) * 1_000_000_000L, clock)
+            // Optional per MCP 2026-07-28: refresh tokens are not guaranteed. When present,
+            // capture it for explicit, user-initiated refresh only; never replay automatically.
+            val refresh = (obj["refresh_token"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?.takeIf { it.length in 1..8_192 && bearerToken.matches(it) }
+            // Local cap even if the server offers a longer/unspecified lifetime.
+            return McpOAuthGrant(resource, token, startedAtNanos + seconds.coerceAtMost(MAX_SESSION_SECONDS) * 1_000_000_000L, clock, refresh)
         }
     }
 }
@@ -98,8 +108,54 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
         return withTimeoutOrNull(25_000L) {
             val grant = requestGrant(request, pending.resource, started)
             if (grant == null || grant.authorizationFor(pending.resource) == null) McpOAuthResult.Failed
+            else {
+                grant?.tokenEndpoint = pending.tokenEndpoint.toString()
+                grant?.clientId = pending.clientId
+                McpOAuthResult.Connected(grant)
+            }
+        } ?: McpOAuthResult.TimedOut
+    }
+
+    /**
+     * Explicit, user-initiated refresh using a stored refresh_token. Never called
+     * automatically; a failed or invalid_grant response yields [McpOAuthResult.Failed]
+     * so the caller can clear the stored grant instead of retrying.
+     */
+    suspend fun refreshGrant(
+        tokenEndpoint: HttpUrl,
+        clientId: String,
+        refreshToken: String,
+        resource: HttpUrl,
+    ): McpOAuthResult {
+        currentCoroutineContext().ensureActive()
+        val request = buildRefreshRequest(tokenEndpoint, clientId, refreshToken, resource)
+        val started = clock()
+        return withTimeoutOrNull(25_000L) {
+            val grant = requestGrant(request, resource, started)
+            if (grant == null || grant.authorizationFor(resource) == null) McpOAuthResult.Failed
             else McpOAuthResult.Connected(grant)
         } ?: McpOAuthResult.TimedOut
+    }
+
+    companion object {
+        /** grant_type=refresh_token form; secrets stay in the POST body, never in a URL. */
+        internal fun buildRefreshRequest(
+            tokenEndpoint: HttpUrl,
+            clientId: String,
+            refreshToken: String,
+            resource: HttpUrl,
+        ): Request {
+            val form = FormBody.Builder()
+                .add("grant_type", "refresh_token")
+                .add("client_id", clientId)
+                .add("refresh_token", refreshToken)
+                .add("resource", resource.toString())
+                .build()
+            return Request.Builder().url(tokenEndpoint)
+                .header("Accept", "application/json")
+                .post(form)
+                .build()
+        }
     }
 
     private suspend fun requestGrant(request: Request, resource: HttpUrl, started: Long): McpOAuthGrant? =
