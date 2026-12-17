@@ -240,7 +240,7 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                             }
                         }.getOrNull()
                         if (continuation.isActive) {
-                            if (invalidGrant) continuation.resume(Result.failure(InvalidGrantException()))
+                            if (invalidGrant) continuation.resumeWith(Result.failure(InvalidGrantException()))
                             else continuation.resume(grant)
                         }
                     }
