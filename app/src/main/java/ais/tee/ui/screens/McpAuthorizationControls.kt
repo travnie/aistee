@@ -5,6 +5,7 @@ import ais.tee.data.engine.McpAuthorizationFailure
 import ais.tee.data.engine.McpAuthorizationInspection
 import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.engine.McpDiscoveryOutcome
+import ais.tee.data.engine.McpOAuthGrant
 import ais.tee.data.engine.McpOAuthResult
 import ais.tee.data.engine.McpOAuthSignIn
 import ais.tee.data.engine.MCP_HOSTED_CLIENT_ID

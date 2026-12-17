@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import ais.tee.data.engine.*
 import ais.tee.data.model.*
 import kotlinx.coroutines.*
-import okhttp3.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Selecting and saving are local operations; only the separate Discover action contacts a server. */
 @Composable
