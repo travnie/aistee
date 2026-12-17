@@ -24,7 +24,44 @@ class ExternalPromptVaultAdaptersTest {
         assertEquals(0, import.skipped)
         assertEquals(listOf("Review", "Summary", "Prompt field"), import.prompts.map { it.title })
         assertEquals(listOf("Review this diff", "Summarize", "Explain"), import.prompts.map { it.text })
-        assertTrue(import.prompts.all { it.version == 1 })
+        assertTrue(import.prompts.all { it.prompt.version == 1 })
+        assertEquals(listOf(null, "Work", null), import.prompts.map { it.folder })
+        assertEquals(listOf(1, 0, 0), import.prompts.map { it.tagCount })
+    }
+
+    @Test
+    fun folderAndTagMetadataIsBoundedAndSanitized() {
+        val raw = """{"prompts": [
+          {"title": "A", "content": "a", "folder": "  Work\n/Research  ", "tags": ["x", "y", 3, "${"z".repeat(50)}"]},
+          {"title": "B", "content": "b", "category": "${"c".repeat(200)}", "tag": "solo"}
+        ]}"""
+        val import = requireNotNull(ExternalPromptVaultAdapters.decode(raw))
+        assertEquals(listOf("Work /Research", "c".repeat(80)), import.prompts.map { it.folder })
+        assertEquals(listOf(2, 1), import.prompts.map { it.tagCount })
+    }
+
+    @Test
+    fun importPlanMapsFoldersAndCountsTagsWithACap() {
+        val prompts = List(60) { index ->
+            ExternalVaultPrompt(
+                PortablePrompt.fromLibrary("P$index", "t$index"),
+                folder = if (index % 2 == 0) "folder-${index / 2}" else null,
+                tagCount = 1,
+            )
+        }
+        val plan = ExternalImportPlan.plan(prompts)
+        assertEquals(30, plan.foldersMapped)
+        assertEquals(60, plan.tagsDropped)
+        assertEquals(30, plan.toDefault.size)
+        assertEquals(30, plan.byFolder.sumOf { it.second.size })
+        assertEquals(60, plan.byFolder.sumOf { it.second.size } + plan.toDefault.size)
+
+        val allFolders = List(60) { index ->
+            ExternalVaultPrompt(PortablePrompt.fromLibrary("P$index", "t$index"), folder = "f$index", tagCount = 0)
+        }
+        val capped = ExternalImportPlan.plan(allFolders)
+        assertEquals(ExternalImportPlan.MAX_FOLDERS, capped.foldersMapped)
+        assertEquals(10, capped.toDefault.size)
     }
 
     @Test

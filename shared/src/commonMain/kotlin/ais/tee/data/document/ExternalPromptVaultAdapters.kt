@@ -15,12 +15,30 @@ private const val MAX_EXTERNAL_PROMPT_TEXT_UTF8_BYTES = 8 * 1024 * 1024
 private const val MAX_EXTERNAL_VAULT_UTF8_BYTES = 8 * 1024 * 1024
 private val EXTERNAL_TITLE_KEYS = listOf("title", "name")
 private val EXTERNAL_TEXT_KEYS = listOf("content", "text", "prompt")
+private val EXTERNAL_FOLDER_KEYS = listOf("folder", "category")
+private const val MAX_EXTERNAL_FOLDER_CHARS = 80
+private const val MAX_EXTERNAL_TAGS = 32
+private const val MAX_EXTERNAL_TAG_CHARS = 40
+
+/**
+ * One portable prompt plus the external vault metadata Aistee can map: the folder/category
+ * becomes a Project Library project on import, while tags have no local store and are only
+ * counted as dropped. Never any id, timestamp, URL or provider metadata.
+ */
+class ExternalVaultPrompt(
+    val prompt: PortablePrompt,
+    val folder: String?,
+    val tagCount: Int,
+) {
+    val title: String get() = prompt.title
+    val text: String get() = prompt.text
+}
 
 /** One recognized external vault: portable prompts to merge plus how many entries were dropped. */
 class ExternalPromptVaultImport private constructor(
     val adapterId: String,
     val adapterLabel: String,
-    val prompts: List<PortablePrompt>,
+    val prompts: List<ExternalVaultPrompt>,
     val skipped: Int,
 ) {
     init {
@@ -215,7 +233,7 @@ private fun buildImport(
     // validation still returns a result so the caller can report the rejected count.
     if (entries.isEmpty()) return null
     var skipped = (entries.size - PortablePromptBackup.MAX_PROMPTS).coerceAtLeast(0)
-    val prompts = mutableListOf<PortablePrompt>()
+    val prompts = mutableListOf<ExternalVaultPrompt>()
     for (entry in entries.take(PortablePromptBackup.MAX_PROMPTS)) {
         val mapped = mapExternalEntry(entry)
         if (mapped == null) skipped++ else prompts += mapped
@@ -223,8 +241,8 @@ private fun buildImport(
     return ExternalPromptVaultImport.create(adapter.id, adapter.label, prompts, skipped)
 }
 
-/** Only string title/text fields are read; ids, tags, timestamps and folder data are ignored. */
-private fun mapExternalEntry(entry: JsonElement): PortablePrompt? {
+/** Only bounded string title/text fields are read; ids, timestamps and URLs are ignored. */
+private fun mapExternalEntry(entry: JsonElement): ExternalVaultPrompt? {
     val obj = entry as? JsonObject ?: return null
     // Real-world exports often pad names; trimming stays adapter-side, Library rules unchanged.
     // A blank value must not shadow a filled fallback key ({"title": "", "name": "X"}).
@@ -240,7 +258,78 @@ private fun mapExternalEntry(entry: JsonElement): PortablePrompt? {
         hasUnpairedSurrogate(title) || hasUnpairedSurrogate(text) ||
         text.encodeToByteArray().size > MAX_EXTERNAL_PROMPT_TEXT_UTF8_BYTES
     ) return null
-    return PortablePrompt.fromLibrary(title, text).takeIf { it.isValid() }
+    val prompt = PortablePrompt.fromLibrary(title, text).takeIf { it.isValid() } ?: return null
+    return ExternalVaultPrompt(prompt, sanitizeExternalFolder(obj), countExternalTags(obj))
+}
+
+/** Folder/category becomes a project name; control characters and whitespace are collapsed. */
+private fun sanitizeExternalFolder(obj: JsonObject): String? {
+    val raw = EXTERNAL_FOLDER_KEYS.firstNotNullOfOrNull { key ->
+        obj[key]?.stringContent()?.takeIf { it.isNotBlank() }
+    } ?: return null
+    val cleaned = raw
+        .map { c -> if (c < ' ') ' ' else c }
+        .joinToString("")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+        .take(MAX_EXTERNAL_FOLDER_CHARS)
+    return cleaned.ifEmpty { null }
+}
+
+/** Tags have no Aistee store; only a bounded count is kept so the import can report them. */
+private fun countExternalTags(obj: JsonObject): Int {
+    var count = 0
+    val tags = obj["tags"] as? JsonArray
+    if (tags != null) {
+        for (tag in tags) {
+            val value = tag.stringContent()
+            if (value != null && value.length in 1..MAX_EXTERNAL_TAG_CHARS) count++
+            if (count >= MAX_EXTERNAL_TAGS) return MAX_EXTERNAL_TAGS
+        }
+    }
+    val single = obj["tag"]?.stringContent()
+    if (single != null && single.length in 1..MAX_EXTERNAL_TAG_CHARS) count++
+    return count.coerceAtMost(MAX_EXTERNAL_TAGS)
+}
+
+/**
+ * Folder/tag mapping plan for an external import: entries with a folder map to a Project
+ * Library project named after it (at most [maxFolders] distinct folders, encounter order);
+ * everything else lands in the user-chosen default project. Pure: resolution and creation
+ * happen in the store.
+ */
+class ExternalImportPlan private constructor(
+    val byFolder: List<Pair<String, List<ExternalVaultPrompt>>>,
+    val toDefault: List<ExternalVaultPrompt>,
+) {
+    val foldersMapped: Int get() = byFolder.size
+    val tagsDropped: Int get() = byFolder.sumOf { (_, prompts) -> prompts.sumOf { it.tagCount } } +
+        toDefault.sumOf { it.tagCount }
+
+    companion object {
+        const val MAX_FOLDERS = 50
+
+        fun plan(
+            prompts: List<ExternalVaultPrompt>,
+            maxFolders: Int = MAX_FOLDERS,
+        ): ExternalImportPlan {
+            require(maxFolders in 1..MAX_FOLDERS) { "maxFolders out of range" }
+            val byFolder = linkedMapOf<String, MutableList<ExternalVaultPrompt>>()
+            val toDefault = mutableListOf<ExternalVaultPrompt>()
+            for (prompt in prompts) {
+                val folder = prompt.folder ?: run {
+                    toDefault += prompt
+                    continue
+                }
+                if (byFolder.size >= maxFolders && folder !in byFolder) {
+                    toDefault += prompt
+                } else {
+                    byFolder.getOrPut(folder) { mutableListOf() }.add(prompt)
+                }
+            }
+            return ExternalImportPlan(byFolder.map { it.key to it.value.toList() }, toDefault.toList())
+        }
+    }
 }
 
 private fun hasUnpairedSurrogate(value: String): Boolean {

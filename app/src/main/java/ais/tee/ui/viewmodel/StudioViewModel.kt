@@ -1,6 +1,7 @@
 package ais.tee.ui.viewmodel
 
 import ais.tee.data.document.ExternalPromptVaultAdapters
+import ais.tee.data.document.ExternalImportPlan
 import ais.tee.data.document.ExternalPromptVaultImport
 import ais.tee.data.document.PortablePrompt
 import ais.tee.data.document.PortablePromptBackup
@@ -1257,6 +1258,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return asset
     }
 
+    internal data class ExternalVaultImportSummary(
+        val result: PromptImportResult,
+        val foldersMapped: Int,
+        val projectsCreated: Int,
+        val tagsDropped: Int,
+        val dropped: Int,
+    )
+
     internal suspend fun importPortablePrompt(prompt: PortablePrompt, projectId: String): Boolean {
         withContext(Dispatchers.IO) {
             projectLibraryStore.saveTextAsset(
@@ -1276,12 +1285,60 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     internal suspend fun importPortablePrompts(backup: PortablePromptBackup, projectId: String): PromptImportResult =
         importPromptPairs(backup.prompts.map { it.title to it.text }, projectId)
 
-    /** Merge-only external vault import; invalid entries were already dropped by the adapter. */
+    /**
+     * Merge-only external vault import. Entries with a folder/category map to a Project
+     * Library project named after it (created when missing, bounded by
+     * [ExternalImportPlan.MAX_FOLDERS]); everything else lands in the chosen project.
+     * Tags have no local store and are only counted as dropped.
+     */
     internal suspend fun importExternalPromptVault(
         external: ExternalPromptVaultImport,
         projectId: String,
-    ): PromptImportResult =
-        importPromptPairs(external.prompts.map { it.title to it.text }, projectId)
+    ): ExternalVaultImportSummary {
+        val plan = ExternalImportPlan.plan(external.prompts)
+        var imported = 0
+        var skipped = 0
+        var complete = true
+        var destinationMissing = false
+        var projectsCreated = 0
+        withContext(Dispatchers.IO) {
+            for ((folder, prompts) in plan.byFolder) {
+                val existing = projectLibraryStore.load().projects
+                    .firstOrNull { it.name.equals(folder, ignoreCase = true) }
+                val project = existing ?: projectLibraryStore.createProject(folder)?.also { projectsCreated++ }
+                if (project == null) {
+                    destinationMissing = true
+                    continue
+                }
+                val result = projectLibraryStore.importPrompts(
+                    prompts.map { it.title to it.text },
+                    projectId = project.id,
+                )
+                imported += result.imported
+                skipped += result.skipped
+                complete = complete && result.complete
+                destinationMissing = destinationMissing || result.destinationMissing
+            }
+            if (plan.toDefault.isNotEmpty()) {
+                val result = projectLibraryStore.importPrompts(
+                    plan.toDefault.map { it.title to it.text },
+                    projectId = projectId,
+                )
+                imported += result.imported
+                skipped += result.skipped
+                complete = complete && result.complete
+                destinationMissing = destinationMissing || result.destinationMissing
+            }
+        }
+        if (imported > 0) reloadProjectLibraryFromDisk()
+        return ExternalVaultImportSummary(
+            result = PromptImportResult(imported, skipped, complete, destinationMissing),
+            foldersMapped = plan.foldersMapped,
+            projectsCreated = projectsCreated,
+            tagsDropped = plan.tagsDropped,
+            dropped = external.skipped,
+        )
+    }
 
     private suspend fun importPromptPairs(pairs: List<Pair<String, String>>, projectId: String): PromptImportResult {
         val result = withContext(Dispatchers.IO) {
