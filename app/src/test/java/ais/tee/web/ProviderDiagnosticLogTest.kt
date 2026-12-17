@@ -61,6 +61,19 @@ class ProviderDiagnosticLogTest {
     }
 
     @Test
+    fun doubledQuotesAroundUrlsAreFullyStripped() {
+        val log = log()
+        log.record(
+            WebAiService.CLAUDE,
+            ProviderDiagnosticEvent.PAGE_STARTED,
+            "see ''https://claude.ai/chat/secret-path'' now"
+        )
+        val detail = log.snapshot().single().detail
+        assertEquals("see host=claude.ai now", detail)
+        assertFalse(detail.contains("secret-path"))
+    }
+
+    @Test
     fun detailsAreTruncatedToTheBoundedLength() {
         val log = log()
         log.record(WebAiService.CLAUDE, ProviderDiagnosticEvent.LOAD_FAILED, "x".repeat(500))
