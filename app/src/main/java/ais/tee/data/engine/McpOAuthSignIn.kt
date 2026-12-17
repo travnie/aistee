@@ -45,8 +45,8 @@ internal class McpOAuthGrant private constructor(
     /** Present only when the authorization server issued one; persisted encrypted per server. */
     val refreshToken: String? = null,
     /** Public token endpoint / client id captured with the grant, for explicit refresh only. */
-    internal var tokenEndpoint: String = ""
-    internal var clientId: String = ""
+    internal var tokenEndpoint: String = "",
+    internal var clientId: String = "",
 ) {
     private val discarded = AtomicBoolean(false)
 
