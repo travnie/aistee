@@ -117,7 +117,7 @@ internal fun McpAuthorizationControls(
                             "The grant stays in memory; no refresh or automatic tool call.",
                             style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = {
-                            state.startMcpOAuth(challenge, scope, signIn) { url -> launchAuthorization(context, url) }
+                            state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected) { url -> launchAuthorization(context, url) }
                         }, enabled = !state.busy && state.oauthClientId.isNotBlank() &&
                             state.oauthClientId.none { it.isWhitespace() || it.isISOControl() },
                             modifier = Modifier.testTag("mcp_oauth_sign_in")) { Text("Sign in with browser") }
@@ -125,7 +125,7 @@ internal fun McpAuthorizationControls(
                             Text("Aistee public client: $MCP_HOSTED_CLIENT_ID. Uses a registered loopback redirect; no remote registration or client secret.",
                                 style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = {
-                                state.startMcpOAuth(challenge, scope, signIn, hostedMetadata = true) { url ->
+                                state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected, hostedMetadata = true) { url ->
                                     launchAuthorization(context, url)
                                 }
                             }, enabled = !state.busy && state.oauthClientId.isBlank(),
@@ -141,7 +141,7 @@ internal fun McpAuthorizationControls(
                                 "Only the public client ID is kept in this sign-in form for retry; no registration credentials are saved.",
                                 style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = {
-                                state.startMcpOAuth(challenge, scope, signIn, dynamicRegistration = true) { url ->
+                                state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected, dynamicRegistration = true) { url ->
                                     launchAuthorization(context, url)
                                 }
                             }, enabled = !state.busy && state.oauthClientId.isBlank(),
@@ -221,6 +221,7 @@ internal fun McpPreviewState.startMcpOAuth(
     signIn: McpOAuthSignIn,
     dynamicRegistration: Boolean = false,
     hostedMetadata: Boolean = false,
+    onGrantConnected: (McpOAuthGrant) -> Unit = {},
     launchBrowser: (String) -> Boolean,
 ) {
     val resource = (resourceInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
