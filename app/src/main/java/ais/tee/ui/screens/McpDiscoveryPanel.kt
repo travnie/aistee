@@ -290,13 +290,14 @@ internal fun McpDiscoveryPanel(
                                 val server = store.load().servers.firstOrNull { saved ->
                                     validatedMcpEndpoint(saved.endpoint) == endpoint
                                 } ?: return@launch
-                                store.saveOAuthGrant(
+                                val stored = store.saveOAuthGrant(
                                     id = server.id,
                                     refreshToken = refresh,
                                     tokenEndpoint = grant.tokenEndpoint,
                                     clientId = grant.clientId,
                                 )
-                                state.savedServers.load(store)
+                                if (!stored) store.clearOAuthGrant(server.id)
+                                state.savedServers.reload(store)
                             }
                         })
                 }

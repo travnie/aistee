@@ -78,46 +78,62 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                 ) { Text("Remove") }
             }
             val selected = servers.firstOrNull { it.id == state.serverId }
-            if (selected != null && selected.refreshToken.isNotEmpty()) {
-                var refreshing by remember { mutableStateOf(false) }
-                var refreshNotice by remember { mutableStateOf<String?>(null) }
+            val canRefresh = selected != null && selected.refreshToken.isNotEmpty() &&
+                selected.tokenEndpoint.isNotEmpty() && selected.clientId.isNotBlank()
+            if (canRefresh) {
+                val server = selected!!
+                var refreshing by remember(server.id) { mutableStateOf(false) }
+                var refreshNotice by remember(server.id) { mutableStateOf<String?>(null) }
                 TextButton(
                     onClick = {
                         if (refreshing) return@TextButton
                         refreshing = true
                         refreshNotice = null
                         scope.launch {
-                            val endpoint = validatedMcpEndpoint(selected.endpoint)
-                            val tokenUrl = runCatching { selected.tokenEndpoint.toHttpUrl() }.getOrNull()
-                            val result = if (endpoint != null && tokenUrl != null && selected.clientId.isNotBlank()) {
+                            val endpoint = validatedMcpEndpoint(server.endpoint)
+                            val tokenUrl = runCatching { server.tokenEndpoint.toHttpUrl() }.getOrNull()
+                            val result = if (endpoint != null && tokenUrl != null) {
                                 withContext(Dispatchers.IO) {
                                     McpOAuthTokenExchange().refreshGrant(
-                                        tokenUrl, selected.clientId, selected.refreshToken, endpoint
+                                        tokenUrl, server.clientId, server.refreshToken, endpoint
                                     )
                                 }
                             } else McpOAuthResult.Failed
-                            withContext(Dispatchers.IO) {
+                            val notice = withContext(Dispatchers.IO) {
                                 when (result) {
                                     is McpOAuthResult.Connected -> {
                                         val grant = result.grant
+                                        // Install the refreshed grant for the still-selected endpoint.
+                                        if (validatedMcpEndpoint(state.endpoint) == endpoint) {
+                                            state.oauthGrant?.discard()
+                                            state.oauthGrant = grant
+                                        }
                                         // Rotation: store the new refresh token if the server sent one.
-                                        store.saveOAuthGrant(
-                                            selected.id,
-                                            grant.refreshToken ?: selected.refreshToken,
-                                            selected.tokenEndpoint,
-                                            selected.clientId,
+                                        val stored = store.saveOAuthGrant(
+                                            server.id,
+                                            grant.refreshToken ?: server.refreshToken,
+                                            grant.tokenEndpoint.ifEmpty { server.tokenEndpoint },
+                                            grant.clientId.ifEmpty { server.clientId },
                                         )
+                                        if (stored) "Sign-in refreshed."
+                                        else {
+                                            store.clearOAuthGrant(server.id)
+                                            "Refreshed, but the rotated grant could not be stored; sign in again next time."
+                                        }
                                     }
                                     // invalid_grant or failure: drop the stored grant, never retry silently.
-                                    else -> store.clearOAuthGrant(selected.id)
+                                    else -> {
+                                        store.clearOAuthGrant(server.id)
+                                        if (result is McpOAuthResult.TimedOut) {
+                                            "Refresh timed out. The stored grant was cleared; sign in again."
+                                        } else {
+                                            "Refresh failed. The stored grant was cleared; sign in again."
+                                        }
+                                    }
                                 }
-                                state.savedServers.load(store)
                             }
-                            refreshNotice = when (result) {
-                                is McpOAuthResult.Connected -> "Sign-in refreshed."
-                                McpOAuthResult.TimedOut -> "Refresh timed out. The stored grant was cleared; sign in again."
-                                else -> "Refresh failed. The stored grant was cleared; sign in again."
-                            }
+                            state.savedServers.reload(store)
+                            refreshNotice = notice
                             refreshing = false
                         }
                     },
@@ -163,6 +179,11 @@ internal class McpSavedServersState {
 
     suspend fun load(store: McpServerStore) {
         if (snapshot == null && !busy) snapshot = withContext(Dispatchers.IO) { store.load() }
+    }
+
+    /** Always re-read; unlike [load] this also refreshes an already-populated snapshot. */
+    suspend fun reload(store: McpServerStore) {
+        snapshot = withContext(Dispatchers.IO) { store.load() }
     }
 
     fun save(scope: CoroutineScope, store: McpServerStore, state: McpPreviewState) {

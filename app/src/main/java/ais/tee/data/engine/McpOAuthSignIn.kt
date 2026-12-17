@@ -34,7 +34,9 @@ internal const val MCP_HOSTED_CALLBACK_PORT = 47836
 private const val TOKEN_BYTES = 65_536
 private const val MAX_SESSION_SECONDS = 3_600L
 private const val DEFAULT_SESSION_SECONDS = 900L
-private val bearerToken = Regex("^[A-Za-z0-9._~+/-]+={0,}$")
+private val bearerTokenPattern = Regex("^[A-Za-z0-9._~+/-]+={0,}$")
+// RFC 6749 refresh tokens allow every printable ASCII char except space, quote and backslash.
+private val refreshTokenPattern = Regex("^[\x21\x23-\x5B\x5D-\x7E]+$")
 
 /** Volatile, exact-resource bearer grant. Never persisted, exported, or shared with providers. */
 internal class McpOAuthGrant private constructor(
@@ -72,7 +74,7 @@ internal class McpOAuthGrant private constructor(
             val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
             if ("error" in obj) return null
             val token = (obj["access_token"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                ?.takeIf { it.length in 1..8_192 && bearerToken.matches(it) } ?: return null
+                ?.takeIf { it.length in 1..8_192 && bearerTokenPattern.matches(it) } ?: return null
             val type = (obj["token_type"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
             if (!type.equals("Bearer", ignoreCase = true)) return null
             val seconds = obj["expires_in"]?.let {
@@ -85,7 +87,7 @@ internal class McpOAuthGrant private constructor(
             val refresh = when {
                 refreshElement == null -> null
                 refreshElement is JsonPrimitive && refreshElement.isString ->
-                    refreshElement.content.takeIf { it.length in 1..8_192 && bearerToken.matches(it) }
+                    refreshElement.content.takeIf { it.length in 1..8_192 && refreshTokenPattern.matches(it) }
                         ?: return null
                 else -> return null
             }
@@ -139,7 +141,11 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
         return withTimeoutOrNull(25_000L) {
             val grant = requestGrant(request, resource, started)
             if (grant == null || grant.authorizationFor(resource) == null) McpOAuthResult.Failed
-            else McpOAuthResult.Connected(grant)
+            else {
+                grant.tokenEndpoint = tokenEndpoint.toString()
+                grant.clientId = clientId
+                McpOAuthResult.Connected(grant)
+            }
         } ?: McpOAuthResult.TimedOut
     }
 

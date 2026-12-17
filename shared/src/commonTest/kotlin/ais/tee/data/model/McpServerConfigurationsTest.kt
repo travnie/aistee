@@ -56,6 +56,14 @@ class McpServerConfigurationsTest {
         assertEquals(granted.refreshToken, updated.server.refreshToken)
         assertEquals(granted.tokenEndpoint, updated.server.tokenEndpoint)
         assertEquals(granted.clientId, updated.server.clientId)
+
+        // Changing the endpoint drops the OAuth binding; it belongs to the old endpoint.
+        val moved = McpServerConfigurations.upsert(
+            listOf(granted), granted.id, "Renamed", OTHER_ENDPOINT, createId = { "new" }
+        ) as McpServerSaveResult.Saved
+        assertEquals("", moved.server.refreshToken)
+        assertEquals("", moved.server.tokenEndpoint)
+        assertEquals("", moved.server.clientId)
     }
 }
 

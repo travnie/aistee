@@ -64,17 +64,18 @@ object McpServerConfigurations {
         val uniqueId = id ?: (1..4).asSequence().map { createId() }
             .firstOrNull { candidate -> validId(candidate) && servers.none { it.id == candidate } }
             ?: return McpServerSaveResult.Failure(McpServerSaveFailure.STORAGE)
-        // Editing a server keeps its captured OAuth grant fields; they are only replaced
-        // through an explicit sign-in or refresh.
+        // Editing a server keeps its captured OAuth grant fields, but only while the endpoint
+        // is unchanged: a different endpoint must not inherit the old refresh grant.
         val existing = id?.let { wanted -> servers.firstOrNull { it.id == wanted } }
+        val endpointChanged = existing != null && existing.endpoint != canonicalEndpoint
         return McpServerSaveResult.Saved(
             McpServerConfiguration(
                 id = uniqueId,
                 label = name,
                 endpoint = canonicalEndpoint,
-                refreshToken = existing?.refreshToken ?: "",
-                tokenEndpoint = existing?.tokenEndpoint ?: "",
-                clientId = existing?.clientId ?: "",
+                refreshToken = if (endpointChanged) "" else existing?.refreshToken ?: "",
+                tokenEndpoint = if (endpointChanged) "" else existing?.tokenEndpoint ?: "",
+                clientId = if (endpointChanged) "" else existing?.clientId ?: "",
             )
         )
     }
