@@ -252,6 +252,15 @@ fun AiProvider.runtimeCapabilities(): ProviderRuntimeCapabilities = when (this) 
         streamsText = true,
         reportsResolvedModel = false
     )
+    AiProvider.XAI -> ProviderRuntimeCapabilities(
+        transport = NativeChatTransport.OPENAI_RESPONSES,
+        systemInstructionPlacement = SystemInstructionPlacement.NATIVE_FIELD,
+        conversationStateStrategy = ConversationStateStrategy.BOUNDED_PROVIDER_CONTENT_REPLAY,
+        // Conservative first slice: text chat only until xAI tool support is verified per model.
+        clientToolCallingStrategy = ClientToolCallingStrategy.NONE,
+        streamsText = true,
+        reportsResolvedModel = false
+    )
     AiProvider.DEEPSEEK,
     AiProvider.KIMI,
     AiProvider.MISTRAL,

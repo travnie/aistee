@@ -5,6 +5,7 @@ Delivered feature index, reviewed **9 December 2026** against the documented mai
 ## 🌐 Web and native provider runtime
 
 - Direct OpenAI API-key Web Search: per-send action, bounded visible context and clickable inline citation markers; no MCP, active skills, offline queue or provider fallback. Markdown formatting and cited block links preserved; Markdown exports retain source links. Device/provider verification pending.
+- Direct xAI Grok provider over the Responses API: own API key (encrypted at rest), `POST /v1/responses` with cancellable SSE streaming and one-shot mode, live `/v1/models` catalog, minimal Responses payload (no OpenAI service tiers/web search). Kept separate from Grok Web/SuperGrok; no tools, X Search or file lifecycle yet.
 - Claude document questions: write a draft in a supported Claude API-key chat, then choose Ask Claude for one Project Library text document (64 KiB max). Review the document title, question and billed route. The request sends the selected document, question and a fixed instruction to treat the document as untrusted evidence. Completed answers show validated quotations and source line ranges. Live API verification pending.
 
 - Local AI brand marks: 24 theme-tinted vector assets from pinned Lobe Icons, shared provider/model-family mapping, generic fallback. Native provider chips, model picker and response headers; Web toolbar and drawer. Unknown model IDs do not imply provider identity or capabilities. Character.AI retains the site favicon/generic fallback.

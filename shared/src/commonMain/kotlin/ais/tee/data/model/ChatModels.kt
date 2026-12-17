@@ -346,6 +346,14 @@ enum class AiProvider(
         description = "Vercel AI Gateway with a live text-model catalog and account budget controls",
         participatesInDefaultCompare = false,
     ),
+    XAI(
+        id = "xai",
+        displayName = "xAI Grok",
+        shortName = "xAI",
+        defaultModel = "grok-4",
+        availableModels = listOf("grok-4"),
+        description = "xAI Grok models over the Responses API with a live model catalog",
+    ),
     CUSTOM(
         id = "custom",
         displayName = "Custom endpoint",
@@ -379,6 +387,7 @@ data class ApiKeyConfig(
     val openRouterKey: String = "",
     val aiHubMixKey: String = "",
     val vercelAiGatewayKey: String = "",
+    val xaiKey: String = "",
     /** User's own OpenAI-compatible endpoint; usable only through [customEndpointBaseUrl]. */
     val customEndpointUrl: String = "",
     /** Optional: many self-hosted endpoints take no key. */
@@ -400,6 +409,7 @@ fun ApiKeyConfig.hasKeyFor(provider: AiProvider): Boolean = when (provider) {
     AiProvider.OPENROUTER -> openRouterKey.isNotBlank()
     AiProvider.AIHUBMIX -> aiHubMixKey.isNotBlank()
     AiProvider.VERCEL -> vercelAiGatewayKey.isNotBlank()
+    AiProvider.XAI -> xaiKey.isNotBlank()
     // The endpoint is the credential here; its key is optional.
     AiProvider.CUSTOM -> customEndpointBaseUrl() != null
     AiProvider.ALL -> false
@@ -497,7 +507,7 @@ data class GatewayModelCatalogEntry(
 
 fun AiProvider.usesLiveGatewayModelCatalog(): Boolean =
     this == AiProvider.OPENROUTER || this == AiProvider.AIHUBMIX || this == AiProvider.VERCEL ||
-        this == AiProvider.CUSTOM
+        this == AiProvider.XAI || this == AiProvider.CUSTOM
 
 fun gatewayModelOptions(
     provider: AiProvider,

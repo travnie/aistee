@@ -51,6 +51,12 @@ object OpenAiCompatibleProtocol {
         AiProvider.VERCEL to OpenAiCompatibleProviderConfig(
             endpointUrl = "https://ai-gateway.vercel.sh/v1/chat/completions",
             modelCatalogUrl = "https://ai-gateway.vercel.sh/v1/models"
+        ),
+        // xAI chats over the Responses API (dispatched separately); this entry only
+        // supplies the live /v1/models catalog URL for the provider picker.
+        AiProvider.XAI to OpenAiCompatibleProviderConfig(
+            endpointUrl = "https://api.x.ai/v1/responses",
+            modelCatalogUrl = "https://api.x.ai/v1/models"
         )
     )
 

@@ -915,6 +915,28 @@ class AiChatServiceTest {
     }
 
     @Test
+    fun xaiPayloadIsMinimalResponsesWithoutOpenAiOnlyFields() {
+        val service = AiChatService()
+        val input = service.buildOpenAiResponseInput(
+            prompt = FOLLOW_UP,
+            conversationHistory = emptyList(),
+            modelName = "grok-4",
+        )
+        val buffered = service.buildXaiRequestPayload("grok-4", stream = false, SYSTEM_PROMPT, input)
+        val streaming = service.buildXaiRequestPayload("grok-4", stream = true, null, input)
+
+        assertEquals("grok-4", buffered.getValue("model").jsonPrimitive.content)
+        assertEquals("false", buffered.getValue("store").jsonPrimitive.content)
+        assertEquals(SYSTEM_PROMPT, buffered.getValue("instructions").jsonPrimitive.content)
+        assertFalse("stream" in buffered)
+        assertFalse("include" in buffered)
+        assertFalse("service_tier" in buffered)
+        assertFalse("tools" in buffered)
+        assertEquals("true", streaming.getValue("stream").jsonPrimitive.content)
+        assertFalse("instructions" in streaming)
+    }
+
+    @Test
     fun accountPlanOpenAiPayloadForcesPreviewStreamingWithoutChangingApiKeyDefault() {
         val service = AiChatService()
         val input = service.buildOpenAiResponseInput(

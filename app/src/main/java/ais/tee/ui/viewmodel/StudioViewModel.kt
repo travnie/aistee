@@ -1925,6 +1925,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         openRouterKey: String = "",
         aiHubMixKey: String = "",
         vercelAiGatewayKey: String = "",
+        xaiKey: String = "",
         customEndpointUrl: String = "",
         customEndpointKey: String = "",
         customEndpointModel: String = "",
@@ -1941,6 +1942,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             openRouterKey = openRouterKey.trim(),
             aiHubMixKey = aiHubMixKey.trim(),
             vercelAiGatewayKey = vercelAiGatewayKey.trim(),
+            xaiKey = xaiKey.trim(),
             // Stored normalized; anything that is not a usable HTTPS base URL is dropped.
             // The prefilled stored value passes through untouched: no second suffix strip.
             customEndpointUrl = customEndpointUrlForSave(customEndpointUrl, previous.customEndpointUrl),
