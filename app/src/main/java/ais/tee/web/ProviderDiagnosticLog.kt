@@ -45,8 +45,9 @@ private const val MAX_DETAIL_CHARS = 120
  */
 internal fun sanitizeDiagnosticDetail(raw: String?): String {
     if (raw == null) return ""
-    val withoutUrls = raw.replace(Regex("https?://[^\\s\"']+")) { match ->
-        val host = providerDiagnosticsHost(match.value)
+    val withoutUrls = raw.replace(Regex("['\"]{0,2}https?://[^\\s\"']+['\"]{0,2}")) { match ->
+        val url = match.value.trimStart('"', '\'').trimEnd('"', '\'')
+        val host = providerDiagnosticsHost(url)
         if (host != null) "host=$host" else "host=unavailable"
     }
     return withoutUrls
