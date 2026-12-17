@@ -43,6 +43,8 @@ internal fun WebChatToolsDialog(
     onShowTextZoom: () -> Unit,
     onShowPromptVault: () -> Unit,
     onShowDraftVault: () -> Unit,
+    onBackupSettings: () -> Unit,
+    onRestoreSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -91,6 +93,19 @@ internal fun WebChatToolsDialog(
                     leadingContent = { Icon(Icons.Default.EditNote, contentDescription = null) },
                     modifier = Modifier.clickable(role = Role.Button, onClick = onShowDraftVault)
                         .testTag("btn_web_draft_vault"),
+                    colors = rowColors,
+                )
+                HorizontalDivider()
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.web_tools_settings_backup)) },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onBackupSettings)
+                        .testTag("btn_web_settings_backup"),
+                    colors = rowColors,
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.web_tools_settings_restore)) },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onRestoreSettings)
+                        .testTag("btn_web_settings_restore"),
                     colors = rowColors,
                 )
             }
