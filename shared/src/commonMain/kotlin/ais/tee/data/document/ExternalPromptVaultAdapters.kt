@@ -52,7 +52,7 @@ class ExternalPromptVaultImport private constructor(
         internal fun create(
             adapterId: String,
             adapterLabel: String,
-            prompts: List<PortablePrompt>,
+            prompts: List<ExternalVaultPrompt>,
             skipped: Int,
         ): ExternalPromptVaultImport =
             ExternalPromptVaultImport(adapterId, adapterLabel, prompts, skipped)
