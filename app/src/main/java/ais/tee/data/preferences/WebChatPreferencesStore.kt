@@ -4,6 +4,8 @@ import android.content.Context
 import ais.tee.data.model.ProviderIdentityMethod
 import ais.tee.data.model.WebAiService
 import ais.tee.data.model.WebProviderLayout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 internal fun resolveWebService(id: String?): WebAiService =
     WebAiService.entries.firstOrNull { service ->
@@ -123,6 +125,61 @@ internal class WebChatPreferencesStore(context: Context) {
 
     fun saveDiagnosticLogEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(DIAGNOSTIC_LOG_ENABLED_KEY, enabled).apply()
+    /** Plaintext portable snapshot of Aistee-owned Web chat settings. Caller must disclose scope. */
+    fun exportSettingsArchive(): String {
+        val layout = loadProviderLayout()
+        val disabledTurnNavigation = loadDisabledTurnNavigationServices()
+        return Json.encodeToString(
+            WebChatSettingsArchive(
+                version = 1,
+                favorites = layout.favorites.map { it.id },
+                hidden = layout.hidden.map { it.id },
+                order = layout.order.map { it.id },
+                preferredIdentityMethod = loadPreferredIdentityMethod()?.name,
+                providers = WebAiService.entries.map { service ->
+                    WebProviderSettingsArchive(
+                        provider = service.id,
+                        comfortableWidth = loadComfortableWidth(service),
+                        trackerBlocking = loadTrackerBlocking(service),
+                        textZoom = loadTextZoom(service),
+                        turnNavigationDisabled = service in disabledTurnNavigation,
+                    )
+                },
+            )
+        )
+    }
+
+    /**
+     * Validated atomic replace of the Web chat settings sections. An invalid archive
+     * is rejected before any write, so existing preferences stay untouched on failure.
+     */
+    fun importSettingsArchive(raw: String): WebChatSettingsImportResult {
+        val archive = validateSettingsArchive(raw)
+            ?: return WebChatSettingsImportResult.Rejected("Invalid Web chat settings backup")
+        val editor = preferences.edit()
+        editor.putStringSet(FAVORITE_SERVICES_KEY, archive.favorites.toSet())
+            .putStringSet(HIDDEN_SERVICES_KEY, archive.hidden.toSet())
+            .putString(PROVIDER_ORDER_KEY, archive.order.joinToString(","))
+        if (archive.preferredIdentityMethod == null) {
+            editor.remove(PREFERRED_IDENTITY_METHOD_KEY)
+        } else {
+            editor.putString(PREFERRED_IDENTITY_METHOD_KEY, archive.preferredIdentityMethod)
+        }
+        val disabledTurnNavigation = mutableSetOf<String>()
+        archive.providers.forEach { provider ->
+            val id = WebAiService.entries.first { it.id == provider.provider }.id
+            editor.putBoolean(COMFORTABLE_WIDTH_PREFIX + id, provider.comfortableWidth)
+                .putBoolean(TRACKER_BLOCKING_PREFIX + id, provider.trackerBlocking)
+            if (provider.textZoom == null) {
+                editor.remove(TEXT_ZOOM_PREFIX + id)
+            } else {
+                editor.putString(TEXT_ZOOM_PREFIX + id, provider.textZoom.toString())
+            }
+            if (provider.turnNavigationDisabled) disabledTurnNavigation.add(id)
+        }
+        editor.putStringSet(DISABLED_TURN_NAVIGATION_KEY, disabledTurnNavigation)
+        editor.apply()
+        return WebChatSettingsImportResult.Imported(providers = archive.providers.size)
     }
 
     fun loadPreferredIdentityMethod(): ProviderIdentityMethod? = resolvePreferredIdentityMethod(
