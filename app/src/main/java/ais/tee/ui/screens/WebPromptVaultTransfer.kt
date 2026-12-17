@@ -60,6 +60,24 @@ internal fun promptBackupImportMessage(
 private fun promptImportDestination(projectId: String): String =
     if (projectId == DEFAULT_PROJECT_ID) "Project Library Inbox" else "the selected project"
 
+/** External vault import: folders map to Project Library projects; tags are counted as dropped. */
+internal fun externalVaultImportMessage(
+    summary: StudioViewModel.ExternalVaultImportSummary,
+    source: String,
+    projectId: String,
+): String {
+    val result = summary.result
+    val base = promptBackupImportMessage(result, source, summary.dropped, projectId)
+    val notes = buildList {
+        if (summary.foldersMapped > 0) {
+            val created = if (summary.projectsCreated > 0) ", ${summary.projectsCreated} created" else ""
+            add("${summary.foldersMapped} folders mapped to projects$created")
+        }
+        if (summary.tagsDropped > 0) add("${summary.tagsDropped} tags dropped (no local tag store)")
+    }
+    return if (notes.isEmpty()) base else "$base ${notes.joinToString("; ")}."
+}
+
 internal fun promptBackupExportMessage(exported: Int, omitted: Int): String =
     if (omitted == 0) "Exported $exported prompts as JSON."
     else "Exported $exported prompts as JSON. $omitted unreadable or non-portable left out."
@@ -135,10 +153,10 @@ internal fun rememberWebPromptVaultTransfer(viewModel: StudioViewModel): WebProm
                     backup != null -> promptBackupImportMessage(
                         viewModel.importPortablePrompts(backup, projectId), projectId = projectId,
                     )
-                    external != null -> promptBackupImportMessage(
-                        viewModel.importExternalPromptVault(external, projectId),
-                        external.adapterLabel, external.skipped, projectId,
-                    )
+                    external != null -> {
+                        val summary = viewModel.importExternalPromptVault(external, projectId)
+                        externalVaultImportMessage(summary, external.adapterLabel, projectId)
+                    }
                     prompt == null -> "Invalid or unsupported prompt JSON."
                     viewModel.importPortablePrompt(prompt, projectId) ->
                         "Prompt imported into ${promptImportDestination(projectId)}."
