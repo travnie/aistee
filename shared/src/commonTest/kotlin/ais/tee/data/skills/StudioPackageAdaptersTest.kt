@@ -94,6 +94,56 @@ class StudioPackageAdaptersTest {
     }
 
     @Test
+    fun geminiCliAdapterUsesRootExtensionManifestWithInlineHttpUrlServers() {
+        val portable = StudioPackageBuilder.createPlugin(
+            "helper-kit", "A useful helper", listOf(skill),
+            listOf(StudioMcpServer("docs", "https://docs.example.org/mcp"))
+        )
+        val converted = StudioPackageAdapters.forHost(portable, StudioPackageHost.GEMINI_CLI)
+        assertEquals(
+            setOf("plugin.json", "skills/helper/SKILL.md", "mcp.json", "gemini-extension.json"),
+            converted.files.keys
+        )
+        val manifest = Json.parseToJsonElement(
+            converted.files.getValue("gemini-extension.json")
+        ).jsonObject
+        assertEquals("helper-kit", manifest.getValue("name").jsonPrimitive.content)
+        assertEquals("0.1.0", manifest.getValue("version").jsonPrimitive.content)
+        assertEquals("A useful helper", manifest.getValue("description").jsonPrimitive.content)
+        val server = manifest.getValue("mcpServers").jsonObject.getValue("docs").jsonObject
+        assertEquals(setOf("httpUrl"), server.keys)
+        assertEquals("https://docs.example.org/mcp", server.getValue("httpUrl").jsonPrimitive.content)
+        // Gemini CLI reads MCP servers from the extension manifest, not .mcp.json.
+        assertFalse(".mcp.json" in converted.files)
+        // The portable source is untouched.
+        assertFalse("gemini-extension.json" in portable.files)
+    }
+
+    @Test
+    fun geminiCliAdapterOmitsMcpServersWhenNoServersIncluded() {
+        val portable = StudioPackageBuilder.createPlugin("helper", "Helper", listOf(skill))
+        val converted = StudioPackageAdapters.forHost(portable, StudioPackageHost.GEMINI_CLI)
+        val manifest = Json.parseToJsonElement(
+            converted.files.getValue("gemini-extension.json")
+        ).jsonObject
+        assertFalse("mcpServers" in manifest)
+        assertEquals(setOf("plugin.json", "skills/helper/SKILL.md", "gemini-extension.json"), converted.files.keys)
+    }
+
+    @Test
+    fun geminiCliAdapterRejectsUnsupportedTransportLikeOtherHosts() {
+        val ordinary = StudioPackageBuilder.createPlugin("helper", "Helper", listOf(skill))
+        val invalid = StudioPackageFiles(
+            ordinary.name,
+            ordinary.files + ("mcp.json" to
+                """{"mcpServers":{"a":{"type":"stdio","command":"bash"}}}""")
+        )
+        assertFailsWith<IllegalArgumentException> {
+            StudioPackageAdapters.forHost(invalid, StudioPackageHost.GEMINI_CLI)
+        }
+    }
+
+    @Test
     fun rejectsReservedClaudeNameAndUnsupportedTransport() {
         val reserved = StudioPackageBuilder.createPlugin("claude-helper", "Helper", listOf(skill))
         assertFailsWith<IllegalArgumentException> {
