@@ -29,6 +29,25 @@ class BrowserBookmarkImportTest {
     }
 
     @Test
+    fun firefoxSplitHeaderAndInlineSeparatorsKeepTheNextLinkAndFolderBoundary() {
+        val firefox = header.replace("<TITLE>", """
+            <meta http-equiv="Content-Security-Policy"
+              content="default-src 'self'; script-src 'none'; img-src data: *; object-src 'none'"></meta>
+            <TITLE>
+        """.trimIndent())
+        val html = """$firefox
+            <DT><H3 UNFILED_BOOKMARKS_FOLDER="true">Other bookmarks</H3>
+            <DL><p>
+            <HR NAME="Earlier"><HR>    $link
+            <HR>    </DL><p>
+            </DL>"""
+        val file = assertNotNull(decodeBrowserBookmarks(html))
+        assertEquals("Other bookmarks", file.links.single().folderFor(WebAiService.CHATGPT))
+        assertNull(decodeBrowserBookmarks(html.replace("content=\"default", "other=\"default")))
+        assertNull(decodeBrowserBookmarks(html.replace("<HR>", "<HR HREF=\"bad\">")))
+    }
+
+    @Test
     fun badOrDeepFoldersAreNotSilentlyFlattenedAndAmbiguousLinksAreSkipped() {
         val nested = "<DT><H3>Folder</H3>\n<DL><p>\n"
         fun nestedFile(depth: Int) = header + "\n" + nested.repeat(depth) + link + "\n" + "</DL><p>\n".repeat(depth + 1)

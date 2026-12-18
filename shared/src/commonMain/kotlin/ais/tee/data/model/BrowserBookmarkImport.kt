@@ -39,10 +39,21 @@ fun decodeBrowserBookmarks(raw: String): BrowserBookmarkFile? {
     var aisteeExport = false
     var comment = false
     var skipped = 0
-    for (line in lines) {
+    while (lines.hasNext()) {
+        val rawLine = lines.next()
+        val line = if (started) rawLine.skipBrowserSeparators() ?: return null else rawLine
         if (finished) return null
+        if (line.isEmpty()) continue
         if (!started && (comment || line.startsWith("<!--"))) {
             comment = !line.endsWith("-->")
+            continue
+        }
+        // Firefox writes its CSP meta tag on two lines. Consume only that header shape.
+        if (!started && line.equals("<meta http-equiv=\"Content-Security-Policy\"", true)) {
+            if (!lines.hasNext()) return null
+            val policy = lines.next()
+            if (!policy.startsWith("content=\"", true) || !policy.endsWith("\"></meta>", true) ||
+                policy.indexOf('<') != policy.length - "</meta>".length) return null
             continue
         }
         val open = line.equals("<DL><p>", true) || line.equals("<DL>", true)
@@ -74,11 +85,31 @@ fun decodeBrowserBookmarks(raw: String): BrowserBookmarkFile? {
                 if (url == null || title == null) skipped++
                 else links += BrowserBookmarkLink(url, title, folders.toList(), aisteeExport)
             }
-            // Firefox separators and plain descriptions carry no link or folder information.
-            !line.startsWith("<DD>", true) && !line.equals("<HR>", true) -> return null
+            !line.startsWith("<DD>", true) -> return null
         }
     }
     return if (finished) BrowserBookmarkFile(links, skipped) else null
+}
+
+// Firefox's writer omits the newline after a separator, including legacy named separators.
+// Advance one cursor so a long chain of separators never repeatedly copies the whole line.
+private fun String.skipBrowserSeparators(): String? {
+    var offset = 0
+    while (regionMatches(offset, "<HR", 0, 3, ignoreCase = true)) {
+        offset += 3
+        if (regionMatches(offset, " NAME=\"", 0, 7, ignoreCase = true)) {
+            offset += 7
+            while (offset < length && this[offset] != '"') {
+                if (this[offset] == '<' || this[offset] == '>') return null
+                offset++
+            }
+            offset++
+        }
+        if (getOrNull(offset) != '>') return null
+        offset++
+        while (offset < length && this[offset].isWhitespace()) offset++
+    }
+    return if (offset == 0) this else substring(offset)
 }
 
 private fun String.bookmarkHref(): String? {
