@@ -123,6 +123,7 @@ private fun timelineSnapshotValidator(
 internal fun webUserTurnTimelineCheckScript(
     service: WebAiService, token: String, allowMissingSnapshot: Boolean = false
 ): String? {
+    if (ProviderWebRegistry.turnAnchors(service) == null) return null
     val validator = timelineSnapshotValidator(service, token, scanTargets = false) ?: return null
     return """
         (function() {
@@ -150,6 +151,7 @@ internal fun webUserTurnTimelineJumpScript(service: WebAiService, token: String,
                 if (!snapshotValid(snapshot)) return 'failed';
                 var node = snapshot.nodes[$index];
                 if (!node || node.isConnected === false) return 'failed';
+                ${webTurnGestureResetScript()}
                 node.scrollIntoView({ behavior: 'auto', block: 'center' });
                 window.__aisteeUserTurnCursor = { nodeRef: new WeakRef(node), url: String(location.href || '') };
                 return 'moved';
@@ -189,7 +191,11 @@ internal class WebUserTurnTimelineSession(
         val script = webUserTurnTimelineReadScript(service, token)
         if (script == null) { onResult(null); return }
         webView.evaluateJavascript(
-            "(function(){window.__aisteeVerifiedTurnRoute=String(location.href||'');return window.__aisteeVerifiedTurnRoute;})()"
+            """(function(){
+                ${providerRuntimeGuardScript(service, "null")}
+                window.__aisteeVerifiedTurnRoute = String(location.href || '');
+                return window.__aisteeVerifiedTurnRoute;
+            })()"""
         ) { raw ->
             val observed = runCatching { Json.parseToJsonElement(raw).jsonPrimitive }.getOrNull()
             if (!current() || observed?.isString != true || observed.content != pageUrl) {

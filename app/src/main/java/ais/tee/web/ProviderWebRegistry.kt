@@ -166,8 +166,9 @@ internal object ProviderWebRegistry {
     fun generationIdleSelectors(service: WebAiService): List<String> =
         profile(service).generationIdleSelectors
 
-    // Recognized conversation routes for explicit renderer recovery only.
-    fun isConversationRecoveryRoute(service: WebAiService, uri: URI): Boolean {
+    // Narrow conversation paths for explicit renderer recovery and reviewed browser imports.
+    // Callers also enforce the HTTPS, authority and query/fragment policy.
+    fun isConversationRoute(service: WebAiService, uri: URI): Boolean {
         val prefix = when (service) {
             WebAiService.CHATGPT -> "/c/"
             WebAiService.CLAUDE -> "/chat/"

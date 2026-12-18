@@ -1,8 +1,10 @@
 package ais.tee.ui.screens
 
 import ais.tee.R
+import ais.tee.data.model.BROWSER_BOOKMARK_MAX_CHARS
 import ais.tee.data.model.WebAiService
 import ais.tee.data.model.WebChatBookmark
+import ais.tee.data.preferences.BrowserBookmarkPreview
 import ais.tee.data.preferences.WebChatBookmarkImportResult
 import ais.tee.data.preferences.WebChatBookmarkSaveResult
 import ais.tee.data.preferences.WebChatBookmarkStore
@@ -229,6 +231,40 @@ internal fun WebChatBookmarksDialog(
         if (!backup.busy) refresh()
     }
 
+    // Keep the selected file and reviewed links out of saved state. Losing the dialog
+    // cancels the preview, and a picker result alone can never write to the store.
+    var browserPreview by remember(service) { mutableStateOf<BrowserBookmarkPreview?>(null) }
+    var browserStatus by remember(service) { mutableStateOf<String?>(null) }
+    LaunchedEffect(browserStatus) {
+        if (browserStatus != null) bookmarkListState.scrollToItem(0)
+    }
+    val browserPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && actionsEnabled) {
+            busy = true
+            scope.launch {
+                try {
+                    val preview = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
+                        readWebChatBookmarkBackup(input, BROWSER_BOOKMARK_MAX_CHARS)
+                            ?.let(store::previewBrowserBookmarks)
+                    }
+                    browserStatus = when {
+                        preview == null -> "Could not read the bookmarks. Use a UTF-8 Netscape HTML export up to $BROWSER_BOOKMARK_MAX_CHARS characters."
+                        preview.candidates.isEmpty() -> "No new supported conversation links. Skipped ${preview.skipped}."
+                        preview.available == 0 -> "Bookmark storage is full. Remove a bookmark to import more."
+                        else -> { browserPreview = preview; null }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    browserStatus = "Could not read the selected file."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
     val target = editorTarget
     var title by remember(target) { mutableStateOf(target?.bookmark?.title.orEmpty()) }
     var folder by remember(target) { mutableStateOf(target?.bookmark?.folder.orEmpty()) }
@@ -267,6 +303,7 @@ internal fun WebChatBookmarksDialog(
                                 "Only Aistee saves these links. Provider chat history is unchanged.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            browserStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             if (error != null) {
                                 Text(error.orEmpty(), color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall,
@@ -434,6 +471,18 @@ internal fun WebChatBookmarksDialog(
                                     enabled = readable && !loading && actionsEnabled,
                                     modifier = Modifier.testTag("web_bookmarks_import")
                                 ) { Text("Import JSON") }
+                                TextButton(
+                                    onClick = {
+                                        browserStatus = null
+                                        try {
+                                            browserPicker.launch(arrayOf("text/html", "text/plain", "application/octet-stream"))
+                                        } catch (_: ActivityNotFoundException) {
+                                            browserStatus = "No document picker is available."
+                                        }
+                                    },
+                                    enabled = readable && !loading && actionsEnabled,
+                                    modifier = Modifier.testTag("web_bookmarks_import_html")
+                                ) { Text("Import HTML") }
                             }
                         }
                     }
@@ -542,6 +591,29 @@ internal fun WebChatBookmarksDialog(
         modifier = Modifier.testTag(if (target == null) "web_bookmarks_dialog" else "web_bookmarks_editor"),
     )
 
+    browserPreview?.let { preview ->
+        BrowserBookmarkReview(
+            preview = preview,
+            onDismiss = { browserPreview = null },
+            onConfirm = { ids ->
+                browserPreview = null
+                busy = true
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { store.importBrowserBookmarks(preview, ids) }
+                        browserStatus = when (result) {
+                            is WebChatBookmarkImportResult.Rejected -> result.reason
+                            is WebChatBookmarkImportResult.Imported ->
+                                "Added ${result.added} bookmarks. Skipped ${result.skipped} duplicates."
+                        }
+                        refresh()
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+        )
+    }
     pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!busy) pendingDelete = null },
@@ -588,4 +660,62 @@ internal fun WebChatBookmarksDialog(
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
         )
     }
+}
+
+@Composable
+internal fun BrowserBookmarkReview(
+    preview: BrowserBookmarkPreview,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit,
+) {
+    var selected by remember(preview) { mutableStateOf(emptySet<String>()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import conversation links") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).testTag("browser_bookmark_review"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    Text("Choose up to ${preview.available}. Only local bookmarks change. " +
+                        "Skipped ${preview.skipped} unsupported or duplicate links.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (preview.candidates.size <= preview.available) {
+                        val all = selected.size == preview.candidates.size
+                        TextButton(onClick = {
+                            selected = if (all) emptySet() else preview.candidates.mapTo(mutableSetOf()) { it.id }
+                        }) { Text(if (all) "Clear selection" else "Select all") }
+                    }
+                }
+                items(preview.candidates, key = { it.id }) { link ->
+                    val checked = link.id in selected
+                    val enabled = checked || selected.size < preview.available
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(checked, enabled = enabled, role = Role.Checkbox) {
+                                selected = if (it) selected + link.id else selected - link.id
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+                        Column(Modifier.weight(1f)) {
+                            Text(link.title, style = MaterialTheme.typography.titleSmall)
+                            if (link.folder.isNotEmpty()) Text(link.folder, style = MaterialTheme.typography.labelMedium)
+                            Text(link.url, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(selected) },
+                enabled = selected.isNotEmpty(),
+                modifier = Modifier.testTag("browser_bookmark_confirm"),
+            ) { Text("Import (${selected.size})") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

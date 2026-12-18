@@ -19,6 +19,7 @@ private val EXTERNAL_FOLDER_KEYS = listOf("folder", "category")
 private const val MAX_EXTERNAL_FOLDER_CHARS = 80
 private const val MAX_EXTERNAL_TAGS = 32
 private const val MAX_EXTERNAL_TAG_CHARS = 40
+private const val VOYAGER_FORMAT = "gemini-voyager.prompts.v1"
 
 /**
  * One portable prompt plus the external vault metadata Aistee can map: the folder/category
@@ -85,6 +86,7 @@ object ExternalPromptVaultAdapters {
     val adapters: List<ExternalPromptVaultAdapter> = listOf(
         PromptListEnvelopeAdapter,
         BarePromptArrayAdapter,
+        VoyagerPromptAdapter,
     )
 
     /** Lossy external export, bounded by the same portable prompt and UTF-8 limits. */
@@ -92,13 +94,17 @@ object ExternalPromptVaultAdapters {
         val adapter = adapters.firstOrNull { it.id == adapterId } ?: return null
         if (maxUtf8Bytes <= 0 || prompts.size !in 1..PortablePromptBackup.MAX_PROMPTS) return null
         val limit = minOf(maxUtf8Bytes, MAX_EXTERNAL_VAULT_UTF8_BYTES)
-        // JSON punctuation, keys and quotes, plus array separators and optional envelope.
-        var remaining = limit - 2 - (prompts.size - 1) -
-            (if (adapter === PromptListEnvelopeAdapter) 12 else 0)
+        // Measure the ASCII structure separately so an oversized escaped body isn't allocated.
+        val (envelope, entry) = when (adapter) {
+            VoyagerPromptAdapter -> """{"format":"$VOYAGER_FORMAT","items":[]}""" to """{"name":"","text":""}"""
+            PromptListEnvelopeAdapter -> """{"prompts":[]}""" to """{"title":"","content":""}"""
+            else -> "[]" to """{"title":"","content":""}"""
+        }
+        var remaining = limit - envelope.length - (prompts.size - 1)
         for (prompt in prompts) {
             if (!prompt.isValid() || hasUnpairedSurrogate(prompt.title) ||
                 hasUnpairedSurrogate(prompt.text)) return null
-            remaining -= 25 // {"title":"","content":""}
+            remaining -= entry.length
             remaining = consumeJsonStringBytes(prompt.title, remaining) ?: return null
             remaining = consumeJsonStringBytes(prompt.text, remaining) ?: return null
         }
@@ -180,7 +186,9 @@ private object PromptListEnvelopeAdapter : ExternalPromptVaultAdapter {
 
     override fun decode(root: JsonElement): ExternalPromptVaultImport? {
         val obj = root as? JsonObject ?: return null
-        if (obj["kind"]?.stringContent() == PortablePromptBackup.KIND) return null
+        // A malformed or newer Voyager archive must not fall through to a generic shape.
+        if (obj["kind"].stringContent() == PortablePromptBackup.KIND ||
+            obj["format"].stringContent()?.startsWith("gemini-voyager.") == true) return null
         val entries = obj["prompts"] as? JsonArray ?: return null
         return buildImport(this, entries)
     }
@@ -196,6 +204,37 @@ private object BarePromptArrayAdapter : ExternalPromptVaultAdapter {
     override fun decode(root: JsonElement): ExternalPromptVaultImport? {
         val entries = root as? JsonArray ?: return null
         return buildImport(this, entries)
+    }
+}
+
+/** Voyager and Claude Nexus both import text. Voyager also honors name. Each creates its own IDs. */
+private object VoyagerPromptAdapter : ExternalPromptVaultAdapter {
+    override val id = VOYAGER_FORMAT
+    override val label = "Voyager / Claude Nexus v1"
+
+    override fun encode(prompts: List<PortablePrompt>): JsonElement =
+        JsonObject(mapOf(
+            "format" to JsonPrimitive(VOYAGER_FORMAT),
+            "items" to JsonArray(prompts.map { prompt ->
+                JsonObject(mapOf("name" to JsonPrimitive(prompt.title), "text" to JsonPrimitive(prompt.text)))
+            }),
+        ))
+
+    override fun decode(root: JsonElement): ExternalPromptVaultImport? {
+        val obj = root as? JsonObject ?: return null
+        if (obj["format"].stringContent() != VOYAGER_FORMAT ||
+            obj["kind"].stringContent() == PortablePromptBackup.KIND) return null
+        val items = obj["items"] as? JsonArray ?: return null
+        return buildImport(this, items) { item ->
+            val fields = item as? JsonObject ?: return@buildImport null
+            val text = fields["text"].stringContent() ?: return@buildImport null
+            val name = fields["name"].stringContent()?.trim()?.takeIf(String::isNotEmpty)
+                ?: text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty)
+                    ?.take(60)?.dropLastWhile(Char::isHighSurrogate)?.replace('\t', ' ')?.trimEnd()
+                ?: return@buildImport null
+            // Only project the v1 fields. Generic aliases, folders, IDs and sync state are unrelated.
+            validatedPrompt(name, text, folder = null, tagCount = countExternalTags(fields))
+        }
     }
 }
 
@@ -228,6 +267,7 @@ private fun encodeEntries(prompts: List<PortablePrompt>): JsonArray =
 private fun buildImport(
     adapter: ExternalPromptVaultAdapter,
     entries: JsonArray,
+    mapEntry: (JsonElement) -> ExternalVaultPrompt? = ::mapExternalEntry,
 ): ExternalPromptVaultImport? {
     // A recognized vault shape with zero entries is not a vault; a shape whose entries all fail
     // validation still returns a result so the caller can report the rejected count.
@@ -235,7 +275,7 @@ private fun buildImport(
     var skipped = (entries.size - PortablePromptBackup.MAX_PROMPTS).coerceAtLeast(0)
     val prompts = mutableListOf<ExternalVaultPrompt>()
     for (entry in entries.take(PortablePromptBackup.MAX_PROMPTS)) {
-        val mapped = mapExternalEntry(entry)
+        val mapped = mapEntry(entry)
         if (mapped == null) skipped++ else prompts += mapped
     }
     return ExternalPromptVaultImport.create(adapter.id, adapter.label, prompts, skipped)
@@ -252,6 +292,15 @@ private fun mapExternalEntry(entry: JsonElement): ExternalVaultPrompt? {
     val text = EXTERNAL_TEXT_KEYS.firstNotNullOfOrNull { key ->
         obj[key]?.stringContent()?.takeIf { it.isNotBlank() }
     }
+    return validatedPrompt(title, text, sanitizeExternalFolder(obj), countExternalTags(obj))
+}
+
+private fun validatedPrompt(
+    title: String?,
+    text: String?,
+    folder: String?,
+    tagCount: Int,
+): ExternalVaultPrompt? {
     // A lone surrogate would survive isValid but break strict UTF-8 asset encoding downstream,
     // and one over-limit body would abort the rest of the import; drop the entry instead.
     if (title == null || text == null ||
@@ -259,7 +308,7 @@ private fun mapExternalEntry(entry: JsonElement): ExternalVaultPrompt? {
         text.encodeToByteArray().size > MAX_EXTERNAL_PROMPT_TEXT_UTF8_BYTES
     ) return null
     val prompt = PortablePrompt.fromLibrary(title, text).takeIf { it.isValid() } ?: return null
-    return ExternalVaultPrompt(prompt, sanitizeExternalFolder(obj), countExternalTags(obj))
+    return ExternalVaultPrompt(prompt, folder, tagCount)
 }
 
 /** Folder/category becomes a project name; control characters and whitespace are collapsed. */

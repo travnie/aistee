@@ -210,7 +210,7 @@ class WebUserTurnNavigationTest {
             context.languageVersion = Context.VERSION_ES6
             val scope = context.initStandardObjects()
             context.evaluateString(scope, """
-                var location = { href: "$PAGE" };
+                var location = { hostname: 'chatgpt.com', protocol: 'https:', href: "$PAGE" };
                 var listeners = {};
                 var window = {
                     addEventListener: function(event, callback) {
