@@ -114,7 +114,9 @@ internal fun McpAuthorizationControls(
                             singleLine = true, enabled = !state.busy,
                             modifier = Modifier.fillMaxWidth().testTag("mcp_oauth_client_id"))
                         Text("Review the issuer and scopes above. Sign-in opens your browser. No password or cookies are copied. " +
-                            "The grant stays in memory; no refresh or automatic tool call.",
+                            if (state.savedServers.selected(state) != null)
+                                "The access token stays in memory. An optional refresh token is saved encrypted on this device for manual refresh."
+                            else "This session stays in memory. No refresh token is saved.",
                             style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = {
                             state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected) { url -> launchAuthorization(context, url) }
@@ -155,7 +157,7 @@ internal fun McpAuthorizationControls(
             is McpAuthorizationInspection.Failed -> InspectionError(serverResult.reason)
             null -> Unit
         }
-        if (state.busy) {
+        if (state.busy && !state.savedServers.refreshing) {
             Text(when {
                 state.registeringClient -> "Registering public client…"
                 state.signingIn -> "Waiting for browser sign-in…"

@@ -14,6 +14,7 @@ import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.McpChatToolSelection
+import ais.tee.data.model.canDeferMcpTools
 import ais.tee.data.model.McpServerConfiguration
 import ais.tee.data.model.McpToolCatalog
 import ais.tee.data.model.McpToolHints
@@ -82,6 +83,7 @@ internal class NativeMcpChatSelection(
     val catalog: McpToolCatalog,
     val names: List<String>,
     val grant: McpOAuthGrant? = null,
+    val preferDeferred: Boolean = true,
 )
 
 internal enum class NativeMcpChatPromptKind { RUN, SHARE }
@@ -107,6 +109,7 @@ internal data class NativeMcpChatUi(
     val server: McpServerConfiguration? = null,
     val catalog: McpToolCatalog? = null,
     val names: List<String> = emptyList(),
+    val preferDeferred: Boolean = true,
     val armed: Boolean = false,
     val running: Boolean = false,
     val notice: String? = null,
@@ -164,7 +167,7 @@ internal class NativeMcpChatSession(
     }
 
     fun providerScope(selection: NativeMcpChatSelection, generationAllowed: () -> Boolean) =
-        NativeToolRequestScope(dispatchGate, selection.names.toSet()) {
+        NativeToolRequestScope(dispatchGate, selection.names.toSet(), selection.preferDeferred) {
             generationAllowed() && isRequestAllowed(selection)
         }
 
@@ -289,7 +292,7 @@ internal class NativeMcpChatSession(
             lastOAuthChallenge = null
         }
         mutableUi.value = state.copy(
-            server = server, catalog = null, names = emptyList(), notice = null,
+            server = server, catalog = null, names = emptyList(), notice = null, preferDeferred = true,
             authorizationRequired = null, authorized = false,
         )
     }
@@ -300,7 +303,7 @@ internal class NativeMcpChatSession(
         val server = state.server ?: return
         if (!current(session) || !state.pickerOpen || state.busy || state.authorizationRequired != null) return
         val authorization = grant
-        mutableUi.value = state.copy(busy = true, catalog = null, names = emptyList(), notice = null)
+        mutableUi.value = state.copy(busy = true, catalog = null, names = emptyList(), notice = null, preferDeferred = true)
         operation = scope.launch { discoverForPicker(session, server, authorization) }
     }
 
@@ -361,6 +364,14 @@ internal class NativeMcpChatSession(
         mutableUi.update { it.copy(names = names, notice = null) }
     }
 
+    fun setDeferredLoading(enabled: Boolean) {
+        val session = live ?: return
+        val state = mutableUi.value
+        if (!current(session) || !state.pickerOpen || state.busy || state.catalog == null ||
+            !canDeferMcpTools(chatState.value.selectedChatModel, state.names.size)) return
+        mutableUi.value = state.copy(preferDeferred = enabled)
+    }
+
     fun arm() {
         val session = live ?: return
         val state = mutableUi.value
@@ -373,7 +384,7 @@ internal class NativeMcpChatSession(
             mutableUi.update { it.copy(notice = "Selection is no longer valid. Discover tools again.") }
             return
         }
-        armed = NativeMcpChatSelection(session.id, server, catalog, state.names.toList(), grant)
+        armed = NativeMcpChatSelection(session.id, server, catalog, state.names.toList(), grant, state.preferDeferred)
         mutableUi.value = state.copy(pickerOpen = false, armed = true, notice = null)
     }
 

@@ -4,7 +4,7 @@ import ais.tee.data.model.ModelChatMessage
 import java.util.Locale
 
 internal fun formatChatResponseDiagnostics(message: ModelChatMessage): String? = buildList {
-    message.latencyMs?.let { add("${it}ms") }
+    message.latencyMs?.let { add(if (message.mcpToolLoading == null) "${it}ms" else "${it}ms elapsed") }
     message.usage?.let { usage ->
         usage.inputTokens?.let { add("${formatTokenCount(it)} in") }
         usage.outputTokens?.let { add("${formatTokenCount(it)} out") }
@@ -12,6 +12,16 @@ internal fun formatChatResponseDiagnostics(message: ModelChatMessage): String? =
         usage.cachedInputTokens?.let { add("${formatTokenCount(it)} cached") }
         usage.reasoningTokens?.let { add("${formatTokenCount(it)} reasoning") }
         usage.costUsd?.let { add(formatReportedCost(it)) }
+    }
+    message.mcpToolLoading?.let { receipt ->
+        val mode = if (receipt.deferred) "on demand" else "up front"
+        add("MCP · ${receipt.selectedTools} selected · $mode")
+        if (message.usage?.inputTokens == null) add("input unknown")
+        val requests = if (receipt.providerRequests == 1) "1 request" else "${receipt.providerRequests} requests"
+        add("${receipt.providerMillis}ms API · $requests")
+        if (receipt.deferred) add(if (receipt.completedSearches == 1) "1 search" else "${receipt.completedSearches} searches")
+        if (receipt.requestedCalls == 0) add("no MCP calls")
+        else add("${receipt.successfulShares}/${receipt.requestedCalls} successful MCP results shared")
     }
 }.joinToString(" • ").takeIf { it.isNotBlank() }
 

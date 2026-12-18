@@ -21,7 +21,7 @@ internal data class McpServerSnapshot(
     val readable: Boolean = true,
 )
 
-/** Call on an IO dispatcher. No catalog, session, authorization or tool grant is persisted. */
+/** Call on an IO dispatcher. Only the explicitly saved refresh credential can outlive a session. */
 internal class McpServerStore(private val persistence: McpServerPersistence) {
     constructor(context: Context) : this(encryptedPersistence(context))
 
@@ -50,8 +50,7 @@ internal class McpServerStore(private val persistence: McpServerPersistence) {
      * The store is encrypted and excluded from Android backup; secrets are never logged.
      */
     fun saveOAuthGrant(
-        id: String,
-        endpoint: String,
+        expected: McpServerConfiguration,
         refreshToken: String,
         tokenEndpoint: String,
         clientId: String,
@@ -59,24 +58,24 @@ internal class McpServerStore(private val persistence: McpServerPersistence) {
         synchronized(lock) {
             val snapshot = readSnapshot()
             if (!snapshot.readable) return@synchronized false
-            val server = snapshot.servers.firstOrNull { it.id == id } ?: return@synchronized false
-            // Never bind a refreshed grant to a record whose endpoint changed meanwhile.
-            if (server.endpoint != endpoint) return@synchronized false
-            if (!McpServerConfigurations.validRefreshToken(refreshToken) ||
+            // Compare the entire original binding under the same lock as the write. A late
+            // response cannot replace a newer sign-in, even on the same saved endpoint.
+            if (expected !in snapshot.servers) return@synchronized false
+            if (refreshToken.isBlank() || tokenEndpoint.isBlank() || clientId.isBlank() ||
+                !McpServerConfigurations.validRefreshToken(refreshToken) ||
                 !McpServerConfigurations.validTokenEndpoint(tokenEndpoint) ||
                 !McpServerConfigurations.validClientId(clientId)
             ) return@synchronized false
-            write(snapshot.servers.map { if (it.id == id) it.copy(
-                refreshToken = refreshToken, tokenEndpoint = tokenEndpoint, clientId = clientId
-            ) else it })
+            val updated = expected.copy(refreshToken = refreshToken, tokenEndpoint = tokenEndpoint, clientId = clientId)
+            updated == expected || write(McpServerConfigurations.replace(snapshot.servers, updated))
         }
 
     /** Clear the stored refresh grant (e.g. after invalid_grant); the access grant stays volatile. */
-    fun clearOAuthGrant(id: String): Boolean = synchronized(lock) {
+    fun clearOAuthGrant(expected: McpServerConfiguration): Boolean = synchronized(lock) {
         val snapshot = readSnapshot()
-        if (!snapshot.readable) return@synchronized false
-        snapshot.servers.any { it.id == id && it.refreshToken.isNotEmpty() } &&
-            write(snapshot.servers.map { if (it.id == id) it.copy(refreshToken = "", tokenEndpoint = "", clientId = "") else it })
+        if (!snapshot.readable || expected !in snapshot.servers) return@synchronized false
+        expected.refreshToken.isEmpty() || write(McpServerConfigurations.replace(snapshot.servers,
+            expected.copy(refreshToken = "", tokenEndpoint = "", clientId = "")))
     }
 
     /** Explicit recovery only: unreadable records are never silently overwritten. */

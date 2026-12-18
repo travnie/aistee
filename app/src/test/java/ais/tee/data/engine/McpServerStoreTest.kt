@@ -127,7 +127,7 @@ class McpServerStoreTest {
 
     @Test fun oauthGrantRoundTripsEncryptedAndClearsOnInvalidGrant() {
         val server = saved()
-        assertTrue(store.saveOAuthGrant(server.id, endpoint, "refresh-token-value", "https://auth.example.org/token", "client-1"))
+        assertTrue(store.saveOAuthGrant(server, "refresh-token-value", "https://auth.example.org/token", "client-1"))
         val stored = store.load().servers.single()
         assertEquals("refresh-token-value", stored.refreshToken)
         assertEquals("https://auth.example.org/token", stored.tokenEndpoint)
@@ -138,20 +138,23 @@ class McpServerStoreTest {
         assertEquals("refresh-token-value", updated.refreshToken)
         assertEquals("https://auth.example.org/token", updated.tokenEndpoint)
 
-        assertTrue(store.clearOAuthGrant(server.id))
+        assertTrue(store.clearOAuthGrant(updated))
         val cleared = store.load().servers.single()
         assertEquals("", cleared.refreshToken)
         assertEquals("", cleared.tokenEndpoint)
         assertEquals("", cleared.clientId)
 
         // Invalid values are rejected without touching the stored record.
-        assertTrue(store.saveOAuthGrant(server.id, endpoint, "ok-token", "https://auth.example.org/token", "client-1"))
-        assertFalse(store.saveOAuthGrant(server.id, endpoint, "bad\ncontrol", "https://auth.example.org/token", "client-1"))
-        assertFalse(store.saveOAuthGrant(server.id, endpoint, "ok", "http://insecure.example.org/token", "client-1"))
+        assertTrue(store.saveOAuthGrant(cleared, "ok-token", "https://auth.example.org/token", "client-1"))
+        val latest = store.load().servers.single()
+        assertFalse(store.clearOAuthGrant(updated))
+        assertFalse(store.saveOAuthGrant(updated, "late", "https://auth.example.org/token", "client-1"))
+        assertFalse(store.saveOAuthGrant(latest, "bad\ncontrol", "https://auth.example.org/token", "client-1"))
+        assertFalse(store.saveOAuthGrant(latest, "ok", "http://insecure.example.org/token", "client-1"))
         assertEquals("ok-token", store.load().servers.single().refreshToken)
-        assertFalse(store.saveOAuthGrant("missing", endpoint, "t", "https://a.example.org", "c"))
+        assertFalse(store.saveOAuthGrant(latest.copy(id = "missing"), "t", "https://a.example.org", "c"))
         // A refreshed grant is never bound to a record whose endpoint changed meanwhile.
-        assertFalse(store.saveOAuthGrant(server.id, "https://changed.example.org/mcp",
+        assertFalse(store.saveOAuthGrant(latest.copy(endpoint = "https://changed.example.org/mcp"),
             "other", "https://auth.example.org/token", "c"))
         assertEquals("ok-token", store.load().servers.single().refreshToken)
     }

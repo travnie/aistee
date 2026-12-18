@@ -25,6 +25,7 @@ internal class NativeToolScopeRevokedException : CancellationException("Tool sco
 class NativeToolRequestScope internal constructor(
     private val gate: Any,
     internal val mcpToolNames: Set<String> = emptySet(),
+    internal val preferDeferred: Boolean = true,
     private val allowed: () -> Boolean,
 ) {
     internal fun isAllowed(): Boolean = allowed()

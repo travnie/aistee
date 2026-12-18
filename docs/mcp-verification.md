@@ -1,0 +1,48 @@
+# MCP verification
+
+## Hosted client metadata
+
+The public [Aistee client document](https://bartek.lol/.well-known/aistee-oauth-client.json) declares a public client, an authorization code grant and the exact loopback callback on port 47836. It does not currently list the refresh grant. Issuers can omit refresh tokens. The app never falls back to registration or another client automatically.
+
+Run the public check explicitly on a connected build host.
+
+```sh
+AISTEE_VERIFY_MCP_CIMD=1 ./gradlew :app:testDebugUnitTest --rerun --tests '*McpHostedCimdTest'
+```
+
+On 2026-12-18, the production metadata inspector and PKCE request builder accepted the following public configurations. A test-only transport restricts requests to the client document and specified public issuer endpoints. It can use the build host's HTTPS proxy. Android transport, browser, callback and account consent require separate device checks.
+
+| Resource | Requested scope | Initial authorization GET |
+| --- | --- | --- |
+| https://mcp.linear.app/mcp | `read` | HTTP 200 |
+| https://mcp.notion.com/mcp | `default` | HTTP 302 to HTTPS, no OAuth error parameter |
+| https://mcp.cloudflare.com/mcp | `user:read` | HTTP 200 |
+
+These are anonymous preflights. The test stops at the first response without following redirects, opening a listener, registering, signing in or exchanging tokens. HTTP 200 can still contain an issuer error page.
+
+For a device check, explicitly select a saved server in Studio → MCP, inspect the challenge, issuer and requested scopes, and choose the hosted client only if advertised. Confirm browser consent and the loopback return. Discover again and approve a harmless test call. Verify that changing the endpoint hides refresh, cancelling never retries the call, and leaving Studio discards the bearer. If the issuer supplies a refresh token, restart, choose the saved server and tap **Refresh sign-in** once. Check rotation and **Forget saved sign-in**. Remove the test authorization at the issuer afterwards. Keep credentials, authorization URLs, request bodies and user content out of test reports.
+
+## Scoped OpenAI tool loading
+
+```sh
+./gradlew :app:testDebugUnitTest --rerun --tests '*ScopedOpenAiToolsTest'
+```
+
+The offline fixture discovers nine synthetic functions, selects the same subset twice and intercepts the serialized OpenAI requests locally. The JUnit report records the UTF-8 bytes and local `o200k_base` count of the `tools` array. It excludes the rest of the request.
+
+| Selected functions | Mode | Bytes | Local tokens |
+| ---: | --- | ---: | ---: |
+| 2 | Up front | 601 | 132 |
+| 2 | On demand | 819 | 189 |
+| 8 | Up front | 2401 | 522 |
+| 8 | On demand | 2883 | 657 |
+
+Both modes transfer every selected schema. The [hosted search](https://developers.openai.com/api/docs/guides/tools-tool-search) declaration adds a namespace, a summary and search instructions. Only the provider can report how much input enters model context or is billed. A separate two-request fixture checks token aggregation, successful result delivery and handling of missing usage. Its synthetic counts provide no evidence of real savings.
+
+### Device comparison with a metered API key
+
+1. Use the same supported direct OpenAI model, processing mode, system profile, clean conversation, harmless test prompt and two to eight read-only MCP tools. Disable unrelated tools. This route incurs API charges.
+2. Select the same functions in the same order. Alternate **Load tools on demand** off and on across fresh chats. Run multiple pairs, keeping the tool inputs, responses and approval choices consistent. Never approve unexpected calls.
+3. Record the displayed mode, completed searches, API request count, reported input and cached tokens, API milliseconds, elapsed milliseconds and successful results shared per requested MCP call. Count failed or cancelled sends separately. Missing usage stays unknown. Compare medians for matched outcomes and report the number of trials.
+
+API time sums buffered provider requests. Elapsed time also includes local work, MCP calls and user decisions. Counts appear on completed replies only. A model can skip search or skip calling tools entirely. No paid comparison has been run for this fixture.

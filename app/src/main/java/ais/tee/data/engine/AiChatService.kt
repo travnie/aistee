@@ -24,7 +24,8 @@ import ais.tee.data.model.MAX_OPENAI_CITATIONS
 import ais.tee.data.model.safeOpenAiCitationUrl
 import ais.tee.data.model.openAiCitationAuthority
 import ais.tee.data.model.supportsOpenAiWebSearch
-import ais.tee.data.model.supportsOpenAiToolSearch
+import ais.tee.data.model.McpToolLoadingReceipt
+import ais.tee.data.model.canDeferMcpTools
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
@@ -51,6 +52,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -285,6 +288,7 @@ class AiChatService(
         val replayState: String?,
         val usage: ProviderUsage?,
         val citations: List<OpenAiCitation> = emptyList(),
+        val mcpToolLoading: McpToolLoadingReceipt? = null,
     )
 
     private data class ClaudeGenerationResult(
@@ -1133,9 +1137,11 @@ class AiChatService(
     }
 
     /** Aggregate two independent completed Responses requests, never stream fragments. */
-    internal fun sumCompletedPlanToolUsage(first: ProviderUsage, second: ProviderUsage): ProviderUsage {
-        fun sum(a: Long?, b: Long?): Long? = if (a != null && b != null) a + b else null
-        fun sumCost(a: Double?, b: Double?): Double? = if (a != null && b != null) a + b else null
+    internal fun sumCompletedToolUsage(first: ProviderUsage, second: ProviderUsage): ProviderUsage {
+        fun sum(a: Long?, b: Long?): Long? =
+            if (a != null && b != null && a >= 0 && b in 0..(Long.MAX_VALUE - a)) a + b else null
+        fun sumCost(a: Double?, b: Double?): Double? =
+            if (a != null && b != null) (a + b).takeIf(Double::isFinite) else null
         return ProviderUsage(
             inputTokens = sum(first.inputTokens, second.inputTokens),
             outputTokens = sum(first.outputTokens, second.outputTokens),
@@ -1215,6 +1221,7 @@ class AiChatService(
         var resolvedModel = effectiveModel
         var providerReplayState: String? = null
         var providerUsage: ProviderUsage? = null
+        var mcpToolLoading: McpToolLoadingReceipt? = null
         var providerCitations: List<OpenAiCitation> = emptyList()
         var claudeDocumentAnswer: ClaudeDocumentAnswer? = null
         var isPartial = false
@@ -1298,6 +1305,7 @@ class AiChatService(
                         }
                         providerReplayState = if (openAiToolRequestScope == null && !useOpenAiWebSearch) result.replayState else null
                         providerUsage = result.usage
+                        mcpToolLoading = result.mcpToolLoading
                         providerCitations = result.citations
                         result.text
                     }
@@ -1386,6 +1394,7 @@ class AiChatService(
                         isPartial = isPartial,
                         latencyMs = latency,
                         usage = providerUsage,
+                        mcpToolLoading = mcpToolLoading,
                         activeProfileNotes = activeNotes,
                         providerReplayState = providerReplayState,
                         endpointTag = customEndpointTag,
@@ -1987,11 +1996,16 @@ class AiChatService(
             modelName = model,
         ).toMutableList()
         val replayItems = mutableListOf<JsonObject>()
-        val deferredMcpNames = requestScope?.mcpToolNames
-            ?.takeIf { it.size > 1 && supportsOpenAiToolSearch(model) }
-            .orEmpty()
+        val selected = requestScope?.mcpToolNames.orEmpty()
+        val deferredMcpNames = selected.takeIf {
+            requestScope?.preferDeferred == true && canDeferMcpTools(model, it.size)
+        }.orEmpty()
         val toolDefinitions = buildOpenAiToolDefinitions(tools, deferredMcpNames)
         var usage: ProviderUsage? = null
+        var providerTime = Duration.ZERO
+        var searches = 0
+        var requested = 0
+        var successful = 0
 
         repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
             currentCoroutineContext().ensureActive()
@@ -2013,6 +2027,8 @@ class AiChatService(
                 .post(requestBody)
                 .build()
 
+            // Measure buffered provider calls only. Run/Share prompts and MCP I/O are separate.
+            val sent = TimeSource.Monotonic.markNow()
             val responseBody = executeCancellableJson(
                 request,
                 "Empty response from OpenAI server",
@@ -2024,22 +2040,43 @@ class AiChatService(
                 },
                 requestScope = requestScope,
             )
+            providerTime += sent.elapsedNow()
             if (requestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
             val parsed = json.parseToJsonElement(responseBody).jsonObject
             ensureOpenAiBufferedResponseCompleted(parsed)
-            usage = mergeProviderUsage(usage, extractOpenAiUsage(parsed))
+            // Each round is a separate billable request. A missing round makes totals unknown.
+            val roundUsage = extractOpenAiUsage(parsed)
+            usage = when {
+                round == 0 -> roundUsage
+                roundUsage == null -> null
+                else -> usage?.let { sumCompletedToolUsage(it, roundUsage) }
+            }
             val output = (parsed[JSON_OUTPUT_KEY] as? JsonArray)
                 ?.mapNotNull { it as? JsonObject }
                 ?: throw IOException("OpenAI response is missing output")
             if (requestScope == null) replayItems += output
 
-            val calls = parseOpenAiToolCalls(parsed, json, deferredMcpNames)
+            if (deferredMcpNames.isNotEmpty()) searches += output.count {
+                it["type"]?.jsonPrimitive?.contentOrNull == "tool_search_call" &&
+                    it["execution"]?.jsonPrimitive?.contentOrNull == "server" &&
+                    it["status"]?.jsonPrimitive?.contentOrNull == "completed"
+            }
+            val calls = parseOpenAiToolCalls(parsed, json, deferredMcpNames, scoped = requestScope != null)
             if (calls.isEmpty()) {
                 return OpenAiGenerationResult(
                     text = extractOpenAiResponseText(parsed)
                         ?: "Received empty message content from OpenAI.",
                     replayState = if (requestScope == null) encodeOpenAiReplayState(replayItems) else null,
                     usage = usage,
+                    mcpToolLoading = if (selected.isEmpty()) null else McpToolLoadingReceipt(
+                        deferred = deferredMcpNames.isNotEmpty(),
+                        selectedTools = selected.size,
+                        providerRequests = round + 1,
+                        providerMillis = providerTime.inWholeMilliseconds,
+                        completedSearches = searches,
+                        requestedCalls = requested,
+                        successfulShares = successful,
+                    ),
                 )
             }
             if (round == MAX_NATIVE_TOOL_ROUNDS - 1) {
@@ -2051,6 +2088,8 @@ class AiChatService(
                 if ("created_by" in item) JsonObject(item - "created_by") else item
             }
             val results = executeNativeToolBatch(calls, tools, executeTool)
+            requested += results.count { it.name in selected }
+            successful += results.count { it.name in selected && !it.isError }
             val resultItems = buildOpenAiToolResultItems(results, deferredMcpNames)
                 .mapNotNull { it as? JsonObject }
             input += resultItems
@@ -3079,7 +3118,7 @@ class AiChatService(
             if (roundUsage == null) {
                 allRoundsReportedUsage = false
             } else if (allRoundsReportedUsage) {
-                usage = usage?.let { sumCompletedPlanToolUsage(it, checkNotNull(roundUsage)) } ?: roundUsage
+                usage = usage?.let { sumCompletedToolUsage(it, checkNotNull(roundUsage)) } ?: roundUsage
             }
             visibleText.append(roundText)
             val completed = completedResponse ?: throw IOException("ChatGPT plan response has no completed output")

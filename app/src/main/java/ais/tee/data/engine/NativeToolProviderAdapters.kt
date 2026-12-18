@@ -139,6 +139,7 @@ internal fun parseOpenAiToolCalls(
     response: JsonObject,
     json: Json = Json,
     deferredMcpNames: Set<String> = emptySet(),
+    scoped: Boolean = deferredMcpNames.isNotEmpty(),
 ): List<ParsedProviderToolCall> =
     (response["output"] as? JsonArray).orEmpty().mapNotNull { element ->
         val item = element as? JsonObject ?: return@mapNotNull null
@@ -149,7 +150,7 @@ internal fun parseOpenAiToolCalls(
         val name = item["name"]?.jsonPrimitive?.contentOrNull
             ?.takeIf(String::isNotBlank)
             ?: error("OpenAI function call is missing name")
-        if (deferredMcpNames.isNotEmpty()) {
+        if (scoped) {
             val expectedNamespace = OPENAI_MCP_TOOL_NAMESPACE.takeIf { name in deferredMcpNames }
             require(item["namespace"]?.jsonPrimitive?.contentOrNull == expectedNamespace) {
                 "OpenAI returned a function call outside its declared namespace"

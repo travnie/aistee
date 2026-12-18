@@ -39,17 +39,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeMcpChatSessionTest {
-    internal class Harness(scope: CoroutineScope, endpoint: String = "https://example.com/mcp", onCancelSend: () -> Unit = {}) {
+    internal class Harness(
+        scope: CoroutineScope, endpoint: String = "https://example.com/mcp",
+        paired: Boolean = false, onCancelSend: () -> Unit = {},
+    ) {
         val server = McpServerConfiguration("demo", "Demo", endpoint)
+        private val extra = if (paired) """,{"name":"lookup","inputSchema":{"type":"object"}}""" else ""
         val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
             server.id, "a".repeat(32),
-            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read","inputSchema":{"type":"object"}}]}}""",
+            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read","inputSchema":{"type":"object"}}$extra]}}""",
             discoveryEndpoint = ais.tee.data.engine.validatedMcpEndpoint(server.endpoint)?.toString(),
         ))
-        val alias = catalog.browse().single().nativeName
+        val alias = catalog.browse().first().nativeName
         private val conversation = NativeChatConversation(
             id = "chat", createdAtEpochMs = 1L, selectedProvider = AiProvider.CHATGPT,
-            selectedModel = "gpt-test",
+            selectedModel = if (paired) "gpt-5.6" else "gpt-test",
         )
         val chat = MutableStateFlow(StudioUiState(
             currentTab = NavigationTab.COMPARE_HUB,

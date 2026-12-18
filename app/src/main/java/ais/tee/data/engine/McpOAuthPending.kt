@@ -13,8 +13,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.Request
-import okhttp3.RequestBody
-import okio.BufferedSink
 
 private val oauthRandom = SecureRandom()
 private val reservedQuery = setOf("client_id", "client_secret", "redirect_uri", "response_type",
@@ -64,15 +62,9 @@ internal class McpOAuthPending private constructor(
             .add("code_verifier", verifier)
             .add("resource", resourceIdentifier)
             .build()
-        val oneShot = object : RequestBody() {
-            override fun contentType() = form.contentType()
-            override fun contentLength() = form.contentLength()
-            override fun writeTo(sink: BufferedSink) = form.writeTo(sink)
-            override fun isOneShot() = true
-        }
         return Request.Builder().url(tokenEndpoint)
             .header("Accept", "application/json")
-            .post(oneShot).build()
+            .post(oneShotMcpBody(form)).build()
     }
 
     private fun evaluate(raw: String): Callback? {
@@ -141,7 +133,7 @@ internal class McpOAuthPending private constructor(
                 clientId, state, verifier)
         }
 
-        private fun checkedOAuthEndpoint(raw: String): HttpUrl? =
+        internal fun checkedOAuthEndpoint(raw: String): HttpUrl? =
             validatedMetadataEndpoint(raw)?.takeUnless { url ->
                 url.queryParameterNames.any { it.lowercase() in reservedQuery }
             }

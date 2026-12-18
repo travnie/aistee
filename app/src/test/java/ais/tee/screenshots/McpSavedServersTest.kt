@@ -30,6 +30,29 @@ class McpSavedServersTest {
 
     @Test fun compact() = exerciseSavedServers("mcp_saved_servers_compact_font150", fontScale = 1.5f)
 
+    @Test fun refreshIsAvailableOnlyForTheExactSelectedServerAndCanBeForgottenLocally() {
+        val store = McpServerStore(FakeMcpServerPersistence())
+        val state = McpPreviewState()
+        val original = (store.save(null, "Work", "https://example.org/mcp") as McpServerSaveResult.Saved).server
+        assertTrue(store.saveOAuthGrant(original, "example", "https://issuer.example.org/token", "client"))
+        val server = store.load().servers.single()
+        state.selectServer(server)
+        compose.setContent {
+            AisteeTheme(darkTheme = true) { Surface { McpDiscoveryPanel(state, serverStore = store) } }
+        }
+        compose.waitUntil(5_000) { state.savedServers.snapshot != null }
+        val refresh = compose.onNodeWithTag("mcp_refresh_grant")
+        refresh.assertIsEnabled()
+        compose.onNodeWithTag("mcp_endpoint").performTextReplacement("https://example.org/other")
+        refresh.assertDoesNotExist()
+        compose.runOnIdle { state.selectServer(server) }
+        compose.onNodeWithTag("mcp_discovery_panel").performScrollToNode(hasTestTag("mcp_forget_grant"))
+        compose.onNodeWithTag("mcp_forget_grant").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { !state.savedServers.busy }
+        refresh.assertDoesNotExist()
+        assertEquals(original, store.load().servers.single())
+    }
+
     @Test @Config(qualifiers = "w610dp-h500dp-xxhdpi")
     fun medium() = exerciseSavedServers("mcp_saved_servers_medium")
 

@@ -571,6 +571,8 @@ data class ModelChatMessage(
     /** Untrusted links from an explicit Markdown v2 source frame. Display/export only, never replay. */
     val importedSourceUrls: List<String> = emptyList(),
     val claudeDocumentAnswer: ClaudeDocumentAnswer? = null,
+    /** Local measurement for an explicitly scoped MCP send, separate from provider-reported usage. */
+    val mcpToolLoading: McpToolLoadingReceipt? = null,
 ) {
     /** User text, identifiers, profile notes and opaque replay state are sensitive debug payloads. */
     override fun toString(): String =

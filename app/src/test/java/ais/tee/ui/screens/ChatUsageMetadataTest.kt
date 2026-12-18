@@ -1,6 +1,7 @@
 package ais.tee.ui.screens
 
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.McpToolLoadingReceipt
 import ais.tee.data.model.ProviderUsage
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -51,5 +52,17 @@ class ChatUsageMetadataTest {
             latencyMs = 120
         )
         assertEquals("120ms", formatChatResponseDiagnostics(message))
+    }
+
+    @Test
+    fun mcpIncludesTheActualModeAndSeparatesProviderTimeFromApprovalTime() {
+        val receipt = McpToolLoadingReceipt(true, 3, 2, 94, 1, 2, 1)
+        val message = ModelChatMessage("id", ASSISTANT_SENDER, text = ANSWER_TEXT,
+            latencyMs = 5_000, mcpToolLoading = receipt)
+        assertEquals("5000ms elapsed • MCP · 3 selected · on demand • input unknown • 94ms API · 2 requests • " +
+            "1 search • 1/2 successful MCP results shared", formatChatResponseDiagnostics(message))
+        assertEquals("5000ms elapsed • 240 in • MCP · 3 selected · up front • 94ms API · 2 requests • " +
+            "1/2 successful MCP results shared", formatChatResponseDiagnostics(message.copy(
+            usage = ProviderUsage(inputTokens = 240), mcpToolLoading = receipt.copy(deferred = false))))
     }
 }

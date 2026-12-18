@@ -4,6 +4,7 @@ import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.engine.McpDiscoveryOutcome
 import ais.tee.data.engine.McpOAuthSignIn
 import ais.tee.data.model.MAX_MCP_CHAT_TOOLS
+import ais.tee.data.model.canDeferMcpTools
 import ais.tee.ui.viewmodel.NativeMcpChatPrompt
 import ais.tee.ui.viewmodel.NativeMcpChatPromptKind
 import ais.tee.ui.viewmodel.NativeMcpChatSession
@@ -63,7 +64,7 @@ internal fun NativeMcpChatControls(session: NativeMcpChatSession, chat: StudioUi
     if (state.pickerOpen) {
         if (authRequest != null && authState != null) {
             NativeMcpAuthorizationDialog(authRequest, authState, session, lifecycle)
-        } else NativeMcpPicker(state, session)
+        } else NativeMcpPicker(state, session, chat.selectedChatModel)
     }
     state.prompt?.let { prompt -> key(prompt.id) { NativeMcpConsentDialog(prompt, session) } }
 }
@@ -161,7 +162,7 @@ private fun NativeMcpAuthorizationDialog(
 }
 
 @Composable
-private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSession) {
+private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSession, model: String) {
     var query by remember(state.catalog) { mutableStateOf("") }
     var searchOpen by remember(state.catalog) { mutableStateOf(false) }
     val matches = remember(state.catalog, query) { state.catalog?.browse(query, limit = 21).orEmpty() }
@@ -216,6 +217,25 @@ private fun NativeMcpPicker(state: NativeMcpChatUi, session: NativeMcpChatSessio
                                 }, modifier = Modifier.testTag("native_mcp_search_toggle")) {
                                     Text(if (searchOpen) "Clear search" else "Search")
                                 }
+                            }
+                        }
+                        if (canDeferMcpTools(model, state.names.size)) item(key = "loading") {
+                            Row(
+                                Modifier.fillMaxWidth().toggleable(
+                                    value = state.preferDeferred, role = Role.Switch,
+                                    onValueChange = session::setDeferredLoading,
+                                ).testTag("native_mcp_defer"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Load tools on demand", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "OpenAI receives the selected schemas either way. Turn off to load them all into context up front.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Switch(checked = state.preferDeferred, onCheckedChange = null)
                             }
                         }
                         if (searchOpen) item {

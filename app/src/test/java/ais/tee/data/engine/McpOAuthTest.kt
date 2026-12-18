@@ -301,12 +301,34 @@ class McpOAuthTest {
             serverError.refreshGrant(tokenEndpoint, "client-1", "refresh-secret", resource))
     }
 
+    @Test fun ambiguousErrorsAndUnsafeStoredEndpointsCannotClearOrSendARefreshGrant() = runBlocking {
+        val endpoint = "https://auth.example.org/token".toHttpUrl()
+        val requests = AtomicInteger()
+        val resource = MCP_RESOURCE.toHttpUrl()
+        val bodies = listOf(
+            """{"error":"server_error","error_description":"invalid_grant"}""",
+            """{"error":["invalid_grant"]}""",
+            "invalid_grant",
+            """{"error":"invalid_grant"}""" + " ".repeat(65_536),
+        )
+        val exchange = McpOAuthTokenExchange(OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), 400, bodies[requests.getAndIncrement()])
+        }.build(), clock = System::nanoTime)
+        suspend fun refresh(url: okhttp3.HttpUrl) = exchange.refreshGrant(url, "client", "refresh", resource)
+        assertEquals(McpOAuthResult.Failed, refresh("http://auth.example.org/token".toHttpUrl()))
+        assertEquals(McpOAuthResult.Failed, refresh("https://auth.example.org/token?code=unused".toHttpUrl()))
+        assertEquals(0, requests.get())
+        repeat(bodies.size) { assertEquals(McpOAuthResult.Failed, refresh(endpoint)) }
+        assertEquals(bodies.size, requests.get())
+    }
+
     @Test fun refreshRequestUsesRefreshGrantTypeAndKeepsSecretsInTheBody() {
         val tokenEndpoint = "https://auth.example.org/token".toHttpUrl()
         val resource = MCP_RESOURCE.toHttpUrl()
         val request = McpOAuthTokenExchange.buildRefreshRequest(tokenEndpoint, "client-1", "refresh-secret", resource)
         assertEquals(tokenEndpoint, request.url)
         assertEquals("POST", request.method)
+        assertTrue(request.body!!.isOneShot())
         assertFalse(request.url.toString().contains("refresh-secret"))
         val body = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         assertTrue(body.contains("grant_type=refresh_token"))

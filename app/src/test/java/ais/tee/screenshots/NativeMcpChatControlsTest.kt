@@ -80,6 +80,48 @@ class NativeMcpChatControlsTest {
         }
     }
 
+    @Test @Config(qualifiers = "w610dp-h650dp-xhdpi")
+    fun deferredLoadingIsOptionalAndOnlyAppliesToOneArmedSend() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val h = NativeMcpChatSessionTest.Harness(scope, paired = true)
+        try {
+            compose.setContent {
+                val chat by h.chat.collectAsStateWithLifecycle()
+                AisteeTheme(darkTheme = true) { Surface { NativeMcpChatControls(h.session, chat) } }
+            }
+            compose.onNodeWithTag(PICKER).performClick()
+            compose.waitUntil(5_000) { !h.session.ui.value.busy }
+            compose.runOnIdle {
+                h.session.chooseServer(h.server)
+                h.session.discover()
+            }
+            compose.waitUntil(5_000) { h.session.ui.value.catalog != null }
+            val list = compose.onNodeWithTag("native_mcp_tool_list")
+            val toggle = compose.onNodeWithTag("native_mcp_defer")
+            h.catalog.browse().forEach { tool ->
+                toggle.assertDoesNotExist()
+                val tag = "native_mcp_tool_${tool.nativeName}"
+                list.performScrollToNode(hasTestTag(tag))
+                compose.onNodeWithTag(tag).performClick()
+            }
+            list.performScrollToNode(hasTestTag("native_mcp_defer"))
+            toggle.assertIsOn().performClick().assertIsOff()
+            list.captureRoboImage("build/outputs/roborazzi/native_mcp_defer.png")
+            compose.onNodeWithTag("native_mcp_arm").performClick()
+            compose.runOnIdle {
+                val selection = requireNotNull(h.session.armedSelection())
+                h.session.setDeferredLoading(true)
+                assertFalse(h.session.providerScope(selection) { true }.preferDeferred)
+                assertEquals(0, h.calls)
+                h.session.clear()
+                h.session.openPicker()
+                assertTrue(h.session.ui.value.preferDeferred)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun exercise(size: String, fontScale: Float) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val h = NativeMcpChatSessionTest.Harness(scope)
