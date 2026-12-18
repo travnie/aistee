@@ -35,6 +35,8 @@ CI regenerates the profiles and compares stable Aistee-owned (Lais/tee/) method 
 
 ## Adaptive UI verification
 
+`NativeChatWorkspaceTest` covers the list, chat and optional project pane while resizing from 1400 to 900 to 400 dp and back. It verifies cursor position, saved layout restoration, project/revision checks and explicit insertion. A separate 900 dp scenario uses 1.5× type and checks cancelled and committed back gestures and incognito. The expanded-width `WebViewNavigationRetentionTest` exercises the retained renderer and a native draft on Android. `WebUserTurnTimelineTest` uses intercepted local HTML to exercise the reading bar. Keep sign-in and folding hardware checks separate from these fixtures.
+
 Use the existing Robolectric/Roborazzi screenshots, Compose tests and device smoke journeys. Do not install a second screenshot framework or replace the current adaptive navigation shell.
 
 - Cover the affected compact, medium and expanded layouts, including chat list/detail, WebView chrome, composer + IME, system back, and local Library previews. For larger navigation changes, representative test widths are **400 / 610 / 900 dp**; add tall/short and **1.5× font scale** cases where content can clip.

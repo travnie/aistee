@@ -65,6 +65,7 @@ Delivered feature index, reviewed **9 December 2026** against the documented mai
 ## 📲 Android UI and system integration
 
 - Material 3 Adaptive compact/bottom and wide/rail shell, collapsible wide Web provider panel without replacing retained WebViews, responsive message width, stable Lazy item IDs, reader-aware autoscroll and list/detail panes on larger windows.
+- On wide native chat screens, **Focus chat** hides the side panes. The folder button on the conversation list opens the active project's Library. It shares the conversation slot or occupies a third pane when Material permits three partitions, at least 1200 dp remain after navigation and no separating hinge or tabletop posture interferes. Search conversations by project or filter project files by title and kind. Choose a file to preview local text and explicitly insert its full text into the same draft. The preview is capped at 4096 characters. Back closes the preview first. Compact navigation stays list/detail and incognito hides the supporting Library pane.
 - Startup/provider-switch/native-list-detail/long-scroll Macrobenchmarks and Baseline Profiles. Deterministic streaming benchmark still planned.
 - **Chats**, **Messages** and **Pinned chat** Glance widgets with stable rows and up to eight visible rows on resize; data stays based on local chats, not remote Web scraping.
 - Privacy-safe MessagingStyle notifications, conversation shortcuts, `RemoteInput` native Direct Reply with WorkManager. Provider Web reply is a reviewed, explicit composer handoff, never hidden send.

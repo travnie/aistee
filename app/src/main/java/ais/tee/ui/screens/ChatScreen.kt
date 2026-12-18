@@ -52,6 +52,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -63,6 +64,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -75,11 +77,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldDestinationItem
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
@@ -209,15 +214,70 @@ fun ChatScreen(
     uiState: StudioUiState,
     modifier: Modifier = Modifier,
 ) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        NativeChatWorkspace(viewModel, uiState, maxWidth)
+    }
+}
+
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+private fun NativeChatWorkspace(viewModel: StudioViewModel, uiState: StudioUiState, width: Dp) {
     val navigationScope = rememberCoroutineScope()
     val activeConversationId = uiState.nativeChat.activeConversationId
+    val projectId = uiState.nativeChat.activeConversation?.projectId
+    val archive = uiState.projectLibrary
+    val project = archive.projects.firstOrNull { it.id == projectId }
+        ?.takeIf { uiState.isNativeConversationStoreReady && uiState.isProjectLibraryReady &&
+            !uiState.isActiveConversationIncognito }
+    var requested by rememberSaveable { mutableStateOf(NativeWorkspaceMode.Conversations) }
+    val directive = calculatePaneScaffoldDirective(currentWindowAdaptiveInfoV2())
+    val layout = nativeWorkspaceLayout(
+        width, directive.maxHorizontalPartitions,
+        folded = directive.excludedBounds.isNotEmpty() || directive.maxVerticalPartitions > 1,
+        requested = requested, libraryAvailable = project != null,
+    )
+    val library = remember(activeConversationId, projectId, requested) { NativeLibraryPaneState() }
+    val search = remember { mutableStateOf("") }
+    val historyScroll = rememberLazyListState()
+    fun restoreConversationList() { requested = NativeWorkspaceMode.Conversations }
+    LaunchedEffect(uiState.isActiveConversationIncognito) {
+        if (uiState.isActiveConversationIncognito && requested == NativeWorkspaceMode.Library) restoreConversationList()
+    }
+    val libraryPane: @Composable () -> Unit = {
+        if (project != null && layout.showsLibrary) NativeProjectLibraryPane(
+            state = library,
+            project = project,
+            assets = archive.assets,
+            canInsert = !uiState.isChatGenerating && uiState.pendingChatContextWarning == null,
+            onLoad = viewModel::loadProjectLibraryAssetWithMetadata,
+            onInsert = { asset -> viewModel.insertReviewedAsset(asset, activeConversationId) },
+            onManage = viewModel::openProjectLibrary,
+            onClose = ::restoreConversationList,
+        )
+    }
     val initialDestinationHistory = remember(activeConversationId) {
         nativeChatInitialDestinationHistory(activeConversationId)
     }
+    // The Library is a supporting pane, never a compact destination in the back stack.
     val navigator = rememberListDetailPaneScaffoldNavigator<String>(
+        scaffoldDirective = directive.copy(
+            maxHorizontalPartitions = layout.partitions,
+            defaultPanePreferredWidth = if (layout.wide) 336.dp else directive.defaultPanePreferredWidth,
+        ),
         initialDestinationHistory = initialDestinationHistory,
     )
-    val conversations = uiState.nativeChat.conversations.sortedByDescending { it.updatedAtEpochMs }
+    // A directive change recomputes scaffoldValue, but Adaptive 1.3 keeps the previous
+    // transition target until a navigation operation. Seek to the current (0% back) state
+    // without adding a fake destination or replacing the detail composition and its IME.
+    LaunchedEffect(layout.partitions) {
+        if (navigator.scaffoldState.targetState != navigator.scaffoldValue) navigator.seekBack(fraction = 0f)
+    }
+    val conversations = remember(uiState.nativeChat.conversations) {
+        uiState.nativeChat.conversations.sortedByDescending { it.updatedAtEpochMs }
+    }
+    val projectNames = remember(archive.projects, layout.wide) {
+        if (layout.wide) archive.projects.associate { it.id to it.name } else emptyMap()
+    }
     val navigationRequest = uiState.nativeChatNavigationRequest
 
     LaunchedEffect(navigationRequest?.id) {
@@ -230,6 +290,17 @@ fun ChatScreen(
         viewModel.switchNativeConversation(conversationId)
         navigationScope.launch {
             navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, conversationId)
+        }
+    }
+
+    fun showWorkspace(mode: NativeWorkspaceMode) {
+        navigationScope.launch {
+            // A phone can be on the list when it unfolds. Selecting a chat workspace
+            // makes the active detail the destination to retain on the next fold.
+            if (navigator.currentDestination?.pane != ListDetailPaneScaffoldRole.Detail) {
+                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, activeConversationId)
+            }
+            requested = mode
         }
     }
 
@@ -269,10 +340,11 @@ fun ChatScreen(
 
     NavigableListDetailPaneScaffold(
         navigator = navigator,
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         listPane = {
             AnimatedPane {
-                NativeConversationsPane(
+                if (layout.showsLibrary && layout.partitions == 2) libraryPane()
+                else NativeConversationsPane(
                     conversations = conversations,
                     activeConversationId = activeConversationId,
                     incognitoConversationId = uiState.incognitoConversationId,
@@ -280,17 +352,31 @@ fun ChatScreen(
                     onNewIncognito = ::createIncognitoConversation,
                     onSelect = ::showConversation,
                     onDelete = ::deleteConversation,
+                    search = search,
+                    listState = historyScroll,
+                    projectNames = projectNames,
+                    onToggleLibrary = if (layout.wide && project != null) ({
+                        if (layout.showsLibrary) restoreConversationList() else showWorkspace(NativeWorkspaceMode.Library)
+                    }) else null,
+                    libraryVisible = layout.showsLibrary,
                 )
             }
         },
+        extraPane = if (layout.partitions == 3) ({ AnimatedPane { libraryPane() } }) else null,
         detailPane = {
             AnimatedPane {
                 NativeChatDetailPane(
                     viewModel = viewModel,
                     uiState = uiState,
+                    showFocusAction = layout.showsConversations,
                     onOpenConversations = {
-                        navigationScope.launch {
-                            navigator.navigateTo(ListDetailPaneScaffoldRole.List)
+                        when {
+                            !layout.wide -> navigationScope.launch {
+                                restoreConversationList()
+                                navigator.navigateTo(ListDetailPaneScaffoldRole.List)
+                            }
+                            layout.showsConversations -> showWorkspace(NativeWorkspaceMode.Focus)
+                            else -> restoreConversationList()
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -298,6 +384,20 @@ fun ChatScreen(
             }
         },
     )
+    // Compact back remains owned by the adaptive navigator. Cancelled gestures leave the
+    // supporting pane and any open preview in place.
+    PredictiveBackHandler(enabled = layout.mode != NativeWorkspaceMode.Conversations) { progress ->
+        progress.collect {}
+        if (layout.showsLibrary && library.selected != null) library.selected = null
+        else restoreConversationList()
+    }
+}
+
+private suspend fun StudioViewModel.insertReviewedAsset(asset: ProjectLibraryAsset, conversationId: String): Boolean {
+    val inserted = insertProjectLibraryAssetIntoDraft(asset, MAX_CHAT_PROMPT_IMPORT_CHARS, conversationId)
+    showSnackbar(if (inserted) "Inserted into your prompt. Nothing is sent until you tap Send."
+        else "Could not insert this file. Check its size, version and current draft.")
+    return inserted
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -307,6 +407,7 @@ private fun NativeChatDetailPane(
     viewModel: StudioViewModel,
     uiState: StudioUiState,
     onOpenConversations: () -> Unit,
+    showFocusAction: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -605,16 +706,12 @@ private fun NativeChatDetailPane(
             },
             onOpenAsset = ::openLibrarySource,
             onInsertAsset = if (
-                uiState.nativeChat.activeConversation != null && uiState.isNativeConversationStoreReady
+                uiState.nativeChat.activeConversation != null && uiState.isNativeConversationStoreReady &&
+                !uiState.isChatGenerating && uiState.pendingChatContextWarning == null
             ) {
                 { asset ->
                     scope.launch {
-                        if (viewModel.insertProjectLibraryAssetIntoDraft(asset, MAX_CHAT_PROMPT_IMPORT_CHARS)) {
-                            showProjectLibrary = false
-                            viewModel.showSnackbar("Inserted into your prompt. Nothing is sent until you tap Send.")
-                        } else {
-                            viewModel.showSnackbar("Could not insert that asset; it may be empty or too large.")
-                        }
+                        if (viewModel.insertReviewedAsset(asset, uiState.nativeChat.activeConversationId)) showProjectLibrary = false
                     }
                 }
             } else {
@@ -836,8 +933,8 @@ private fun NativeChatDetailPane(
                                 modifier = Modifier.testTag("btn_native_conversations"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.History,
-                                    contentDescription = "Native conversations",
+                                    imageVector = if (showFocusAction) Icons.AutoMirrored.Outlined.MenuOpen else Icons.Default.History,
+                                    contentDescription = if (showFocusAction) "Focus chat" else "Native conversations",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1742,16 +1839,21 @@ internal fun NativeConversationsPane(
     onNewIncognito: () -> Unit,
     onSelect: (String) -> Unit,
     onDelete: (String) -> Unit,
+    search: MutableState<String> = remember { mutableStateOf("") },
+    listState: LazyListState = rememberLazyListState(),
+    projectNames: Map<String, String> = emptyMap(),
+    onToggleLibrary: (() -> Unit)? = null,
+    libraryVisible: Boolean = false,
 ) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val pendingDelete = conversations.firstOrNull { it.id == pendingDeleteId }
-    var searchQuery by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    var searchQuery by search
     val query = searchQuery.trim()
-    val matchingConversations = remember(conversations, query) {
+    val matchingConversations = remember(conversations, query, projectNames) {
         if (query.isEmpty()) conversations else conversations.filter { conversation ->
             conversation.title.contains(query, ignoreCase = true) ||
-                conversation.selectedProvider.shortName.contains(query, ignoreCase = true)
+                conversation.selectedProvider.shortName.contains(query, ignoreCase = true) ||
+                projectNames[conversation.projectId]?.contains(query, ignoreCase = true) == true
         }
     }
 
@@ -1773,11 +1875,23 @@ internal fun NativeConversationsPane(
         ) {
             item(key = "create") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Native conversations",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (onToggleLibrary == null) "Native conversations" else "Conversations",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onToggleLibrary != null) {
+                            IconToggleButton(
+                                checked = libraryVisible, onCheckedChange = { onToggleLibrary() },
+                                modifier = Modifier.testTag("native_library_toggle"),
+                            ) {
+                                Icon(Icons.Outlined.FolderOpen, contentDescription =
+                                    if (libraryVisible) "Close Project Library pane" else "Open Project Library pane")
+                            }
+                        }
+                    }
                     FilledTonalButton(
                         onClick = onNew,
                         modifier = Modifier.fillMaxWidth().testTag("btn_new_native_conversation"),
@@ -1863,6 +1977,12 @@ internal fun NativeConversationsPane(
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                 )
+                                projectNames[conversation.projectId]?.let { name ->
+                                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isActive) MaterialTheme.colorScheme.onSecondaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Text(
                                     "${conversation.selectedProvider.shortName} • $userTurns ${if (userTurns == 1) "turn" else "turns"}",
                                     style = MaterialTheme.typography.labelSmall,
