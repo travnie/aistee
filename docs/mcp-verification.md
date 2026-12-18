@@ -20,7 +20,9 @@ On 2026-12-18, the production metadata inspector and PKCE request builder accept
 
 These are anonymous preflights. The test stops at the first response without following redirects, opening a listener, registering, signing in or exchanging tokens. HTTP 200 can still contain an issuer error page.
 
-For a device check, explicitly select a saved server in Studio → MCP, inspect the challenge, issuer and requested scopes, and choose the hosted client only if advertised. Confirm browser consent and the loopback return. Discover again and approve a harmless test call. Verify that changing the endpoint hides refresh, cancelling never retries the call, and leaving Studio discards the bearer. If the issuer supplies a refresh token, restart, choose the saved server and tap **Refresh sign-in** once. Check rotation and **Forget saved sign-in**. Remove the test authorization at the issuer afterwards. Keep credentials, authorization URLs, request bodies and user content out of test reports.
+The Android instrumentation test `McpHostedSignInTest` uses the real loopback port and Android Keystore with a synthetic browser callback and intercepted token responses. It reopens an isolated encrypted record, checks that only the refresh grant survives, explicitly rotates it and forgets the sign-in. It never contacts an issuer.
+
+For a signed-in device check, explicitly select a saved server in Studio → MCP, inspect the challenge, issuer and requested scopes, and choose the hosted client only if advertised. Confirm browser consent and the loopback return. Discover again and approve a harmless test call. Verify that changing the endpoint hides refresh, cancelling never retries the call, and leaving Studio discards the bearer. If the issuer supplies a refresh token, restart, choose the saved server and tap **Refresh sign-in** once. Check rotation and **Forget saved sign-in**. Remove the test authorization at the issuer afterwards. Keep credentials, authorization URLs, request bodies and user content out of test reports.
 
 ## Scoped OpenAI tool loading
 
