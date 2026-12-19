@@ -18,6 +18,7 @@ fun AiProvider.brandMark(): AiBrandMark = when (this) {
     AiProvider.OPENROUTER -> AiBrandMark.OPENROUTER
     AiProvider.AIHUBMIX -> AiBrandMark.AIHUBMIX
     AiProvider.VERCEL -> AiBrandMark.VERCEL
+    AiProvider.XAI -> AiBrandMark.GROK
     AiProvider.CUSTOM -> AiBrandMark.CUSTOM
     AiProvider.ALL -> AiBrandMark.COMPARE
 }
@@ -25,7 +26,7 @@ fun AiProvider.brandMark(): AiBrandMark = when (this) {
 fun WebAiService.brandMark(): AiBrandMark = when (this) {
     WebAiService.CHATGPT -> AiBrandMark.OPENAI
     WebAiService.CLAUDE -> AiBrandMark.CLAUDE
-    WebAiService.GEMINI, WebAiService.AI_STUDIO -> AiBrandMark.GEMINI
+    WebAiService.GEMINI, WebAiService.AI_STUDIO, WebAiService.ANTIGRAVITY -> AiBrandMark.GEMINI
     WebAiService.DEEPSEEK -> AiBrandMark.DEEPSEEK
     WebAiService.KIMI -> AiBrandMark.KIMI
     WebAiService.VIBE -> AiBrandMark.MISTRAL
@@ -34,6 +35,7 @@ fun WebAiService.brandMark(): AiBrandMark = when (this) {
     WebAiService.ZAI -> AiBrandMark.ZAI
     WebAiService.COPILOT -> AiBrandMark.COPILOT
     WebAiService.META_AI -> AiBrandMark.META
+    WebAiService.MUSE -> AiBrandMark.MUSE
     WebAiService.VENICE -> AiBrandMark.VENICE
     WebAiService.CHARACTER_AI -> AiBrandMark.CHARACTER_AI
 }

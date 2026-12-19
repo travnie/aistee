@@ -33,7 +33,9 @@ private fun generationActivityScript(
         (() => {
             const selectors = $encodedSelectors;
             const idleSelectors = $encodedIdleSelectors;
-            const trackedSelectors = selectors.concat(idleSelectors);
+            const activeSelector = selectors.join(',');
+            const idleSelector = idleSelectors.join(',');
+            const trackedSelector = selectors.concat(idleSelectors).join(',');
             const trackerKey = "$GENERATION_TRACKER_KEY";
             const signature = JSON.stringify({ selectors, idleSelectors });
             const selectedState = $selectedState;
@@ -44,28 +46,31 @@ private fun generationActivityScript(
                     style.visibility !== 'hidden' &&
                     element.getClientRects().length > 0;
             };
-            const controlsFor = selectorsToMatch => selectorsToMatch.flatMap(selector =>
-                Array.from(document.querySelectorAll(selector)).filter(isVisible)
-            );
-            const generationControls = () => controlsFor(selectors);
-            const idleControls = () => controlsFor(idleSelectors);
-            const trackedControls = () => controlsFor(trackedSelectors);
             const hasActiveGenerationControl = $generationControlPredicate;
-            const isGenerating = () => hasActiveGenerationControl(
-                generationControls(),
-                idleControls()
-            );
+            // One DOM query and visibility check per unique control, not per selector/role.
+            const readActivity = () => {
+                const controls = [];
+                const activeControls = [];
+                const inactiveControls = [];
+                document.querySelectorAll(trackedSelector).forEach(control => {
+                    if (!isVisible(control)) return;
+                    controls.push(control);
+                    if (control.matches(activeSelector)) activeControls.push(control);
+                    if (idleSelector && control.matches(idleSelector)) inactiveControls.push(control);
+                });
+                return { controls, active: hasActiveGenerationControl(activeControls, inactiveControls) };
+            };
 
             let tracker = window[trackerKey];
             if (!tracker || tracker.signature !== signature) {
                 if (tracker && tracker.observer) tracker.observer.disconnect();
                 tracker = {
                     signature,
-                    active: isGenerating(),
+                    active: false,
                     completed: false,
                     completedWhileSelected: false,
                     selected: selectedState === null ? false : selectedState,
-                    controls: trackedControls(),
+                    controls: [],
                     observer: null
                 };
                 window[trackerKey] = tracker;
@@ -73,26 +78,25 @@ private fun generationActivityScript(
             if (selectedState !== null) tracker.selected = selectedState;
 
             const refreshActivity = () => {
-                const controls = trackedControls();
-                const nextActive = isGenerating();
+                const activity = readActivity();
+                const nextActive = activity.active;
                 if (tracker.active && !nextActive) {
                     tracker.completedWhileSelected = tracker.completed
                         ? tracker.completedWhileSelected && tracker.selected
                         : tracker.selected;
                     tracker.completed = true;
+                    tracker.completionSeq = (tracker.completionSeq || 0) + 1;
                 }
                 tracker.active = nextActive;
-                tracker.controls = controls;
+                tracker.controls = activity.controls;
             };
 
             if (!tracker.observer && document.documentElement) {
                 const nodeTouchesGenerationControl = node => {
                     if (!(node instanceof Element)) return false;
-                    return trackedSelectors.some(selector =>
-                        node.matches(selector) ||
-                        node.querySelector(selector) !== null ||
-                        node.closest(selector) !== null
-                    );
+                    return node.matches(trackedSelector) ||
+                        node.querySelector(trackedSelector) !== null ||
+                        node.closest(trackedSelector) !== null;
                 };
                 const nodeContainsTrackedControl = node =>
                     node instanceof Element && tracker.controls.some(control =>
@@ -129,7 +133,7 @@ private fun generationActivityScript(
                     tracker.completed = false;
                     tracker.completedWhileSelected = false;
                 }
-                return completionResult;
+                return (tracker.completionSeq || 1) * 10 + completionResult;
             }
             return 0;
         })();
@@ -200,33 +204,83 @@ internal fun setProviderGenerationTrackerSelected(
 internal fun providerGenerationTrackingSupported(service: WebAiService): Boolean =
     ProviderWebRegistry.generationSelectors(service).isNotEmpty()
 
+internal data class GenerationProbeResult(
+    val observation: WebChatGenerationObservation,
+    val completionSeq: Long?
+)
+
+/**
+ * Parses a probe result: 0/1/2/3 are plain observations; values >= 10 encode a completion token
+ * as `seq * 10 + (2|3)` so a stale ack cannot erase a newer completion.
+ */
+internal fun parseGenerationProbeResult(raw: String?): GenerationProbeResult {
+    val value = raw?.trim()?.toLongOrNull()
+        ?: return GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null)
+    return when {
+        value == 0L -> GenerationProbeResult(WebChatGenerationObservation.IDLE, null)
+        value == 1L -> GenerationProbeResult(WebChatGenerationObservation.GENERATING, null)
+        value == 2L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED, null)
+        value == 3L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED_WHILE_SELECTED, null)
+        value >= 10L -> when (value % 10) {
+            2L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED, value / 10)
+            3L -> GenerationProbeResult(WebChatGenerationObservation.COMPLETED_WHILE_SELECTED, value / 10)
+            else -> GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null)
+        }
+        else -> GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null)
+    }
+}
+
+internal fun probeProviderGenerationActivityWithToken(
+    webView: WebView,
+    service: WebAiService,
+    consumeCompletion: Boolean = true,
+    onResult: (GenerationProbeResult) -> Unit
+) {
+    val pageUrl = webView.url
+    if (pageUrl == null || !providerUrlMatches(service, pageUrl)) {
+        onResult(GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null))
+        return
+    }
+
+    val script = providerGenerationActivityScript(service, consumeCompletion = consumeCompletion)
+    if (script == null) {
+        onResult(GenerationProbeResult(WebChatGenerationObservation.UNKNOWN, null))
+        return
+    }
+
+    webView.evaluateJavascript(script) { rawResult ->
+        onResult(parseGenerationProbeResult(rawResult))
+    }
+}
+
 internal fun probeProviderGenerationActivity(
     webView: WebView,
     service: WebAiService,
     consumeCompletion: Boolean = true,
     onResult: (WebChatGenerationObservation) -> Unit
 ) {
-    val pageUrl = webView.url
-    if (pageUrl == null || !providerUrlMatches(service, pageUrl)) {
-        onResult(WebChatGenerationObservation.UNKNOWN)
-        return
+    probeProviderGenerationActivityWithToken(webView, service, consumeCompletion) { result ->
+        onResult(result.observation)
     }
+}
 
-    val script = providerGenerationActivityScript(service, consumeCompletion = consumeCompletion)
-    if (script == null) {
-        onResult(WebChatGenerationObservation.UNKNOWN)
-        return
-    }
+internal fun acknowledgeGenerationCompletionScript(completionSeq: Long): String = """
+    (() => {
+        const tracker = window["$GENERATION_TRACKER_KEY"];
+        if (tracker && tracker.completionSeq === $completionSeq) {
+            tracker.completed = false;
+            tracker.completedWhileSelected = false;
+        }
+    })();
+""".trimIndent()
 
-    webView.evaluateJavascript(script) { rawResult ->
-        onResult(
-            when (rawResult?.trim()) {
-                "1" -> WebChatGenerationObservation.GENERATING
-                "2" -> WebChatGenerationObservation.COMPLETED
-                "3" -> WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
-                "0" -> WebChatGenerationObservation.IDLE
-                else -> WebChatGenerationObservation.UNKNOWN
-            }
-        )
-    }
+/** Clears the in-page completion latch once a native poll has accepted that exact completion. */
+internal fun acknowledgeProviderGenerationCompletion(
+    webView: WebView,
+    service: WebAiService,
+    completionSeq: Long
+) {
+    val pageUrl = webView.url ?: return
+    if (!providerUrlMatches(service, pageUrl)) return
+    webView.evaluateJavascript(acknowledgeGenerationCompletionScript(completionSeq), null)
 }

@@ -2,6 +2,10 @@ package ais.tee.data.preferences
 
 import android.content.Context
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebChatBookmark
+import ais.tee.data.model.cleanWebBookmarkFolder
+import ais.tee.data.model.cleanWebBookmarkTitle
+import ais.tee.data.model.encodeBrowserBookmarks
 import ais.tee.data.security.EncryptedJsonStore
 import ais.tee.web.providerUrlMatches
 import java.io.InputStream
@@ -18,16 +22,6 @@ private const val MAX_BOOKMARKS = 80
 private const val MAX_URL = 2_048
 internal const val WEB_BOOKMARK_BACKUP_MAX_CHARS = 180_000
 private const val MAX_RECORD = WEB_BOOKMARK_BACKUP_MAX_CHARS
-
-/** Explicit user-created references only. No provider page text, cookies or history scraping. */
-@Serializable
-internal data class WebChatBookmark(
-    val id: String,
-    val providerId: String,
-    val url: String,
-    val title: String,
-    val folder: String,
-)
 
 internal data class WebChatBookmarkSnapshot(
     val bookmarks: List<WebChatBookmark>,
@@ -82,19 +76,6 @@ internal fun safeWebChatBookmarkUrl(service: WebAiService, raw: String?): String
 internal fun webBookmarkIdentityKey(providerId: String, url: String): Pair<String, String> {
     val uri = URI(url)
     return providerId to "https://${uri.host.trimEnd('.').lowercase(Locale.ROOT)}${uri.rawPath}"
-}
-
-internal fun cleanWebBookmarkTitle(raw: String): String? =
-    raw.trim().takeIf { it.length in 1..80 && it.none(Char::isISOControl) }
-
-internal fun cleanWebBookmarkFolder(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return ""
-    val segments = trimmed.split('/')
-    if (segments.size !in 1..3 || trimmed.length > 96) return null
-    if (segments.any { it != it.trim() || it.length !in 1..32 ||
-            it == "." || it == ".." || it.any(Char::isISOControl) }) return null
-    return trimmed
 }
 
 internal interface WebChatBookmarkPersistence {
@@ -180,6 +161,12 @@ internal class WebChatBookmarkStore(private val persistence: WebChatBookmarkPers
         val snapshot = readSnapshot()
         if (!snapshot.readable) null
         else Json.encodeToString(Archive(version = 1, bookmarks = snapshot.bookmarks))
+    }
+
+    /** Browser transfer from the same validated snapshot as the JSON backup. */
+    fun exportBrowserBookmarks(): String? {
+        val snapshot = load()
+        return if (snapshot.readable) encodeBrowserBookmarks(snapshot.bookmarks) else null
     }
 
     /** Merge only. Invalid archives and unreadable local storage never overwrite existing data. */

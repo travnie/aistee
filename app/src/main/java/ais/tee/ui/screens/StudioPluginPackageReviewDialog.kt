@@ -56,6 +56,12 @@ internal fun StudioPluginPackageReviewDialog(
                         label = { Text("Codex / OpenAI") },
                         modifier = Modifier.testTag("studio_export_codex")
                     )
+                    FilterChip(
+                        selected = host == StudioPackageHost.GEMINI_CLI,
+                        onClick = { onHostChanged(StudioPackageHost.GEMINI_CLI) },
+                        label = { Text("Gemini CLI") },
+                        modifier = Modifier.testTag("studio_export_gemini")
+                    )
                 }
                 Text("This ZIP will contain:", style = MaterialTheme.typography.bodyMedium)
                 exportDraft.getOrNull()?.files?.keys?.forEach { path ->
@@ -74,6 +80,9 @@ internal fun StudioPluginPackageReviewDialog(
                             "Portable manifest plus Codex compatibility files. " +
                                 "Test in a local marketplace. Remote MCP publication requires " +
                                 "separate connection setup; no registered app ID is generated."
+                        StudioPackageHost.GEMINI_CLI ->
+                            "gemini-extension.json at the package root with inline MCP servers " +
+                                "(httpUrl); skills load from the conventional skills/ directory."
                         StudioPackageHost.PORTABLE -> "Portable Agent Plugins 1.0 draft."
                     },
                     style = MaterialTheme.typography.bodySmall

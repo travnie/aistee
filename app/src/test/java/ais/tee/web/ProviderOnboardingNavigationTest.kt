@@ -69,7 +69,8 @@ class ProviderOnboardingNavigationTest {
             WebAiService.GROK,
             WebAiService.CHARACTER_AI,
             WebAiService.VENICE,
-            WebAiService.META_AI
+            WebAiService.META_AI,
+            WebAiService.MUSE
         ).forEach { service ->
             assertTrue(service.onboardingCapabilities().hasIdentityAssistedPath)
             assertFalse(ProviderWebRegistry.hasVerifiedTopLevelNavigationPolicy(service))

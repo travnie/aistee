@@ -27,9 +27,9 @@ Kotlin Multiplatform · Android first · Local-first tools
 
 ## :package: Install
 
-**[Download the rolling signed APK](https://github.com/travnie/aistee/releases/download/aistee-latest/aistee.apk)**, updated after successful release builds on `main`.
+[![Download signed APK](https://img.shields.io/badge/Download%20signed%20APK-238636?style=for-the-badge&logo=android&logoColor=white)](https://github.com/travnie/aistee/releases/download/aistee-latest/aistee.apk)
 
-[Versioned releases](https://github.com/travnie/aistee/releases) use `vX.Y` tags matching `versionName`, with `aistee_X.Y.apk` / `aistee_X.Y.aab`. Minimum Android version: **8.0 (API 26)**.
+Minimum Android version: **8.0 (API 26)**.
 
 ## :sparkles: Highlights
 
@@ -73,6 +73,7 @@ Android also accepts shared text, images and application files. Web content is s
 | Claude Code (official app) | External handoff | Claude-owned app/site | Via Claude | Not tracked by Aistee | Studio Tools → Agents; optional plan/code task, GitHub repo + branch, explicit confirmation, no token proxy |
 | Gemini Chat Web | Partial | Fresh Google OAuth may reject embedded user-agents | Yes | Generating + unread | Existing sessions work; embedded OAuth is provider-limited |
 | Google AI Studio | Browser tab preview | Google account in browser, first sign-in unverified | Via AI Studio | Browser-owned | Web chat picker → AI Studio. Encrypted Draft Vault, saved prompts and Studio instruction copy |
+| Google Antigravity | Browser tab preview | Google account in browser; remote session unverified | Provider-owned | Browser-owned | [Remote Control dashboard](https://antigravity.google.com/) ([docs](https://antigravity.google/docs/remote-control/)); local Draft Vault, Prompt Vault and Studio instruction copy |
 | DeepSeek Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Kimi Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Mistral Vibe Web | Full | Provider WebView | Yes | Generating + unread | Provider-scoped activity tracking |
@@ -83,7 +84,9 @@ Android also accepts shared text, images and application files. Web content is s
 | Character.AI Web | Partial | Provider sign-in surface; embedded flow unverified | Documented; embedded unverified | Not yet | Needs device verification |
 | Venice Web | Partial | Provider sign-in surface; embedded flow unverified | Documented; embedded unverified | Not yet | Needs device verification |
 | Meta AI Web | Partial | Provider sign-in surface; embedded flow unverified | Not verified | Not yet | Needs device verification |
+| [Muse.ai Web](https://muse.ai/) | Partial | [Meta account](https://www.meta.com/help/superintelligence/1331373868832401/); embedded flow unverified | Not verified | Not yet | Additional providers in Web Chat; browser tab available |
 | OpenRouter Free | Native gateway | API key | N/A | Native request state | `openrouter/free`; excluded from default All Models compare |
+| xAI Grok (Responses API) | Direct provider | xAI API key | N/A | Native request state | `POST /v1/responses`, cancellable streaming, live `/v1/models` catalog; separate from Grok Web/SuperGrok billing |
 | AIHubMix Free | Native gateway | API key | N/A | Native request state | Zero-cost text models; excluded from default All Models compare |
 | Vercel AI Gateway | Native gateway | API key | N/A | Native request state | Live compatible text-model catalog; account/key budgets remain the spend boundary |
 | Custom endpoint | Native gateway | Your HTTPS base URL, optional key | N/A | Native request state | Any OpenAI-compatible server; live `/models` catalog; excluded from default All Models compare |
@@ -156,6 +159,6 @@ Android keeps minSdk 26; current compile/target SDK levels live in `app/build.gr
 
 <!-- markdownlint-disable MD033 -->
 <!--STARTS_HERE_QUOTE_README-->
-<i>❝When a wise man is advised of his errors, he will reflect on and improve his conduct. When his misconduct is pointed out, a foolish man will not only disregard the advice but rather repeat the same error. — Buddha❞</i>
+<i>❝There was a time when AMD and Intel CPUs used the same socket (Socket 7) and could run on the same motherboard.❞</i>
 <!--ENDS_HERE_QUOTE_README-->
 <!-- markdownlint-enable MD033 -->

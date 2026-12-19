@@ -72,18 +72,21 @@ private const val CHAT_MARKDOWN_CACHE_ENTRIES = 128
 internal class ChatMarkdownRender(val blocks: List<ChatMarkdownBlock>, val math: Map<String, List<ChatMathRun>?>)
 
 // Parsed bubbles survive LazyColumn recycling, so scrolling a long chat does not re-parse.
-private val chatMarkdownCache = LruCache<String, ChatMarkdownRender>(CHAT_MARKDOWN_CACHE_ENTRIES)
+private data class MarkdownRenderKey(val message: String, val sourceLinks: List<Pair<Int, String>>)
+private val chatMarkdownCache = LruCache<MarkdownRenderKey, ChatMarkdownRender>(CHAT_MARKDOWN_CACHE_ENTRIES)
 
 internal fun chatMarkdownCacheKey(messageId: String, text: String): String =
     "$messageId:${text.length}:${text.hashCode()}"
 
 /** Parses and converts math off the main thread; null until parsed or when the text should stay plain. */
 @Composable
-internal fun rememberChatMarkdown(messageId: String, text: String): ChatMarkdownRender? {
-    val key = remember(messageId, text) { chatMarkdownCacheKey(messageId, text) }
+internal fun rememberChatMarkdown(messageId: String, text: String, sourceLinks: List<Pair<Int, String>> = emptyList()): ChatMarkdownRender? {
+    val key = remember(messageId, text, sourceLinks) {
+        MarkdownRenderKey(chatMarkdownCacheKey(messageId, text), sourceLinks.toList())
+    }
     val render by produceState(initialValue = chatMarkdownCache.get(key), key) {
         if (value == null) {
-            value = withContext(Dispatchers.Default) { parseChatMarkdown(text)?.let(::prepareChatMarkdown) }
+            value = withContext(Dispatchers.Default) { parseChatMarkdown(text, sourceLinks)?.let(::prepareChatMarkdown) }
                 ?.also { parsed -> chatMarkdownCache.put(key, parsed) }
         }
     }

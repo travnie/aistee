@@ -101,6 +101,15 @@ class ActiveSkillRuntimeTest {
     }
 
     @Test
+    fun phoneActionsRequireDeclarationAndUserInteraction() {
+        for (tool in listOf(ActiveSkillTool.OPEN_DIALER, ActiveSkillTool.COMPOSE_SMS)) {
+            assertEquals(CapabilityDecision.DENY, activeSkillToolDecision(tool.id, declaration))
+            val optedIn = declaration.copy(tools = declaration.tools + tool)
+            assertEquals(CapabilityDecision.REQUIRES_USER_INTERACTION, activeSkillToolDecision(tool.id, optedIn))
+        }
+    }
+
+    @Test
     fun invocationPolicyRunsOfflineSkillsOnly() {
         val ready = ActiveSkillInvocationContext(
             featureEnabled = true,

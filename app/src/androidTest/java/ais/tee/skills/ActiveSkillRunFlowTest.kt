@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -80,6 +81,31 @@ class ActiveSkillRunFlowTest {
         composeRule.onNodeWithTag("btn_active_skill_allow").performClick()
         waitForTag("active_skill_result")
         composeRule.onNodeWithTag("active_skill_result").assertTextContains("clipboard", substring = true)
+    }
+
+    @Test
+    fun smsDraftShowsRecipientAndMessageBeforeItCanBeDeclined() {
+        addSkill(
+            "compose_sms",
+            """window.aistee_skill_run = () => JSON.stringify({ tools: [
+                { name: 'compose_sms', arguments: { number: '+1 (202) 555-0101', body: 'Draft for review' } }
+            ] });""".trimIndent(),
+        )
+        composeRule.setContent { ActiveSkillRunFlow(skillName = SKILL, store = store, onClose = {}) }
+
+        waitForTag("btn_active_skill_trust")
+        composeRule.onNodeWithTag("btn_active_skill_trust").performClick()
+        waitForTag("btn_active_skill_run")
+        composeRule.onNodeWithTag("btn_active_skill_run").performClick()
+
+        waitForTag("active_skill_consent")
+        composeRule.onNodeWithTag("active_skill_consent").apply {
+            assertTextContains("+12025550101", substring = true)
+            assertTextContains("Draft for review", substring = true)
+        }
+        composeRule.onNodeWithText("Deny").performClick()
+        waitForTag("active_skill_result")
+        composeRule.onNodeWithTag("active_skill_result").assertTextContains("Declined.", substring = true)
     }
 
     @Test

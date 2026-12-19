@@ -68,7 +68,7 @@ class WebChatBookmarksScreenshotTest {
                         currentUrl = chatUrl,
                         onOpen = { opened = it },
                         onDismiss = {},
-                        backup = WebChatBookmarkBackupActions(false, {}, {}),
+                        backup = WebChatBookmarkBackupActions(false, {}, {}, {}),
                         storeOverride = store,
                     )
                 }

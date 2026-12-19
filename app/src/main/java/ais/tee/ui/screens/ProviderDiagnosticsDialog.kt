@@ -2,6 +2,7 @@ package ais.tee.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
@@ -9,16 +10,24 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ais.tee.data.model.WebAiService
 import ais.tee.data.model.WebChatActivityStatus
 import ais.tee.ui.theme.AccentCyan
+import ais.tee.web.ProviderDiagnosticLog
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderDiagnosticsSnapshot
 import ais.tee.web.providerDiagnosticsProbeSummary
+import ais.tee.web.readProviderWebViewCapabilities
 
 private const val DIAGNOSTIC_NONE_YET = "None yet"
 
@@ -37,18 +46,26 @@ internal fun ProviderDiagnosticsDialog(
     fileChooserAcceptTypes: String?,
     fileChooserOutcome: String?,
     probeResult: ProviderDiagnosticsProbeResult?,
+    diagnosticLogEnabled: Boolean,
+    onToggleDiagnosticLog: (Boolean) -> Unit,
+    diagnosticLog: ProviderDiagnosticLog,
+    onCopyLog: (String) -> Unit,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
     onCopyReport: (String) -> Unit
 ) {
+    var webViewCapabilities by remember { mutableStateOf(readProviderWebViewCapabilities()) }
+    var logEntries by remember(diagnosticLogEnabled) { mutableStateOf(diagnosticLog.snapshot()) }
+    val activityTracking = if (activityTrackingSupported) "Configured" else "Not configured"
     val probeSummary = providerDiagnosticsProbeSummary(probeResult)
     val snapshot = ProviderDiagnosticsSnapshot(
         providerName = service.shortName,
         host = host,
         providerOwned = providerOwned,
         webViewPackage = webViewPackage,
+        webViewCapabilities = webViewCapabilities,
         siteMode = if (isDesktopMode) "desktop" else "mobile",
-        activityTracking = if (activityTrackingSupported) "verified" else "not verified",
+        activityTracking = activityTracking.lowercase(),
         activityState = activityStatus.name.lowercase(),
         fileChooserRequests = fileChooserRequests,
         fileChooserMode = fileChooserMode ?: "none",
@@ -88,11 +105,9 @@ internal fun ProviderDiagnosticsDialog(
                 DiagnosticsLine("Host", host)
                 DiagnosticsLine("Provider-owned page", if (providerOwned) "Yes" else "No")
                 DiagnosticsLine("WebView", webViewPackage)
+                DiagnosticsLine("WebView capabilities", webViewCapabilities.summary())
                 DiagnosticsLine("Site mode", if (isDesktopMode) "Desktop" else "Mobile")
-                DiagnosticsLine(
-                    "Activity tracking",
-                    if (activityTrackingSupported) "Verified" else "Not verified"
-                )
+                DiagnosticsLine("Activity tracking", activityTracking)
                 DiagnosticsLine("Current activity", activityStatus.name.lowercase())
                 HorizontalDivider()
                 DiagnosticsLine("File chooser requests", fileChooserRequests.toString())
@@ -102,15 +117,63 @@ internal fun ProviderDiagnosticsDialog(
                 DiagnosticsLine("Last picker outcome", fileChooserOutcome ?: DIAGNOSTIC_NONE_YET)
                 HorizontalDivider()
                 DiagnosticsLine("DOM capability probe", probeSummary)
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = diagnosticLogEnabled,
+                            role = Role.Switch,
+                            onValueChange = onToggleDiagnosticLog
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Diagnostic event log (opt-in)", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Bounded adapter lifecycle, page detection and fallback events. Off by default; no page text, full URLs, cookies or credentials are logged.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = diagnosticLogEnabled, onCheckedChange = null)
+                }
+                if (diagnosticLogEnabled) {
+                    if (logEntries.isEmpty()) {
+                        Text(
+                            "No events recorded yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        logEntries.forEach { entry ->
+                            Text(
+                                entry.render(),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                    Text(
+                        "At most ${ProviderDiagnosticLog.DEFAULT_MAX_ENTRIES} recent entries are kept.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
-                    "DOM counts are capability hints for verification, not proof that sign-in, upload or generation tracking works end to end.",
+                    "Confirm sign-in, uploads and activity tracking on a signed-in device.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = onRefresh) {
+            TextButton(onClick = {
+                webViewCapabilities = readProviderWebViewCapabilities()
+                logEntries = diagnosticLog.snapshot()
+                onRefresh()
+            }) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Refresh")
@@ -118,6 +181,13 @@ internal fun ProviderDiagnosticsDialog(
         },
         dismissButton = {
             Row {
+                if (diagnosticLogEnabled) {
+                    TextButton(onClick = { onCopyLog(diagnosticLog.render()) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy log")
+                    }
+                }
                 TextButton(onClick = { onCopyReport(safeReport) }) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))

@@ -2,7 +2,7 @@ package ais.tee.ui.screens
 
 import ais.tee.R
 import ais.tee.data.model.WebAiService
-import ais.tee.data.preferences.WebChatBookmark
+import ais.tee.data.model.WebChatBookmark
 import ais.tee.data.preferences.WebChatBookmarkImportResult
 import ais.tee.data.preferences.WebChatBookmarkSaveResult
 import ais.tee.data.preferences.WebChatBookmarkStore
@@ -71,6 +71,7 @@ internal data class WebChatBookmarkBackupActions(
     val busy: Boolean,
     val export: () -> Unit,
     val importBackup: () -> Unit,
+    val exportHtml: () -> Unit,
 )
 
 @Composable
@@ -103,20 +104,28 @@ internal fun rememberWebChatBookmarkBackupActions(
         }
     }
 
-    // Register both contracts even with the dialog closed. The registry restores
+    fun exportDocument(uri: Uri?, serialize: WebChatBookmarkStore.() -> String?) {
+        if (uri == null) return
+        transfer(uri, "Could not export bookmarks") { destination ->
+            val bytes = requireNotNull(serialize(WebChatBookmarkStore(context))).encodeToByteArray()
+            try {
+                val output = requireNotNull(context.contentResolver.openOutputStream(destination, "wt"))
+                output.use { it.write(bytes) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // CreateDocument may return an existing URI after overwrite confirmation.
+                return@transfer "Could not export bookmarks. The selected file may be incomplete."
+            }
+            "Exported bookmarks from all providers."
+        }
+    }
+
+    // Register contracts even with the dialog closed. The registry restores
     // the picker result after activity recreation.
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            transfer(uri, "Could not export bookmark backup") { destination ->
-                val json = requireNotNull(WebChatBookmarkStore(context).exportPortableArchive())
-                val output = requireNotNull(context.contentResolver.openOutputStream(destination))
-                output.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                "Exported bookmarks from all providers."
-            }
-        }
-    }
+    ) { uri -> exportDocument(uri, WebChatBookmarkStore::exportPortableArchive) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             transfer(uri, "Could not read bookmark backup") { source ->
@@ -132,6 +141,9 @@ internal fun rememberWebChatBookmarkBackupActions(
             }
         }
     }
+    val exportHtmlLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { uri -> exportDocument(uri, WebChatBookmarkStore::exportBrowserBookmarks) }
 
     fun launchPicker(launch: () -> Unit) {
         if (busy) return
@@ -146,6 +158,7 @@ internal fun rememberWebChatBookmarkBackupActions(
         busy = busy,
         export = { launchPicker { exportLauncher.launch("aistee-web-bookmarks.json") } },
         importBackup = { launchPicker { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) } },
+        exportHtml = { launchPicker { exportHtmlLauncher.launch("aistee-web-bookmarks.html") } },
     )
 }
 
@@ -153,6 +166,7 @@ internal fun rememberWebChatBookmarkBackupActions(
  * All data is user-authored or a user-approved provider URL. Never inspect page contents.
  * Opens only provider-bound, validated references in the already active WebView.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WebChatBookmarksDialog(
     service: WebAiService,
@@ -393,9 +407,9 @@ internal fun WebChatBookmarksDialog(
                     }
                     item(key = "backup") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Export includes bookmarks from ALL providers, not just ${service.shortName}. The JSON file is not encrypted and contains conversation links.",
+                            Text("Exports include saved names, folders, and conversation links from all providers. Files are unencrypted.",
                                 style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(
                                     onClick = {
                                         error = null
@@ -404,6 +418,14 @@ internal fun WebChatBookmarksDialog(
                                     enabled = readable && !loading && actionsEnabled,
                                     modifier = Modifier.testTag("web_bookmarks_export")
                                 ) { Text("Export all JSON") }
+                                TextButton(
+                                    onClick = {
+                                        error = null
+                                        backup.exportHtml()
+                                    },
+                                    enabled = readable && !loading && actionsEnabled,
+                                    modifier = Modifier.testTag("web_bookmarks_export_html")
+                                ) { Text("Export HTML") }
                                 TextButton(
                                     onClick = {
                                         error = null

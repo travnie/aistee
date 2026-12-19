@@ -112,7 +112,9 @@ internal class McpHttpDiscovery(
     suspend fun discover(endpoint: String, serverId: String): McpToolCatalog? =
         (discoverChecked(endpoint, serverId) as? McpDiscoveryOutcome.Success)?.catalog
 
-    suspend fun discoverChecked(endpoint: String, serverId: String): McpDiscoveryOutcome =
+    suspend fun discoverChecked(
+        endpoint: String, serverId: String, requestScope: NativeToolRequestScope? = null,
+    ): McpDiscoveryOutcome =
         withTimeoutOrNull(TOTAL_DISCOVERY_MILLIS) {
             withContext(Dispatchers.IO) {
             if (!MCP_SERVER_ID.matches(serverId)) {
@@ -132,12 +134,12 @@ internal class McpHttpDiscovery(
                     val requestJson = toolsListRequest(id, cursor)
                     val request = Request.Builder()
                         .url(url)
-                        .post(requestJson.toRequestBody(JSON_CONTENT_TYPE))
+                        .post(oneShotMcpBody(requestJson))
                         .header("Accept", "application/json, text/event-stream")
                         .header("MCP-Protocol-Version", MCP_VERSION)
                         .header("Mcp-Method", "tools/list")
                         .build()
-                    val responseJson = requestPage(request, id)
+                    val responseJson = requestPage(request, id, requestScope?.let { it::tryEnqueue })
                         ?: return@withContext McpDiscoveryOutcome.Failure(
                             McpDiscoveryFailure.INVALID_RESPONSE
                         )
@@ -166,6 +168,8 @@ internal class McpHttpDiscovery(
                 val catalog = McpToolCatalog.fromToolsListResponses(serverId, generation, pages, url.toString())
                 if (catalog == null) McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_RESPONSE)
                 else McpDiscoveryOutcome.Success(catalog)
+            } catch (_: McpDispatchBlockedException) {
+                McpDiscoveryOutcome.Failure(McpDiscoveryFailure.INVALID_RESPONSE)
             } catch (required: McpAuthorizationRequiredException) { // skipcq: KT-W1064
                 // HTTP callbacks propagate 401 challenges through suspension.
                 McpDiscoveryOutcome.AuthorizationRequired(required.challenge, required.requestSent)

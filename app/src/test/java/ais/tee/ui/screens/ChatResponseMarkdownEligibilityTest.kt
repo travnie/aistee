@@ -62,6 +62,13 @@ class ChatResponseMarkdownEligibilityTest {
     }
 
     @Test
+    fun importedAssistantKeepsLiteralBodyWithoutProviderIdentity() {
+        val imported = completeResponse.copy(provider = null, isImported = true)
+        assertFalse(shouldRenderChatMarkdown(imported))
+        assertFalse(imported.isCompletedAssistantResponse())
+    }
+
+    @Test
     fun onlyCompletedAssistantAnswersRenderMarkdown() {
         assertTrue(shouldRenderChatMarkdown(completeResponse))
         assertFalse(shouldRenderChatMarkdown(completeResponse.copy(isPartial = true)))

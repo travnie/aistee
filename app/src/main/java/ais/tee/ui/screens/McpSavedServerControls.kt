@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import ais.tee.data.engine.*
 import ais.tee.data.model.*
 import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Selecting and saving are local operations; only the separate Discover action contacts a server. */
 @Composable
@@ -76,6 +77,88 @@ internal fun McpSavedServerControls(state: McpPreviewState, store: McpServerStor
                     onClick = { saved.remove(scope, store, state) }, enabled = writable, modifier = Modifier.testTag("mcp_remove_server"),
                 ) { Text("Remove") }
             }
+            val selected = servers.firstOrNull { it.id == state.serverId }
+            val canRefresh = selected != null && selected.refreshToken.isNotEmpty() &&
+                selected.tokenEndpoint.isNotEmpty() && selected.clientId.isNotBlank()
+            if (canRefresh) {
+                val server = selected!!
+                var refreshing by remember(server.id) { mutableStateOf(false) }
+                var refreshNotice by remember(server.id) { mutableStateOf<String?>(null) }
+                TextButton(
+                    onClick = {
+                        if (refreshing) return@TextButton
+                        refreshing = true
+                        refreshNotice = null
+                        scope.launch {
+                            val endpoint = validatedMcpEndpoint(server.endpoint)
+                            val tokenUrl = runCatching { server.tokenEndpoint.toHttpUrl() }.getOrNull()
+                            val result = if (endpoint != null && tokenUrl != null) {
+                                withContext(Dispatchers.IO) {
+                                    McpOAuthTokenExchange().refreshGrant(
+                                        tokenUrl, server.clientId, server.refreshToken, endpoint
+                                    )
+                                }
+                            } else McpOAuthResult.Failed
+                            val selectedEndpoint = validatedMcpEndpoint(state.endpoint)
+                            var grantToInstall: McpOAuthGrant? = null
+                            val notice = withContext(Dispatchers.IO) {
+                                when (result) {
+                                    is McpOAuthResult.Connected -> {
+                                        val grant = result.grant
+                                        // Install the refreshed grant only for the still-selected endpoint.
+                                        if (selectedEndpoint == endpoint) grantToInstall = grant
+                                        // Rotation: store the new refresh token if the server sent one.
+                                        val stored = store.saveOAuthGrant(
+                                            server.id,
+                                            server.endpoint,
+                                            grant.refreshToken ?: server.refreshToken,
+                                            grant.tokenEndpoint.ifEmpty { server.tokenEndpoint },
+                                            grant.clientId.ifEmpty { server.clientId },
+                                        )
+                                        if (stored) "Sign-in refreshed."
+                                        else {
+                                            store.clearOAuthGrant(server.id)
+                                            "Refreshed, but the rotated grant could not be stored; sign in again next time."
+                                        }
+                                    }
+                                    // Only a definitive invalid_grant clears the stored grant.
+                                    is McpOAuthResult.InvalidGrant -> {
+                                        store.clearOAuthGrant(server.id)
+                                        "Refresh rejected (invalid_grant). The stored grant was cleared; sign in again."
+                                    }
+                                    // Transient network/server failures keep the stored grant.
+                                    else -> {
+                                        if (result is McpOAuthResult.TimedOut) {
+                                            "Refresh timed out. The stored grant was kept; try again or sign in again."
+                                        } else {
+                                            "Refresh failed. The stored grant was kept; try again or sign in again."
+                                        }
+                                    }
+                                }
+                            }
+                            // Compose state writes stay off the IO dispatcher.
+                            val installed = grantToInstall
+                            if (installed != null) {
+                                state.oauthGrant?.discard()
+                                state.oauthGrant = installed
+                                val current = state.outcome
+                                if (current is McpDiscoveryOutcome.AuthorizationRequired &&
+                                    validatedMcpEndpoint(current.challenge.endpoint) == endpoint) {
+                                    state.outcome = null
+                                }
+                            }
+                            state.savedServers.reload(store)
+                            refreshNotice = notice
+                            refreshing = false
+                        }
+                    },
+                    enabled = writable && !refreshing,
+                    modifier = Modifier.testTag("mcp_refresh_grant"),
+                ) { Text(if (refreshing) "Refreshing…" else "Refresh sign-in") }
+                refreshNotice?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("mcp_refresh_notice"))
+                }
+            }
         }
         if (snapshot == null) Text("Loading saved servers…", style = MaterialTheme.typography.bodySmall)
         if (snapshot?.readable == false) {
@@ -111,6 +194,11 @@ internal class McpSavedServersState {
 
     suspend fun load(store: McpServerStore) {
         if (snapshot == null && !busy) snapshot = withContext(Dispatchers.IO) { store.load() }
+    }
+
+    /** Always re-read; unlike [load] this also refreshes an already-populated snapshot. */
+    suspend fun reload(store: McpServerStore) {
+        snapshot = withContext(Dispatchers.IO) { store.load() }
     }
 
     fun save(scope: CoroutineScope, store: McpServerStore, state: McpPreviewState) {

@@ -15,6 +15,7 @@ class ProviderOnboardingTest {
         WebAiService.CHARACTER_AI,
         WebAiService.VENICE,
         WebAiService.META_AI,
+        WebAiService.MUSE,
         WebAiService.VIBE
     )
 
@@ -68,6 +69,7 @@ class ProviderOnboardingTest {
                 ProviderIdentityMethod.WALLET_CONNECT
             ),
             WebAiService.META_AI to listOf(ProviderIdentityMethod.META_ACCOUNT),
+            WebAiService.MUSE to listOf(ProviderIdentityMethod.META_ACCOUNT),
             WebAiService.VIBE to listOf(
                 ProviderIdentityMethod.GOOGLE,
                 ProviderIdentityMethod.GITHUB,

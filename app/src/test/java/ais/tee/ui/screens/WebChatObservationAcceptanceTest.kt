@@ -9,6 +9,41 @@ import org.junit.Test
 
 class WebChatObservationAcceptanceTest {
     @Test
+    fun slowRendererCannotAccumulateRoutinePolls() {
+        val gate = WebActivityPollGate<Any>()
+        val first = Any()
+        val second = Any()
+        val ticket = requireNotNull(gate.begin(first))
+        repeat(100) { assertEquals(null, gate.begin(first)) }
+        val otherTicket = requireNotNull(gate.begin(second))
+        assertTrue(gate.finish(first, ticket))
+        val next = requireNotNull(gate.begin(first))
+        assertFalse(gate.finish(first, ticket))
+        assertEquals(null, gate.begin(first))
+        assertTrue(gate.finish(first, next))
+        assertTrue(gate.finish(second, otherTicket))
+    }
+
+    @Test
+    fun evictionAllowsOneLateObservationButResetAndCrashRejectIt() {
+        val gate = WebActivityPollGate<Any>()
+        val renderer = Any()
+        val evicted = requireNotNull(gate.begin(renderer))
+        gate.detach(renderer)
+        assertTrue(gate.finish(renderer, evicted))
+        assertFalse(gate.finish(renderer, evicted))
+        val crashed = requireNotNull(gate.begin(renderer))
+        gate.forget(renderer)
+        assertFalse(gate.finish(renderer, crashed))
+        val beforeReset = requireNotNull(gate.begin(renderer))
+        gate.detach(renderer)
+        gate.clear()
+        assertFalse(gate.finish(renderer, beforeReset))
+        val replacement = requireNotNull(gate.begin(renderer))
+        assertTrue(gate.finish(renderer, replacement))
+    }
+
+    @Test
     fun selectedTrackedWebChatIsProbedEveryTickWhileInactiveTrackedChatIsThrottled() {
         repeat(6) { tick ->
             assertTrue(

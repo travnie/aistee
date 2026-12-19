@@ -22,11 +22,14 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /**
- * Performs a skill's native action only after the user confirmed it in Aistee. Calendar and
- * email open the system insert/compose screen, where the user confirms again; nothing is created
- * or sent silently. Returns a short outcome message.
+ * Performs an approved native action. Phone, calendar and email hand off to the system UI
+ * for the user's final action. Outcome messages omit action payloads.
  */
 internal object ActiveSkillToolPerformer {
+    const val OPENED_DIALER = "Opened the dialer."
+    const val OPENED_SMS_COMPOSER = "Opened the SMS composer."
+    const val HANDOFF_BLOCKED = "Android blocked this handoff."
+
     fun perform(context: Context, action: ActiveSkillToolAction): String = when (action) {
         ActiveSkillToolAction.CurrentDateTime -> "Current time: ${Instant.now()}"
         is ActiveSkillToolAction.CalendarEvent -> startOrExplain(
@@ -52,6 +55,19 @@ internal object ActiveSkillToolPerformer {
             opened = "Opened the email composer; nothing was sent.",
             missing = "No email app is available.",
         )
+        is ActiveSkillToolAction.OpenDialer -> startOrExplain(
+            context,
+            Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", action.number, null)),
+            opened = OPENED_DIALER,
+            missing = "No dialer is available.",
+        )
+        is ActiveSkillToolAction.SmsDraft -> startOrExplain(
+            context,
+            Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", action.number, null))
+                .putExtra("sms_body", action.body),
+            opened = OPENED_SMS_COMPOSER,
+            missing = "No SMS composer is available.",
+        )
         is ActiveSkillToolAction.Notification -> scheduleReminder(context, action)
         is ActiveSkillToolAction.Clipboard ->
             if (copyPlainTextToClipboard(context, "Skill output", action.text, sensitive = false)) {
@@ -67,6 +83,8 @@ internal object ActiveSkillToolPerformer {
             opened
         } catch (_: ActivityNotFoundException) {
             missing
+        } catch (_: SecurityException) {
+            HANDOFF_BLOCKED
         }
 
     private fun scheduleReminder(context: Context, action: ActiveSkillToolAction.Notification): String {

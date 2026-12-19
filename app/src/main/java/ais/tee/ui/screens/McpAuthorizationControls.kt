@@ -5,6 +5,7 @@ import ais.tee.data.engine.McpAuthorizationFailure
 import ais.tee.data.engine.McpAuthorizationInspection
 import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.engine.McpDiscoveryOutcome
+import ais.tee.data.engine.McpOAuthGrant
 import ais.tee.data.engine.McpOAuthResult
 import ais.tee.data.engine.McpOAuthSignIn
 import ais.tee.data.engine.MCP_HOSTED_CLIENT_ID
@@ -34,6 +35,7 @@ internal fun McpAuthorizationControls(
     scope: CoroutineScope,
     inspector: McpAuthorizationInspector,
     signIn: McpOAuthSignIn,
+    onGrantConnected: (McpOAuthGrant) -> Unit = {},
 ) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().testTag("mcp_authorization"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -115,7 +117,7 @@ internal fun McpAuthorizationControls(
                             "The grant stays in memory; no refresh or automatic tool call.",
                             style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = {
-                            state.startMcpOAuth(challenge, scope, signIn) { url -> launchAuthorization(context, url) }
+                            state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected) { url -> launchAuthorization(context, url) }
                         }, enabled = !state.busy && state.oauthClientId.isNotBlank() &&
                             state.oauthClientId.none { it.isWhitespace() || it.isISOControl() },
                             modifier = Modifier.testTag("mcp_oauth_sign_in")) { Text("Sign in with browser") }
@@ -123,7 +125,7 @@ internal fun McpAuthorizationControls(
                             Text("Aistee public client: $MCP_HOSTED_CLIENT_ID. Uses a registered loopback redirect; no remote registration or client secret.",
                                 style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = {
-                                state.startMcpOAuth(challenge, scope, signIn, hostedMetadata = true) { url ->
+                                state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected, hostedMetadata = true) { url ->
                                     launchAuthorization(context, url)
                                 }
                             }, enabled = !state.busy && state.oauthClientId.isBlank(),
@@ -139,7 +141,7 @@ internal fun McpAuthorizationControls(
                                 "Only the public client ID is kept in this sign-in form for retry; no registration credentials are saved.",
                                 style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = {
-                                state.startMcpOAuth(challenge, scope, signIn, dynamicRegistration = true) { url ->
+                                state.startMcpOAuth(challenge, scope, signIn, onGrantConnected = onGrantConnected, dynamicRegistration = true) { url ->
                                     launchAuthorization(context, url)
                                 }
                             }, enabled = !state.busy && state.oauthClientId.isBlank(),
@@ -219,6 +221,7 @@ internal fun McpPreviewState.startMcpOAuth(
     signIn: McpOAuthSignIn,
     dynamicRegistration: Boolean = false,
     hostedMetadata: Boolean = false,
+    onGrantConnected: (McpOAuthGrant) -> Unit = {},
     launchBrowser: (String) -> Boolean,
 ) {
     val resource = (resourceInspection as? McpAuthorizationInspection.Found)?.metadata ?: return
@@ -278,6 +281,9 @@ internal fun McpPreviewState.startMcpOAuth(
                 is McpOAuthResult.Connected -> {
                     oauthGrant?.discard()
                     oauthGrant = result.grant
+                    // Persist only the optional refresh grant for an explicitly saved server;
+                    // the access token itself stays volatile in memory.
+                    onGrantConnected(result.grant)
                     lastOAuthChallenge = challenge.copy(scopes = resource.scopes, insufficientScope = false)
                     outcome = null
                     resourceInspection = null
@@ -288,6 +294,7 @@ internal fun McpPreviewState.startMcpOAuth(
                 McpOAuthResult.Denied -> oauthNotice = "Sign-in denied by the user."
                 McpOAuthResult.Failed -> oauthNotice = "Sign-in failed. Check the public client registration and issuer."
                 McpOAuthResult.TimedOut -> oauthNotice = "Sign-in timed out."
+                McpOAuthResult.InvalidGrant -> oauthNotice = "Sign-in rejected by the server; sign in again."
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -4,7 +4,16 @@ import kotlinx.serialization.Serializable
 
 /** A user-owned endpoint configuration, never a live session or a tool permission grant. */
 @Serializable
-data class McpServerConfiguration(val id: String, val label: String, val endpoint: String) {
+data class McpServerConfiguration(
+    val id: String,
+    val label: String,
+    val endpoint: String,
+    /** OAuth refresh grant captured at sign-in; encrypted at rest, never logged or exported. */
+    val refreshToken: String = "",
+    /** Token endpoint and public client id needed to redeem the refresh grant. */
+    val tokenEndpoint: String = "",
+    val clientId: String = "",
+) {
     // Even an endpoint path or a user-provided name can contain a secret.
     override fun toString(): String = "McpServerConfiguration([redacted])"
 }
@@ -21,10 +30,21 @@ object McpServerConfigurations {
         label.none { it.isISOControl() } && label == label.trim()
 
     fun validArchive(servers: List<McpServerConfiguration>) = servers.size <= MAX_MCP_SERVERS &&
-        servers.all { validId(it.id) && validLabel(it.label) && it.endpoint.length in 1..MAX_MCP_ENDPOINT_LENGTH } &&
+        servers.all { validId(it.id) && validLabel(it.label) && it.endpoint.length in 1..MAX_MCP_ENDPOINT_LENGTH &&
+            validRefreshToken(it.refreshToken) && validTokenEndpoint(it.tokenEndpoint) && validClientId(it.clientId) } &&
         servers.map { it.id }.distinct().size == servers.size &&
         uniqueLabels(servers) &&
         servers.map { it.endpoint }.distinct().size == servers.size
+
+    fun validRefreshToken(value: String) =
+        value.isEmpty() || (value.length <= 8_192 && value.none { it.isISOControl() })
+
+    fun validTokenEndpoint(value: String) =
+        value.isEmpty() || (value.length <= MAX_MCP_ENDPOINT_LENGTH && value.startsWith("https://") &&
+            value.none { it.isISOControl() || it.isWhitespace() })
+
+    fun validClientId(value: String) =
+        value.isEmpty() || (value.length <= 2_048 && value.none { it.isISOControl() || it.isWhitespace() })
 
     fun upsert(
         servers: List<McpServerConfiguration>, id: String?, label: String,
@@ -44,7 +64,20 @@ object McpServerConfigurations {
         val uniqueId = id ?: (1..4).asSequence().map { createId() }
             .firstOrNull { candidate -> validId(candidate) && servers.none { it.id == candidate } }
             ?: return McpServerSaveResult.Failure(McpServerSaveFailure.STORAGE)
-        return McpServerSaveResult.Saved(McpServerConfiguration(uniqueId, name, canonicalEndpoint))
+        // Editing a server keeps its captured OAuth grant fields, but only while the endpoint
+        // is unchanged: a different endpoint must not inherit the old refresh grant.
+        val existing = id?.let { wanted -> servers.firstOrNull { it.id == wanted } }
+        val endpointChanged = existing != null && existing.endpoint != canonicalEndpoint
+        return McpServerSaveResult.Saved(
+            McpServerConfiguration(
+                id = uniqueId,
+                label = name,
+                endpoint = canonicalEndpoint,
+                refreshToken = if (endpointChanged) "" else existing?.refreshToken ?: "",
+                tokenEndpoint = if (endpointChanged) "" else existing?.tokenEndpoint ?: "",
+                clientId = if (endpointChanged) "" else existing?.clientId ?: "",
+            )
+        )
     }
 
     private fun conflict(servers: List<McpServerConfiguration>, id: String?, name: String, endpoint: String) = when {

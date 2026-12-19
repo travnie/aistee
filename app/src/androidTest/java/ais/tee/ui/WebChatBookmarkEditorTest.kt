@@ -61,7 +61,7 @@ class WebChatBookmarkEditorTest {
         compose.setContent {
             AisteeTheme {
                 WebChatBookmarksDialog(WebAiService.CHATGPT, "https://chatgpt.com/", { opened.add(it) }, {},
-                    WebChatBookmarkBackupActions(false, {}, {}), store)
+                    WebChatBookmarkBackupActions(false, {}, {}, {}), store)
             }
         }
         val searchTag = "web_bookmarks_search"
@@ -110,7 +110,7 @@ class WebChatBookmarkEditorTest {
                     currentUrl = "https://chatgpt.com/",
                     onOpen = { opened = true },
                     onDismiss = {},
-                    backup = WebChatBookmarkBackupActions(false, {}, {}),
+                    backup = WebChatBookmarkBackupActions(false, {}, {}, {}),
                     storeOverride = store,
                 )
             }
@@ -138,7 +138,7 @@ class WebChatBookmarkEditorTest {
         compose.setContent {
             AisteeTheme {
                 WebChatBookmarksDialog(WebAiService.CHATGPT, current.value, {}, {},
-                    WebChatBookmarkBackupActions(false, {}, {}), store)
+                    WebChatBookmarkBackupActions(false, {}, {}, {}), store)
             }
         }
         compose.waitUntil(5_000) {
@@ -174,7 +174,7 @@ class WebChatBookmarkEditorTest {
                         currentUrl = "https://chatgpt.com/c/saved",
                         onOpen = {},
                         onDismiss = {},
-                        backup = WebChatBookmarkBackupActions(false, {}, {}),
+                        backup = WebChatBookmarkBackupActions(false, {}, {}, {}),
                         storeOverride = store,
                     )
                 }
@@ -208,7 +208,7 @@ class WebChatBookmarkEditorTest {
                     currentUrl = "https://chatgpt.com/",
                     onOpen = {},
                     onDismiss = {},
-                    backup = WebChatBookmarkBackupActions(false, {}, {}),
+                    backup = WebChatBookmarkBackupActions(false, {}, {}, {}),
                     storeOverride = store,
                 )
             }
@@ -236,7 +236,7 @@ class WebChatBookmarkEditorTest {
                     currentUrl = "https://chatgpt.com/c/saved",
                     onOpen = {},
                     onDismiss = { error("Back from editor must not dismiss the list") },
-                    backup = WebChatBookmarkBackupActions(false, {}, {}),
+                    backup = WebChatBookmarkBackupActions(false, {}, {}, {}),
                     storeOverride = store,
                 )
             }

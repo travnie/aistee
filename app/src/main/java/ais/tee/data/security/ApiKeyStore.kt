@@ -24,6 +24,7 @@ internal class ApiKeyStore(context: Context) {
             openRouterKey = json.optString("openrouter"),
             aiHubMixKey = json.optString("aihubmix"),
             vercelAiGatewayKey = json.optString("vercel_ai_gateway"),
+            xaiKey = json.optString("xai"),
             customEndpointUrl = json.optString("custom_endpoint_url"),
             customEndpointKey = json.optString("custom_endpoint_key"),
             customEndpointModel = json.optString("custom_endpoint_model")
@@ -41,6 +42,7 @@ internal class ApiKeyStore(context: Context) {
             .put("openrouter", config.openRouterKey)
             .put("aihubmix", config.aiHubMixKey)
             .put("vercel_ai_gateway", config.vercelAiGatewayKey)
+            .put("xai", config.xaiKey)
             .put("custom_endpoint_url", config.customEndpointUrl)
             .put("custom_endpoint_key", config.customEndpointKey)
             .put("custom_endpoint_model", config.customEndpointModel)

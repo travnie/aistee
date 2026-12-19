@@ -4,8 +4,56 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 
 class ChatMarkdownTest {
+    @Test
+    fun plainTextCitationsUseExactOffsetsAndRejectNonWebLinks() {
+        val text = "First. Second."
+        val block = assertIs<ChatMarkdownBlock.Paragraph>(assertNotNull(parseChatMarkdown(text, listOf(
+            6 to "https://example.com/",
+            14 to "javascript:alert(1)",
+        ))).single())
+        assertEquals("First. [1] Second.", block.spans.joinToString("") { it.text })
+        assertEquals(listOf("https://example.com/"), block.spans.mapNotNull { it.link })
+    }
+
+    @Test
+    fun citationInBlankLineStaysWithPreviousClaimAndSurrogateSplitIsIgnored() {
+        val text = "Claim.\n\n😀 next."
+        val blocks = assertNotNull(parseChatMarkdown(text, listOf(
+            8 to "https://example.com/",
+            9 to "https://example.org/",
+        )))
+        val first = assertIs<ChatMarkdownBlock.Paragraph>(blocks.first())
+        assertEquals("Claim. [1]", first.spans.joinToString("") { it.text })
+        val second = assertIs<ChatMarkdownBlock.Paragraph>(blocks.last())
+        assertEquals("😀 next.", second.spans.joinToString("") { it.text })
+    }
+
+    @Test
+    fun compositeCitationsAreLabeledWithoutChangingCode() {
+        val text = "```kotlin\nval a = 1\n```"
+        val blocks = assertNotNull(parseChatMarkdown(text, listOf(text.length to "https://example.com/")))
+        assertEquals(ChatMarkdownBlock.CodeBlock("kotlin", "val a = 1"), blocks.first())
+        val sources = assertIs<ChatMarkdownBlock.Paragraph>(blocks.last())
+        assertEquals("Sources: [1]", sources.spans.joinToString("") { it.text })
+    }
+
+    @Test
+    fun citationsKeepMarkdownAndStayWithTheirBlocks() {
+        val first = "Some **bold** text."
+        val second = "More text."
+        val blocks = parseChatMarkdown("$first\n\n$second", listOf(
+            first.length to "https://example.com/",
+            (first.length + 2 + second.length) to "https://example.org/",
+        ))!!
+        val paragraph = assertIs<ChatMarkdownBlock.Paragraph>(blocks[0])
+        assertEquals(true, paragraph.spans.any { it.bold && it.text == "bold" })
+        assertEquals(ChatMarkdownSpan(" [1]", bold = true, link = "https://example.com/"), paragraph.spans.last())
+        assertEquals("https://example.org/", assertIs<ChatMarkdownBlock.Paragraph>(blocks[1]).spans.last().link)
+    }
+
     @Test
     fun headingsParagraphsAndInlineStyles() {
         val blocks = parseChatMarkdown(

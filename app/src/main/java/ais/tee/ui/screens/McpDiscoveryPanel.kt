@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ais.tee.data.engine.McpAuthorizationChallenge
+import ais.tee.data.engine.withPrevious
 import ais.tee.data.engine.McpAuthorizationInspection
 import ais.tee.data.engine.McpAuthorizationInspector
 import ais.tee.data.model.McpProtectedResourceMetadata
@@ -33,10 +34,11 @@ import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallFailure
 import ais.tee.share.copyPlainTextToClipboard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** In-memory state survives Studio tab switches but never leaves the Studio destination. */
+/** Ephemeral MCP preview and authorization form. Each destination owns and resets its instance. */
 internal class McpPreviewState {
     val savedServers = McpSavedServersState()
     var serverId by mutableStateOf<String?>(null)
@@ -107,15 +109,7 @@ internal class McpPreviewState {
 
     /** Invalidate the catalog before dropping a grant. No anonymous replay. */
     fun requireAuthorization(challenge: McpAuthorizationChallenge, requestSent: Boolean) {
-        val previous = lastOAuthChallenge?.takeIf {
-            validatedMcpEndpoint(it.endpoint) == validatedMcpEndpoint(challenge.endpoint)
-        }
-        val next = if (!requestSent && previous != null) previous else challenge.copy(
-            resourceMetadata = challenge.resourceMetadata ?: previous?.resourceMetadata,
-            scopes = if (challenge.insufficientScope && challenge.scopes != null)
-                (previous?.scopes.orEmpty() + challenge.scopes).distinct()
-            else challenge.scopes ?: previous?.scopes?.takeIf { it.isNotEmpty() },
-        )
+        val next = challenge.withPrevious(lastOAuthChallenge, requestSent)
         oauthGrant?.discard()
         oauthGrant = null
         lastOAuthChallenge = next
@@ -286,7 +280,27 @@ internal fun McpDiscoveryPanel(
                     }
                 }
                 is McpDiscoveryOutcome.AuthorizationRequired -> item {
-                    McpAuthorizationControls(state, response.challenge, scope, authInspector, signIn)
+                    McpAuthorizationControls(state, response.challenge, scope, authInspector, signIn,
+                        onGrantConnected = { grant ->
+                            // Store the optional refresh grant on the matching saved server,
+                            // encrypted at rest; the bearer token itself is never persisted.
+                            val refresh = grant.refreshToken ?: return@McpAuthorizationControls
+                            scope.launch(Dispatchers.IO) {
+                                val endpoint = validatedMcpEndpoint(response.challenge.endpoint) ?: return@launch
+                                val server = store.load().servers.firstOrNull { saved ->
+                                    validatedMcpEndpoint(saved.endpoint) == endpoint
+                                } ?: return@launch
+                                val stored = store.saveOAuthGrant(
+                                    id = server.id,
+                                    endpoint = server.endpoint,
+                                    refreshToken = refresh,
+                                    tokenEndpoint = grant.tokenEndpoint,
+                                    clientId = grant.clientId,
+                                )
+                                if (!stored) store.clearOAuthGrant(server.id)
+                                state.savedServers.reload(store)
+                            }
+                        })
                 }
                 is McpDiscoveryOutcome.Failure -> item {
                     Text(

@@ -218,6 +218,82 @@ class ConversationHistoryTest {
     }
 
     @Test
+    fun boundedHistoryDoesNotValidateOlderReplayState() {
+        val history = (0 until 1_000).flatMap { index ->
+            listOf(
+                ModelChatMessage(id = "u$index", sender = CHAT_ROLE_USER, text = "question $index"),
+                ModelChatMessage(id = "a$index", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.GEMINI,
+                    text = "answer $index", modelName = "gemini-test", providerReplayState = "state-$index"),
+            )
+        }
+        val validated = mutableListOf<String>()
+        val turns = buildBoundedProviderTextTurns(
+            "next", history, AiProvider.GEMINI, replayStateModelName = "gemini-test",
+            replayStateValidator = { state -> validated.add(state); true }, maxHistoryTurns = 2,
+        )
+        assertEquals(listOf("state-999", "state-998"), validated)
+        assertEquals(listOf("question 998", "answer 998", "question 999", "answer 999", "next"),
+            turns.map { it.text })
+    }
+
+    @Test
+    fun preservesAssistantOrderAndSkipsUnansweredGroupsAndLeadingOrphans() {
+        val history = listOf(
+            ModelChatMessage(id = "orphan", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT, text = "orphan"),
+            ModelChatMessage(id = "old", sender = CHAT_ROLE_USER, text = "old question"),
+            ModelChatMessage(id = "other", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CLAUDE, text = "other"),
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "question"),
+            ModelChatMessage(id = "a1", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT, text = "first"),
+            ModelChatMessage(id = "a2", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT, text = "second"),
+            ModelChatMessage(id = "unanswered", sender = CHAT_ROLE_USER, text = "no reply"),
+            ModelChatMessage(id = "current", sender = CHAT_ROLE_USER, text = "next"),
+        )
+        assertEquals(listOf("question", "first", "second", "next"),
+            buildBoundedProviderTextTurns("next", history, AiProvider.CHATGPT, maxHistoryTurns = 1).map { it.text })
+    }
+
+    @Test
+    fun oversizedNewestCompleteGroupDoesNotSkipBackToOlderGroup() {
+        val history = listOf(
+            ModelChatMessage(id = "u1", sender = CHAT_ROLE_USER, text = "old"),
+            ModelChatMessage(id = "a1", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT, text = "small"),
+            ModelChatMessage(id = "u2", sender = CHAT_ROLE_USER, text = "new"),
+            ModelChatMessage(id = "a2", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = "x".repeat(200), providerReplayState = "opaque"),
+        )
+        assertEquals(listOf("next"), buildBoundedProviderTextTurns(
+            "next", history, AiProvider.CHATGPT, maxHistoryCharacters = 100,
+            replayStateValidator = { error("Oversized visible text needs no replay validation") },
+        ).map { it.text })
+    }
+
+    @Test
+    fun oversizedUserTurnPreventsReplayStateValidation() {
+        val history = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "x".repeat(200)),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = "small", providerReplayState = "opaque"),
+        )
+        assertEquals(listOf("next"), buildBoundedProviderTextTurns(
+            "next", history, AiProvider.CHATGPT, maxHistoryCharacters = 100,
+            replayStateValidator = { error("Oversized group needs no replay validation") },
+        ).map { it.text })
+    }
+
+    @Test
+    fun noHistoryBudgetDoesNotValidateReplayState() {
+        val history = listOf(
+            ModelChatMessage(id = "u", sender = CHAT_ROLE_USER, text = "prior"),
+            ModelChatMessage(id = "a", sender = CHAT_ROLE_ASSISTANT, provider = AiProvider.CHATGPT,
+                text = "answer", providerReplayState = "opaque"),
+        )
+        assertEquals(listOf("next"), buildBoundedProviderTextTurns(
+            "next", history, AiProvider.CHATGPT, replayStateValidator = { error("No replay needed") },
+            maxHistoryTurns = 0,
+        ).map { it.text })
+    }
+
+    @Test
     fun systemInstructionConsumesHistoryBudget() {
         val prompt = "next"
         val previous = "previous"

@@ -1,6 +1,7 @@
 package ais.tee.ui.viewmodel
 
 import ais.tee.data.document.ExternalPromptVaultAdapters
+import ais.tee.data.document.ExternalImportPlan
 import ais.tee.data.document.ExternalPromptVaultImport
 import ais.tee.data.document.PortablePrompt
 import ais.tee.data.document.PortablePromptBackup
@@ -15,10 +16,13 @@ import ais.tee.data.engine.McpHttpDiscovery
 import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.NativeBenchChatTools
 import ais.tee.data.engine.NativeChatSendRequest
+import ais.tee.data.engine.NativeToolScopeRevokedException
 import ais.tee.data.engine.NetworkAvailability
 import ais.tee.data.engine.ProfileMerger
 import ais.tee.data.engine.ValidationResult
 import ais.tee.data.engine.YamlParser
+import ais.tee.data.engine.buildOpenAiToolDefinitions
+import ais.tee.data.engine.confirmMcpDelivery
 import ais.tee.data.engine.executeNativeChatSend
 import ais.tee.data.model.*
 import ais.tee.data.model.appendToNativeChatDraft
@@ -49,6 +53,7 @@ import ais.tee.data.tokenizer.TokenArenaTokenMeasurement
 import ais.tee.data.tokenizer.TokenArenaVariant
 import ais.tee.data.tokenizer.chatContextWarning
 import ais.tee.data.tokenizer.knownChatContextWindowTokens
+import ais.tee.data.tokenizer.knownChatMaxInputTokens
 import ais.tee.data.tokenizer.measureForArena
 import ais.tee.data.tokenizer.planChatContextBudget
 import ais.tee.data.tokenizer.providerPreflightRequest
@@ -136,6 +141,26 @@ private data class NativeChatSendPlan(
     val chatGptPlanClientId: String?,
 )
 
+internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
+    state.selectedChatProvider == AiProvider.CHATGPT &&
+        state.chatGptPlanClientId == null && state.apiKeyConfig.openAiKey.isNotBlank() &&
+        supportsOpenAiWebSearch(state.selectedChatModel) &&
+        knownChatContextWindowTokens(AiProvider.CHATGPT, state.selectedChatModel) != null
+
+internal fun claudeDocumentCitationsEligible(
+    state: StudioUiState,
+    question: String,
+    isOnline: Boolean,
+    asset: ProjectLibraryAsset? = null,
+): Boolean =
+    isOnline && state.isNativeConversationStoreReady && state.isProjectLibraryReady && !state.isChatGenerating &&
+        state.selectedChatProvider == AiProvider.CLAUDE && state.apiKeyConfig.claudeKey.isNotBlank() &&
+        supportsClaudeDocumentCitations(state.selectedChatModel) &&
+        question.trim().length in 1..MAX_CLAUDE_CITED_QUESTION_CHARS &&
+        state.nativeChat.activeConversation?.projectId != null &&
+        (asset == null || (asset.projectId == state.nativeChat.activeConversation?.projectId &&
+            asset.canCiteInClaude() && asset in state.projectLibrary.assets))
+
 data class PendingChatContextWarning(
     val warning: ChatContextWarning,
     val prompt: String,
@@ -195,12 +220,28 @@ internal fun upsertStreamingToolReceipt(
 internal fun mergeStreamingToolReceipts(
     recorded: List<NativeToolReceipt>, completed: List<NativeToolReceipt>,
 ): List<NativeToolReceipt> {
-    val remaining = recorded.groupingBy { it }.eachCount().toMutableMap()
-    return recorded + completed.filter { receipt ->
-        val count = remaining[receipt] ?: 0
-        if (count > 0) remaining[receipt] = count - 1
-        count == 0
+    val remaining = completed.groupingBy { it }.eachCount().toMutableMap()
+    val consumed = mutableMapOf<NativeToolReceipt, Int>()
+    fun consume(receipt: NativeToolReceipt): Boolean {
+        val count = remaining[receipt] ?: return false
+        if (count == 0) return false
+        remaining[receipt] = count - 1
+        consumed[receipt] = (consumed[receipt] ?: 0) + 1
+        return true
     }
+    val merged = recorded.map { receipt ->
+        if (consume(receipt)) receipt else {
+            val confirmed = receipt.confirmMcpDelivery()
+            if (confirmed != receipt && consume(confirmed)) confirmed else receipt
+        }
+    }
+    val extras = buildList {
+        for (receipt in completed) {
+            val count = consumed[receipt] ?: 0
+            if (count > 0) consumed[receipt] = count - 1 else add(receipt)
+        }
+    }
+    return merged + extras
 }
 
 data class StudioUiState(
@@ -216,7 +257,7 @@ data class StudioUiState(
     val isSimulating: Boolean = false,
     val currentTab: NavigationTab = NavigationTab.WEB_CHATS,
     val selectedWebService: WebAiService = WebAiService.CLAUDE,
-    val favoriteWebServices: Set<WebAiService> = emptySet(),
+    val webProviderLayout: WebProviderLayout = WebProviderLayout(),
     val snackbarMessage: String? = null,
     val incomingShare: IncomingSharePayload? = null,
     val incomingShareId: Long = 0L,
@@ -325,7 +366,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         StudioUiState(
             selectedWebService = webChatPreferencesStore.loadSelectedService(),
-            favoriteWebServices = webChatPreferencesStore.loadFavorites(),
+            webProviderLayout = webChatPreferencesStore.loadProviderLayout(),
         ),
     )
     private val pendingGatewayCatalogRefreshes = mutableSetOf<AiProvider>()
@@ -344,6 +385,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val nativeChatNavigationRequestId = AtomicLong(0)
     private val pendingNativeConversationId = AtomicReference<String?>(null)
     private val networkAvailability = NetworkAvailability(application)
+    internal val isChatOnline: StateFlow<Boolean> get() = networkAvailability.isOnline
     private var queuedSendObserver: Job? = null
     private val pendingQuickAction = AtomicReference<QuickActionDestination?>(null)
     private val projectLibraryRequestIds = AtomicLong(0)
@@ -362,8 +404,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             // QuickPrivacyModeStore.setEnabled synchronizes on this same gate.
             dispatchGate = privacy,
             loadServers = { withContext(Dispatchers.IO) { servers.load() } },
-            discoverServer = { server -> transport.discoverChecked(server.endpoint, server.id) },
-            callTool = { review -> transport.callToolChecked(review) },
+            discoverServer = { server, grant, requestScope ->
+                transport.withAuthorization(grant).discoverChecked(server.endpoint, server.id, requestScope)
+            },
+            callTool = { review, grant -> transport.withAuthorization(grant).callToolChecked(review) },
             cancelSend = ::cancelChatGeneration,
             message = ::showSnackbar,
         )
@@ -536,15 +580,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val persisted = state.nativeChat.withoutIncognito(state.incognitoConversationId)
             val refreshed = nativeChatWriter.enqueue(persisted, nativePersistenceBase)
             val visible = refreshed.withIncognitoFrom(state.nativeChat, state.incognitoConversationId)
-            if (
-                _uiState.compareAndSet(
-                    state,
-                    state.copy(
-                        nativeChat = visible,
-                        inputBudgetPreflight = null,
-                    ),
-                )
-            ) {
+            val next = state.copy(nativeChat = visible, inputBudgetPreflight = null)
+            val published = if (nativeMcpSessionDelegate.isInitialized()) {
+                nativeMcpChatSession.publishTargetChange(next) { _uiState.compareAndSet(state, next) }
+            } else _uiState.compareAndSet(state, next)
+            if (published) {
                 nativePersistenceBase = refreshed
             } else {
                 nativePersistenceBase = persisted
@@ -899,10 +939,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleFavoriteWebService(service: WebAiService) {
-        val current = _uiState.value.favoriteWebServices
-        val updated = if (service in current) current - service else current + service
-        _uiState.update { it.copy(favoriteWebServices = updated) }
-        webChatPreferencesStore.saveFavorites(updated)
+        val layout = _uiState.value.webProviderLayout
+        val favorites = layout.favorites
+        saveWebProviderLayout(layout.copy(favorites = if (service in favorites) favorites - service else favorites + service))
+    }
+
+    fun saveWebProviderLayout(layout: WebProviderLayout) {
+        webChatPreferencesStore.saveProviderLayout(layout)
+        _uiState.update { it.copy(webProviderLayout = layout) }
     }
 
     fun receiveIncomingShare(payload: IncomingSharePayload) {
@@ -1214,6 +1258,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return asset
     }
 
+    internal data class ExternalVaultImportSummary(
+        val result: PromptImportResult,
+        val foldersMapped: Int,
+        val projectsCreated: Int,
+        val tagsDropped: Int,
+        val dropped: Int,
+    )
+
     internal suspend fun importPortablePrompt(prompt: PortablePrompt, projectId: String): Boolean {
         withContext(Dispatchers.IO) {
             projectLibraryStore.saveTextAsset(
@@ -1233,12 +1285,62 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     internal suspend fun importPortablePrompts(backup: PortablePromptBackup, projectId: String): PromptImportResult =
         importPromptPairs(backup.prompts.map { it.title to it.text }, projectId)
 
-    /** Merge-only external vault import; invalid entries were already dropped by the adapter. */
+    /**
+     * Merge-only external vault import. Entries with a folder/category map to a Project
+     * Library project named after it (created when missing, bounded by
+     * [ExternalImportPlan.MAX_FOLDERS]); everything else lands in the chosen project.
+     * Tags have no local store and are only counted as dropped.
+     */
     internal suspend fun importExternalPromptVault(
         external: ExternalPromptVaultImport,
         projectId: String,
-    ): PromptImportResult =
-        importPromptPairs(external.prompts.map { it.title to it.text }, projectId)
+    ): ExternalVaultImportSummary {
+        val plan = ExternalImportPlan.plan(external.prompts)
+        var imported = 0
+        var skipped = 0
+        var complete = true
+        var destinationMissing = false
+        var projectsCreated = 0
+        withContext(Dispatchers.IO) {
+            for ((folder, prompts) in plan.byFolder) {
+                val existing = projectLibraryStore.load().projects
+                    .firstOrNull { it.name.equals(folder, ignoreCase = true) }
+                val project = existing ?: projectLibraryStore.createProject(folder)?.also { projectsCreated++ }
+                if (project == null) {
+                    // Never drop a folder silently: count its prompts as skipped.
+                    destinationMissing = true
+                    skipped += prompts.size
+                    continue
+                }
+                val result = projectLibraryStore.importPrompts(
+                    prompts.map { it.title to it.text },
+                    projectId = project.id,
+                )
+                imported += result.imported
+                skipped += result.skipped
+                complete = complete && result.complete
+                destinationMissing = destinationMissing || result.destinationMissing
+            }
+            if (plan.toDefault.isNotEmpty()) {
+                val result = projectLibraryStore.importPrompts(
+                    plan.toDefault.map { it.title to it.text },
+                    projectId = projectId,
+                )
+                imported += result.imported
+                skipped += result.skipped
+                complete = complete && result.complete
+                destinationMissing = destinationMissing || result.destinationMissing
+            }
+        }
+        if (imported > 0) reloadProjectLibraryFromDisk()
+        return ExternalVaultImportSummary(
+            result = PromptImportResult(imported, skipped, complete, destinationMissing),
+            foldersMapped = plan.foldersMapped,
+            projectsCreated = projectsCreated,
+            tagsDropped = plan.tagsDropped,
+            dropped = external.skipped,
+        )
+    }
 
     private suspend fun importPromptPairs(pairs: List<Pair<String, String>>, projectId: String): PromptImportResult {
         val result = withContext(Dispatchers.IO) {
@@ -1469,6 +1571,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 text = turn.text,
                 timestamp = now + index,
                 isImported = true,
+                importedSourceUrls = turn.sourceUrls,
             )
         }
         val firstUser = messages.firstOrNull { it.sender == CHAT_ROLE_USER } ?: return false
@@ -1881,6 +1984,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         openRouterKey: String = "",
         aiHubMixKey: String = "",
         vercelAiGatewayKey: String = "",
+        xaiKey: String = "",
         customEndpointUrl: String = "",
         customEndpointKey: String = "",
         customEndpointModel: String = "",
@@ -1897,6 +2001,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             openRouterKey = openRouterKey.trim(),
             aiHubMixKey = aiHubMixKey.trim(),
             vercelAiGatewayKey = vercelAiGatewayKey.trim(),
+            xaiKey = xaiKey.trim(),
             // Stored normalized; anything that is not a usable HTTPS base URL is dropped.
             // The prefilled stored value passes through untouched: no second suffix strip.
             customEndpointUrl = customEndpointUrlForSave(customEndpointUrl, previous.customEndpointUrl),
@@ -2179,13 +2284,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         state: StudioUiState,
         prompt: String,
         systemPrompt: String?,
+        mcpSelection: NativeMcpChatSelection? = null,
+        visibleHistoryOnly: Boolean = false,
     ): ChatContextWarning? {
         val provider = state.selectedChatProvider
-        if (provider == AiProvider.ALL) return null
+        if (provider == AiProvider.ALL ||
+            (provider == AiProvider.CHATGPT && state.chatGptPlanClientId != null)) return null
         val window = knownChatContextWindowTokens(provider, state.selectedChatModel) ?: return null
-        val messages = state.chatMessages
         val model = state.selectedChatModel
         return withContext(Dispatchers.Default) {
+            val messages = if (visibleHistoryOnly) state.chatMessages.map { it.copy(providerReplayState = null) }
+                else state.chatMessages
             // Same bounded, provider-scoped turns the request replays, minus the new prompt.
             val history = buildBoundedProviderTextTurns(
                 prompt = prompt,
@@ -2198,6 +2307,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 // Claude replays opaque blocks (thinking, tool use) instead of the visible text.
                 listOfNotNull(turn.text, turn.providerReplayState).maxBy { it.length }
             }
+            val toolSchema = mcpSelection?.let { selection ->
+                McpChatToolSelection.prepare(selection.catalog, selection.names)?.definitions
+                    ?.let { buildOpenAiToolDefinitions(it).toString() }
+            }
             chatContextWarning(
                 planChatContextBudget(
                     counter = LocalTokenCounter,
@@ -2205,6 +2318,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     prompt = prompt,
                     systemInstruction = systemPrompt,
                     history = history,
+                    toolSchema = toolSchema,
+                    maxInputTokens = knownChatMaxInputTokens(provider, model),
                 ),
             )
         }
@@ -2222,7 +2337,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ): Boolean {
         val state = origin
         val conversationId = state.nativeChat.activeConversationId
-        val warning = nativeChatContextWarning(state, prompt, systemPrompt) ?: return false
+        val selection = if (mcpSelectionId != null && nativeMcpSessionDelegate.isInitialized()) {
+            nativeMcpChatSession.armedSelection()?.takeIf { it.id == mcpSelectionId }
+        } else null
+        val warning = nativeChatContextWarning(state, prompt, systemPrompt, selection) ?: return false
         if (!isSameChatTarget(state, _uiState.value)) return true
         _uiState.update {
             it.copy(
@@ -2472,7 +2590,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * "Send anyway"), a request that does not fit the model's known context window is held back
      * as [StudioUiState.pendingChatContextWarning] instead of being sent or queued.
      */
-    fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false): Boolean {
+    fun sendWebSearchMessage(prompt: String): Boolean =
+        sendChatMessage(prompt, useOpenAiWebSearch = true)
+
+    internal fun sendClaudeDocumentMessage(question: String, asset: ProjectLibraryAsset): Boolean =
+        sendChatMessage(question, useOpenAiWebSearch = false, claudeDocumentAsset = asset)
+
+    fun sendChatMessage(prompt: String, ignoreContextBudget: Boolean = false): Boolean =
+        sendChatMessage(prompt, ignoreContextBudget, useOpenAiWebSearch = false)
+
+    private fun webSearchRouteMatches(origin: StudioUiState, current: StudioUiState): Boolean =
+        openAiWebSearchEligible(current) && networkAvailability.isOnline.value &&
+            !(nativeMcpSessionDelegate.isInitialized() && nativeMcpChatSession.armedSelection() != null) &&
+            origin.includeSystemProfileInChat == current.includeSystemProfileInChat &&
+            (!origin.includeSystemProfileInChat || origin.renderedInstructions == current.renderedInstructions) &&
+            origin.chatMessages == current.chatMessages &&
+            origin.nativeChat.activeConversation?.projectId == current.nativeChat.activeConversation?.projectId
+
+    private suspend fun prepareWebSearchContext(state: StudioUiState, prompt: String): NativeChatPromptContext? {
+        val context = NativeChatPromptContext(
+            state.renderedInstructions.takeIf { state.includeSystemProfileInChat && it.isNotBlank() },
+            state.mergedProfile.takeIf { state.includeSystemProfileInChat },
+        )
+        if (nativeChatContextWarning(state, prompt, context.systemPrompt, visibleHistoryOnly = true) != null) {
+            showSnackbar("Web Search context exceeds the budget. Shorten it or start a new chat, then send again.")
+            return null
+        }
+        return context
+    }
+
+    private fun sendChatMessage(
+        prompt: String,
+        ignoreContextBudget: Boolean = false,
+        useOpenAiWebSearch: Boolean,
+        claudeDocumentAsset: ProjectLibraryAsset? = null,
+    ): Boolean {
         val trimmed = prompt.trim()
         val initialState = _uiState.value
         if (!initialState.isNativeConversationStoreReady) {
@@ -2481,17 +2633,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (trimmed.isBlank() || initialState.isChatGenerating) return false
         val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
+        val activeConversation = initialState.nativeChat.activeConversation
+        if (claudeDocumentAsset != null && (
+                !claudeDocumentCitationsEligible(initialState, trimmed, isChatOnline.value, claudeDocumentAsset) ||
+                    mcpSelection != null
+                )) {
+            showSnackbar("Document questions need a supported Claude API-key model, an online connection and a text document from this project.")
+            return false
+        }
+        if (useOpenAiWebSearch && !webSearchRouteMatches(initialState, initialState)) {
+            showSnackbar("Web Search needs a supported OpenAI API-key model, an online connection and no MCP selection.")
+            return false
+        }
         if (mcpSelection != null && !networkAvailability.isOnline.value) {
             showSnackbar("MCP sends need an active connection and cannot be queued.")
             return false
         }
-        val activeConversation = initialState.nativeChat.activeConversation
-        val sourceAssetIds = activeConversation
-            ?.stagedSourceAssetIdsForPrompt(trimmed)
-            .orEmpty()
+        val explicitProviderSend = useOpenAiWebSearch || claudeDocumentAsset != null
+        val stagedSourceAssetIds = activeConversation?.stagedSourceAssetIdsForPrompt(trimmed).orEmpty()
+        val sourceAssetIds = claudeDocumentAsset?.let { (listOf(it.id) + stagedSourceAssetIds).distinct() }
+            ?: stagedSourceAssetIds
         // Incognito turns are never queued: the background job would persist the text.
         if (
-            mcpSelection == null && activeConversation != null &&
+            !explicitProviderSend && mcpSelection == null && activeConversation != null &&
             !initialState.isActiveConversationIncognito &&
             shouldQueueNativeChatSend(
                 isOnline = networkAvailability.isOnline.value,
@@ -2544,16 +2708,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 isChatGenerating = true,
                 activeGeneratingProviders = emptySet(),
                 inputBudgetPreflight = null,
+                pendingChatContextWarning = null,
             )
         }
 
         chatGenerationJob = viewModelScope.launch {
             try {
-                val promptContext = prepareNativeChatPromptContext(_uiState.value) ?: return@launch
+                val citedDocument = claudeDocumentAsset?.let { asset ->
+                    val loaded = loadProjectLibraryAssetWithMetadata(asset.id)
+                    val document = loaded?.takeIf { it.metadata == asset }?.let {
+                        runCatching { ClaudeCitedDocument(it.metadata.title, it.text) }.getOrNull()
+                    }
+                    if (document == null) {
+                        showSnackbar("Could not load the reviewed text document. Reopen Project Library and select it again.")
+                        return@launch
+                    }
+                    document
+                }
+                val promptContext = when {
+                    useOpenAiWebSearch -> prepareWebSearchContext(initialState, trimmed)
+                    citedDocument != null -> NativeChatPromptContext(null, null)
+                    else -> prepareNativeChatPromptContext(_uiState.value)
+                } ?: return@launch
 
                 currentCoroutineContext().ensureActive()
                 if (generationId != activeChatGenerationId.get()) return@launch
-                if (!ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
+                if (!explicitProviderSend && !ignoreContextBudget && holdForContextWarning(trimmed, promptContext.systemPrompt,
                         mcpSelectionId = mcpSelection?.id)) return@launch
                 if (generationId != activeChatGenerationId.get()) return@launch
                 val toolOrigin = _uiState.value
@@ -2565,14 +2745,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
                 // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                val skillTools = if (!explicitProviderSend && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
                     NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
                         askActiveSkillPrompt(conversationId, skill, stage)
                     })
                 } else {
                     null
                 }
-                val localDefinitions = benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val localDefinitions = if (explicitProviderSend) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
                 currentCoroutineContext().ensureActive()
                 val preparedTarget = _uiState.value
                 if (generationId != activeChatGenerationId.get() ||
@@ -2585,6 +2765,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     initialState.isActiveConversationIncognito != preparedTarget.isActiveConversationIncognito
                 ) {
                     showSnackbar("Chat or route changed. Send again.")
+                    return@launch
+                }
+                if (useOpenAiWebSearch && !webSearchRouteMatches(initialState, preparedTarget)) {
+                    showSnackbar("Web Search route changed. Send again.")
+                    return@launch
+                }
+                if (claudeDocumentAsset != null && (!networkAvailability.isOnline.value ||
+                    preparedTarget.nativeChat.activeConversation?.projectId != claudeDocumentAsset.projectId ||
+                    claudeDocumentAsset !in preparedTarget.projectLibrary.assets)) {
+                    showSnackbar("Project, document or connection changed. Review the document and send again.")
                     return@launch
                 }
                 val selectedNames = localDefinitions.map { it.name } + mcpSelection?.names.orEmpty()
@@ -2680,8 +2870,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         apiKeys = apiKeys,
                         systemInstruction = promptContext.systemPrompt,
                         profile = promptContext.activeProfile,
-                        conversationHistory = currentMessages,
-                        allowSingleProviderSimulationFallback = targetProvider != AiProvider.ALL && mcpSelection == null,
+                        conversationHistory = if (citedDocument != null) emptyList() else currentMessages,
+                        allowSingleProviderSimulationFallback = !explicitProviderSend && targetProvider != AiProvider.ALL && mcpSelection == null,
+                        useOpenAiWebSearch = useOpenAiWebSearch,
+                        claudeCitedDocument = citedDocument,
                         tools = toolDefinitions,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
                         openAiToolRequestScope = mcpRequestScope,
@@ -2744,6 +2936,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             conversation,
                         )
                     }
+            } catch (revoked: NativeToolScopeRevokedException) {
+                if (generationId == activeChatGenerationId.get()) {
+                    showSnackbar("MCP selection expired or was revoked. Select tools again; no automatic retry.")
+                }
+                throw revoked
             } finally {
                 if (mcpSelection != null) nativeMcpChatSession.finish(mcpSelection)
                 streamingTextBatcher.withExclusiveAccess {

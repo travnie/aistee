@@ -16,6 +16,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+private const val MCP_RESULT_SHARE_PENDING = "Result share approved; delivery unconfirmed"
+private const val MCP_ERROR_SHARE_PENDING = "Error share approved; delivery unconfirmed"
+
+internal fun NativeToolReceipt.confirmMcpDelivery(): NativeToolReceipt = when (outcome) {
+    MCP_RESULT_SHARE_PENDING -> copy(outcome = "Result shared")
+    MCP_ERROR_SHARE_PENDING -> copy(outcome = "Error shared")
+    else -> this
+}
+
 /**
  * Per-send adapter for a foreground, explicitly selected MCP catalog subset.
  * One foreground provider stream. The host supplies live scope checks and separate UI handoffs.
@@ -137,7 +146,7 @@ internal class NativeMcpChatTools private constructor(
         currentCoroutineContext().ensureActive()
         if (!approved || !isCurrent()) return notShared(call)
         return execution(call, result.output, "MCP server; current model turn",
-            if (result.isError) "Error shared" else "Result shared", result.isError)
+            if (result.isError) MCP_ERROR_SHARE_PENDING else MCP_RESULT_SHARE_PENDING, result.isError)
     }
 
     private fun blocked(call: NativeToolCall) =
@@ -172,7 +181,7 @@ internal class NativeMcpChatTools private constructor(
             runExplicitly: suspend (McpToolCallReview) -> McpToolCallOutcome?,
             approveResult: suspend (NativeToolResult) -> Boolean,
             onAuthorizationRequired: (McpToolCallOutcome.AuthorizationRequired) -> Unit,
-            dispatchGate: Any = Any(),
+            dispatchGate: Any,
         ): NativeMcpChatTools? {
             val url = validatedMcpEndpoint(endpoint)?.toString() ?: return null
             if (provider == AiProvider.ALL || catalog.discoveryEndpoint != url) return null

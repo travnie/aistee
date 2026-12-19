@@ -48,6 +48,16 @@ enum class WebAiService(
         brandHexColor = 0xFF0EA5E9,
         browserOnly = true,
     ),
+    ANTIGRAVITY(
+        id = "google-antigravity",
+        displayName = "Google Antigravity",
+        shortName = "Antigravity",
+        // Remote Control dashboard, not the antigravity.google product site.
+        url = "https://antigravity.google.com/",
+        description = "Google Antigravity remote sessions · opens in browser",
+        brandHexColor = 0xFF0EA5E9,
+        browserOnly = true,
+    ),
     DEEPSEEK(
         id = "deepseek",
         displayName = "DeepSeek Chat",
@@ -128,6 +138,14 @@ enum class WebAiService(
         description = "Meta AI account chat hosted at meta.ai",
         brandHexColor = 0xFF0668E1, // Meta blue
     ),
+    MUSE(
+        id = "muse",
+        displayName = "Muse.ai",
+        shortName = "Muse",
+        url = "https://muse.ai/",
+        description = "Meta Muse personal AI agent with account chat and connected apps",
+        brandHexColor = 0xFF0668E1,
+    ),
     ;
 
     companion object {
@@ -136,6 +154,7 @@ enum class WebAiService(
             CHATGPT,
             GEMINI,
             AI_STUDIO,
+            ANTIGRAVITY,
             DEEPSEEK,
             KIMI,
             VIBE,
@@ -149,6 +168,15 @@ enum class WebAiService(
     }
 }
 
+data class WebProviderLayout(
+    val favorites: Set<WebAiService> = emptySet(),
+    val hidden: Set<WebAiService> = emptySet(),
+    val order: List<WebAiService> = emptyList(),
+) {
+    // Append providers added by a later app version to saved orders.
+    fun orderedServices(): List<WebAiService> = (order + WebAiService.entries).distinct()
+}
+
 data class WebChatSections(
     val favorites: List<WebAiService>,
     val primary: List<WebAiService>,
@@ -160,12 +188,20 @@ data class WebChatSections(
 fun webChatSections(
     favorites: Set<WebAiService>,
     includeBrowserChats: Boolean = true,
+): WebChatSections = webChatSections(WebProviderLayout(favorites = favorites), includeBrowserChats)
+
+fun webChatSections(
+    layout: WebProviderLayout,
+    includeBrowserChats: Boolean = true,
 ): WebChatSections {
-    fun visible(service: WebAiService): Boolean = includeBrowserChats || !service.browserOnly
+    val visible = layout.orderedServices().filter { it !in layout.hidden && (includeBrowserChats || !it.browserOnly) }
+    val favorites = visible.filter(layout.favorites::contains)
+    val regular = visible.filterNot(layout.favorites::contains)
+    if (layout.order.isNotEmpty()) return WebChatSections(favorites, regular, emptyList())
     return WebChatSections(
-        favorites = WebAiService.entries.filter { visible(it) && it in favorites },
-        primary = WebAiService.primaryChats.filter { visible(it) && it !in favorites },
-        additional = WebAiService.additionalChats.filter { visible(it) && it !in favorites },
+        favorites = favorites,
+        primary = WebAiService.primaryChats.filter(regular::contains),
+        additional = WebAiService.additionalChats.filter(regular::contains),
     )
 }
 
@@ -232,12 +268,13 @@ enum class AiProvider(
         id = "gemini",
         displayName = "Google Gemini",
         shortName = "Gemini",
-        defaultModel = "gemini-3.7-flash",
+        defaultModel = "gemini-4-hydrogen",
         availableModels = listOf(
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.1-pro-preview",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
         ),
         description = "Google multimodal models for coding, agents, reasoning, and long context",
     ),
@@ -309,6 +346,14 @@ enum class AiProvider(
         description = "Vercel AI Gateway with a live text-model catalog and account budget controls",
         participatesInDefaultCompare = false,
     ),
+    XAI(
+        id = "xai",
+        displayName = "xAI Grok",
+        shortName = "xAI",
+        defaultModel = "grok-4",
+        availableModels = listOf("grok-4"),
+        description = "xAI Grok models over the Responses API with a live model catalog",
+    ),
     CUSTOM(
         id = "custom",
         displayName = "Custom endpoint",
@@ -342,6 +387,7 @@ data class ApiKeyConfig(
     val openRouterKey: String = "",
     val aiHubMixKey: String = "",
     val vercelAiGatewayKey: String = "",
+    val xaiKey: String = "",
     /** User's own OpenAI-compatible endpoint; usable only through [customEndpointBaseUrl]. */
     val customEndpointUrl: String = "",
     /** Optional: many self-hosted endpoints take no key. */
@@ -363,6 +409,7 @@ fun ApiKeyConfig.hasKeyFor(provider: AiProvider): Boolean = when (provider) {
     AiProvider.OPENROUTER -> openRouterKey.isNotBlank()
     AiProvider.AIHUBMIX -> aiHubMixKey.isNotBlank()
     AiProvider.VERCEL -> vercelAiGatewayKey.isNotBlank()
+    AiProvider.XAI -> xaiKey.isNotBlank()
     // The endpoint is the credential here; its key is optional.
     AiProvider.CUSTOM -> customEndpointBaseUrl() != null
     AiProvider.ALL -> false
@@ -460,7 +507,7 @@ data class GatewayModelCatalogEntry(
 
 fun AiProvider.usesLiveGatewayModelCatalog(): Boolean =
     this == AiProvider.OPENROUTER || this == AiProvider.AIHUBMIX || this == AiProvider.VERCEL ||
-        this == AiProvider.CUSTOM
+        this == AiProvider.XAI || this == AiProvider.CUSTOM
 
 fun gatewayModelOptions(
     provider: AiProvider,
@@ -483,6 +530,8 @@ fun gatewayModelOptions(
         )
         // The user's own endpoint: no price data, every listed model is theirs to pick.
         AiProvider.CUSTOM -> textModels.sortedBy { it.id.trim() }
+        // xAI's /v1/models returns bare ids without gateway pricing; every text model is eligible.
+        AiProvider.XAI -> textModels.sortedBy { it.id.trim() }
         else -> textModels.filter { entry ->
             entry.inputPriceUsd == 0.0 && entry.outputPriceUsd == 0.0
         }
@@ -514,9 +563,14 @@ data class ModelChatMessage(
     val toolReceipts: List<NativeToolReceipt> = emptyList(),
     /** Cards from skills the model called for this reply; shown only to the user. */
     val skillCards: List<ActiveSkillCard> = emptyList(),
+    /** OpenAI Responses URL citations. URLs are validated before storage and again before rendering. */
+    val openAiCitations: List<OpenAiCitation> = emptyList(),
     @Transient val providerReplayState: String? = null,
     /** [customEndpointTag] of the custom endpoint that produced this reply; null for every other reply. */
     val endpointTag: String? = null,
+    /** Untrusted links from an explicit Markdown v2 source frame. Display/export only, never replay. */
+    val importedSourceUrls: List<String> = emptyList(),
+    val claudeDocumentAnswer: ClaudeDocumentAnswer? = null,
 ) {
     /** User text, identifiers, profile notes and opaque replay state are sensitive debug payloads. */
     override fun toString(): String =
@@ -526,3 +580,14 @@ data class ModelChatMessage(
             "skillCards=${skillCards.size}, providerReplayState=<redacted>, " +
             "isError=$isError, isSimulated=$isSimulated, isPartial=$isPartial, isImported=$isImported, isQueued=$isQueued)"
 }
+
+@Serializable
+data class OpenAiCitation(
+    val startIndex: Int,
+    val endIndex: Int,
+    val title: String,
+    val url: String,
+    val textBlockIndex: Int = 0,
+    /** UTF-16 insertion point in the concatenated visible response. */
+    val absoluteEndIndex: Int = -1,
+)

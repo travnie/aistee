@@ -38,6 +38,7 @@ class ChatModelsTest {
                 WebAiService.CHATGPT,
                 WebAiService.GEMINI,
                 WebAiService.AI_STUDIO,
+                WebAiService.ANTIGRAVITY,
                 WebAiService.DEEPSEEK,
                 WebAiService.KIMI,
                 WebAiService.VIBE
@@ -56,6 +57,34 @@ class ChatModelsTest {
     }
 
     @Test
+    fun hiddenProvidersStayOutOfDefaultSectionsAndSearch() {
+        val sections = webChatSections(WebProviderLayout(
+            favorites = setOf(WebAiService.MUSE),
+            hidden = setOf(WebAiService.MUSE, WebAiService.CHATGPT),
+        ))
+        assertTrue(sections.favorites.isEmpty())
+        assertFalse(WebAiService.CHATGPT in sections.all)
+        assertTrue(WebAiService.GROK in sections.additional)
+        assertTrue(filterWebChatSections(sections, "Muse").all.isEmpty())
+    }
+
+    @Test
+    fun customOrderAppendsNewProvidersAndFiltersShareDestinations() {
+        val layout = WebProviderLayout(
+            order = listOf(WebAiService.MUSE, WebAiService.MUSE, WebAiService.GEMINI, WebAiService.CHATGPT),
+            favorites = setOf(WebAiService.CHATGPT, WebAiService.GEMINI),
+            hidden = setOf(WebAiService.CLAUDE),
+        )
+        val sections = webChatSections(layout)
+        assertEquals(listOf(WebAiService.GEMINI, WebAiService.CHATGPT), sections.favorites)
+        assertEquals(WebAiService.MUSE, sections.primary.first())
+        assertTrue(sections.additional.isEmpty())
+        assertEquals(WebAiService.entries.size - 1, sections.all.size)
+        assertEquals(WebAiService.entries.toSet() - WebAiService.CLAUDE, sections.all.toSet())
+        assertEquals(sections.all.filterNot(WebAiService::browserOnly), webChatSections(layout, includeBrowserChats = false).all)
+    }
+
+    @Test
     fun aiStudioIsSelectableButExcludedFromEmbeddedShareDestinations() {
         val service = WebAiService.AI_STUDIO
         assertTrue(service.browserOnly)
@@ -66,9 +95,30 @@ class ChatModelsTest {
     }
 
     @Test
+    fun antigravityIsSelectableButExcludedFromEmbeddedShareDestinations() {
+        val service = WebAiService.ANTIGRAVITY
+        assertTrue(service.browserOnly)
+        assertEquals("https://antigravity.google.com/", service.url)
+        assertEquals(service, WebAiService.fromId(service.id))
+        assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "Antigravity").all)
+        assertEquals(listOf(service), webChatSections(setOf(service)).favorites)
+        assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
+    }
+
+    @Test
     fun vibeWebProviderUsesCanonicalMistralChatEndpoint() {
         assertEquals("https://chat.mistral.ai", WebAiService.VIBE.url)
         assertEquals("Vibe", WebAiService.VIBE.shortName)
+    }
+
+    @Test
+    fun museIsAnIndependentEmbeddedChatProvider() {
+        val service = WebAiService.MUSE
+        val sections = webChatSections(emptySet(), includeBrowserChats = false)
+        assertEquals("https://muse.ai/", service.url)
+        assertEquals(service, WebAiService.fromId("muse"))
+        assertEquals(AiBrandMark.MUSE, service.brandMark())
+        assertEquals(listOf(service), filterWebChatSections(sections, "Muse.ai").additional)
     }
 
     @Test
@@ -113,7 +163,8 @@ class ChatModelsTest {
                 AiProvider.CHATGPT,
                 AiProvider.GEMINI,
                 AiProvider.DEEPSEEK,
-                AiProvider.KIMI
+                AiProvider.KIMI,
+                AiProvider.XAI
             ),
             AiProvider.concreteProviders.toSet()
         )
@@ -220,6 +271,8 @@ class ChatModelsTest {
         assertTrue(config.hasKeyFor(AiProvider.VERCEL))
         assertTrue(config.hasKeyFor(AiProvider.MISTRAL))
         assertFalse(config.hasKeyFor(AiProvider.ALL))
+        assertFalse(config.hasKeyFor(AiProvider.XAI))
+        assertTrue(ApiKeyConfig(xaiKey = "xai-key").hasKeyFor(AiProvider.XAI))
         assertTrue(config.configuredDirectProviders().isEmpty())
         assertTrue(config.canRunDirect(AiProvider.MISTRAL, null))
     }

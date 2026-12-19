@@ -12,12 +12,14 @@ import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.MAX_NATIVE_STAR_NOTE_CHARS
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.openAiCitationLinks
 import ais.tee.data.model.NATIVE_CHAT_WELCOME_MESSAGE_ID
 import ais.tee.data.model.NativeChatConversation
 import ais.tee.data.model.NativeChatTimelineMarker
 import ais.tee.data.model.ProjectLibraryArchive
 import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.canBeStarred
+import ais.tee.data.model.canCiteInClaude
 import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.canStartNativeChatFork
 import ais.tee.data.model.clipNativeStarNote
@@ -44,6 +46,8 @@ import ais.tee.ui.viewmodel.NavigationTab
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
 import ais.tee.ui.viewmodel.nativeMcpChatEligible
+import ais.tee.ui.viewmodel.openAiWebSearchEligible
+import ais.tee.ui.viewmodel.claudeDocumentCitationsEligible
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -360,6 +364,12 @@ private fun NativeChatDetailPane(
     var pendingMarkdownPromptReplacement by remember { mutableStateOf<String?>(null) }
     var isPreparingChatMarkdown by remember { mutableStateOf(false) }
     var showProjectLibrary by remember { mutableStateOf(false) }
+    var claudeDocumentAsset by remember(
+        uiState.nativeChat.activeConversationId, uiState.selectedChatProvider, uiState.selectedChatModel,
+    ) { mutableStateOf<ProjectLibraryAsset?>(null) }
+    val isChatOnline = if (showProjectLibrary || claudeDocumentAsset != null) {
+        viewModel.isChatOnline.collectAsStateWithLifecycle().value
+    } else false
     val projectLibraryRequestId = uiState.projectLibraryRequestId
     LaunchedEffect(projectLibraryRequestId) {
         if (projectLibraryRequestId > 0L) {
@@ -610,6 +620,12 @@ private fun NativeChatDetailPane(
             } else {
                 null
             },
+            onAskClaude = if (claudeDocumentCitationsEligible(uiState, promptInput, isChatOnline)) {
+                { asset ->
+                    claudeDocumentAsset = asset
+                    showProjectLibrary = false
+                }
+            } else null,
             onDeleteAsset = { asset ->
                 scope.launch {
                     if (!viewModel.deleteProjectLibraryAsset(asset.id)) {
@@ -618,6 +634,19 @@ private fun NativeChatDetailPane(
                 }
             },
             onDismiss = { showProjectLibrary = false },
+        )
+    }
+
+    claudeDocumentAsset?.let { asset ->
+        ClaudeDocumentConfirmationDialog(
+            title = asset.title,
+            model = uiState.selectedChatModel,
+            question = promptInput.trim(),
+            canSend = claudeDocumentCitationsEligible(uiState, promptInput, isChatOnline, asset),
+            onSend = {
+                if (viewModel.sendClaudeDocumentMessage(promptInput, asset)) claudeDocumentAsset = null
+            },
+            onDismiss = { claudeDocumentAsset = null },
         )
     }
 
@@ -839,6 +868,7 @@ private fun NativeChatDetailPane(
                                             uiState.apiKeyConfig.kimiKey.isNotBlank() ||
                                             uiState.apiKeyConfig.mistralKey.isNotBlank() ||
                                             uiState.apiKeyConfig.openRouterKey.isNotBlank() ||
+                                            uiState.apiKeyConfig.xaiKey.isNotBlank() ||
                                             uiState.apiKeyConfig.aiHubMixKey.isNotBlank() ||
                                             uiState.apiKeyConfig.vercelAiGatewayKey.isNotBlank() ||
                                             uiState.apiKeyConfig.customEndpointUrl.isNotBlank()
@@ -873,6 +903,23 @@ private fun NativeChatDetailPane(
                                     expanded = showChatActionsMenu,
                                     onDismissRequest = { showChatActionsMenu = false },
                                 ) {
+                                    if (openAiWebSearchEligible(uiState)) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text("Send with Web Search")
+                                                    Text("OpenAI API billed · chat context may inform public searches · local tools off",
+                                                        style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            },
+                                            enabled = promptInput.isNotBlank() && !uiState.isChatGenerating,
+                                            onClick = {
+                                                showChatActionsMenu = false
+                                                viewModel.sendWebSearchMessage(promptInput)
+                                            },
+                                            modifier = Modifier.testTag("btn_send_web_search"),
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Starred messages (${starredMessages.size})") },
                                         leadingIcon = {
@@ -1387,6 +1434,7 @@ private fun NativeChatDetailPane(
                                     AiProvider.OPENROUTER -> "Ask a free OpenRouter model..."
                                     AiProvider.AIHUBMIX -> "Ask a free AIHubMix model..."
                                     AiProvider.VERCEL -> "Ask via Vercel AI Gateway..."
+                                    AiProvider.XAI -> "Ask xAI Grok..."
                                     AiProvider.CUSTOM -> "Ask your custom endpoint..."
                                 }
                                 Text(
@@ -1674,10 +1722,10 @@ private fun NativeChatDetailPane(
         ApiKeySettingsDialog(
             currentKeys = uiState.apiKeyConfig,
             onDismiss = { viewModel.setShowApiKeyDialog(false) },
-            onSave = { gemini, openAi, claude, deepseek, kimi, mistral, openRouter, aiHubMix, vercel,
+            onSave = { gemini, openAi, claude, deepseek, kimi, mistral, openRouter, aiHubMix, vercel, xai,
                 customUrl, customKey, customModel ->
                 viewModel.saveApiKeys(
-                    gemini, openAi, claude, deepseek, kimi, openRouter, aiHubMix, vercel,
+                    gemini, openAi, claude, deepseek, kimi, openRouter, aiHubMix, vercel, xai,
                     customUrl, customKey, customModel, mistralKey = mistral,
                 )
             },
@@ -2016,8 +2064,13 @@ fun ChatMessageItem(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 }
+                val sourceLinks = remember(message.text, message.openAiCitations, message.provider, message.sender, message.isError, message.isPartial, message.isSimulated) {
+                    if (message.provider == AiProvider.CHATGPT && message.isCompletedAssistantResponse()) {
+                        openAiCitationLinks(message.text, message.openAiCitations)
+                    } else emptyList()
+                }
                 val markdownBlocks = if (shouldRenderChatMarkdown(message)) {
-                    rememberChatMarkdown(message.id, message.text)
+                    rememberChatMarkdown(message.id, message.text, sourceLinks)
                 } else {
                     null
                 }
@@ -2050,6 +2103,16 @@ fun ChatMessageItem(
                 // Expanded prompts can span screens, so the collapse control sits above the text.
                 if (isUser && isExpanded) promptActions()
                 SelectionContainer {
+                    val citationText = if (markdownBlocks == null && sourceLinks.isNotEmpty()) {
+                        remember(message.text, message.openAiCitations, textColor) {
+                            openAiCitedText(message.text, message.openAiCitations, textColor)
+                        }
+                    } else if (message.isImported && !isUser && !message.isError && !message.isPartial &&
+                        message.importedSourceUrls.isNotEmpty()) {
+                        remember(message.text, message.importedSourceUrls, textColor) {
+                            importedOpenAiCitedText(message.text, message.importedSourceUrls, textColor)
+                        }
+                    } else null
                     if (markdownBlocks != null) {
                         ChatMarkdownContent(
                             markdown = markdownBlocks,
@@ -2057,6 +2120,8 @@ fun ChatMessageItem(
                             // Same sensitive-clip copy as the message action, for one code or math block.
                             onCopySource = onCopyText,
                         )
+                    } else if (citationText != null) {
+                        Text(citationText, style = MaterialTheme.typography.bodyMedium, color = textColor, lineHeight = 21.sp)
                     } else {
                         // Screen readers get the same preview as the eye while collapsed, not the full prompt.
                         val previewSemantics = if (collapseLongText && overflowsPreview) {
@@ -2085,6 +2150,10 @@ fun ChatMessageItem(
                     }
                 }
                 if (isUser && overflowsPreview && !isExpanded) promptActions()
+
+                if (message.provider == AiProvider.CLAUDE && message.isCompletedAssistantResponse()) {
+                    message.claudeDocumentAnswer?.let { ClaudeDocumentCitations(it) }
+                }
 
                 if (!isUser) {
                     formatChatResponseDiagnostics(message)?.let { diagnostics ->
@@ -2382,6 +2451,7 @@ fun ApiKeySettingsDialog(
         openRouter: String,
         aiHubMix: String,
         vercel: String,
+        xai: String,
         customEndpointUrl: String,
         customEndpointKey: String,
         customEndpointModel: String,
@@ -2396,6 +2466,7 @@ fun ApiKeySettingsDialog(
     var openRouterKey by remember { mutableStateOf(currentKeys.openRouterKey) }
     var aiHubMixKey by remember { mutableStateOf(currentKeys.aiHubMixKey) }
     var vercelAiGatewayKey by remember { mutableStateOf(currentKeys.vercelAiGatewayKey) }
+    var xaiKey by remember { mutableStateOf(currentKeys.xaiKey) }
     var customEndpointUrl by remember { mutableStateOf(currentKeys.customEndpointUrl) }
     var customEndpointKey by remember { mutableStateOf(currentKeys.customEndpointKey) }
     var customEndpointModel by remember { mutableStateOf(currentKeys.customEndpointModel) }
@@ -2565,6 +2636,21 @@ fun ApiKeySettingsDialog(
                         .testTag("input_vercel_ai_gateway_key"),
                 )
 
+                OutlinedTextField(
+                    value = xaiKey,
+                    onValueChange = { xaiKey = it },
+                    label = { Text("xAI API Key (Grok)") },
+                    placeholder = { Text("xai-...") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    leadingIcon = {
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFF111827))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_xai_api_key"),
+                )
+
                 Text(
                     text = "Custom OpenAI-compatible endpoint. HTTPS only; for a local server " +
                         "(Ollama, LM Studio, llama.cpp) put it behind an HTTPS tunnel or proxy.",
@@ -2625,7 +2711,7 @@ fun ApiKeySettingsDialog(
                     onSave(
                         geminiKey, openAiKey, claudeKey, deepseekKey, kimiKey, mistralKey,
                         openRouterKey, aiHubMixKey,
-                        vercelAiGatewayKey, customEndpointUrl, customEndpointKey, customEndpointModel,
+                        vercelAiGatewayKey, xaiKey, customEndpointUrl, customEndpointKey, customEndpointModel,
                     )
                 },
                 enabled = customEndpointUrlIsValid,
@@ -2660,6 +2746,7 @@ fun getProviderColor(provider: AiProvider): Color {
         AiProvider.OPENROUTER -> Color(0xFF6366F1)
         AiProvider.AIHUBMIX -> Color(0xFF14B8A6)
         AiProvider.VERCEL -> Color(0xFF334155)
+        AiProvider.XAI -> Color(0xFF111827)
         AiProvider.CUSTOM -> Color(0xFF0F766E)
         AiProvider.ALL -> Color(0xFF8B5CF6)
     }
@@ -2673,6 +2760,7 @@ private fun ProjectLibraryDialog(
     onCreateProject: (String) -> Unit,
     onOpenAsset: (ProjectLibraryAsset) -> Unit,
     onInsertAsset: ((ProjectLibraryAsset) -> Unit)?,
+    onAskClaude: ((ProjectLibraryAsset) -> Unit)?,
     onDeleteAsset: (ProjectLibraryAsset) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2748,7 +2836,12 @@ private fun ProjectLibraryDialog(
                                 Text(asset.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
                             supportingContent = {
-                                Text("${asset.mediaType} · ${asset.sizeBytes} B · rev ${asset.revision}")
+                                Column {
+                                    Text("${asset.mediaType} · ${asset.sizeBytes} B · rev ${asset.revision}")
+                                    if (onAskClaude != null && asset.canCiteInClaude()) {
+                                        TextButton(onClick = { onAskClaude(asset) }) { Text("Ask Claude…") }
+                                    }
+                                }
                             },
                             trailingContent = {
                                 Row {

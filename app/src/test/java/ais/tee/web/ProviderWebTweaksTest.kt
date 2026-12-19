@@ -135,6 +135,15 @@ class ProviderWebTweaksTest {
     }
 
     @Test
+    fun museProviderPageChecksStayOnItsOwnHttpsDomain() {
+        assertTrue(providerUrlMatches(WebAiService.MUSE, "https://muse.ai/"))
+        assertFalse(providerUrlMatches(WebAiService.MUSE, "http://muse.ai/"))
+        assertFalse(providerUrlMatches(WebAiService.MUSE, "https://muse.ai.example.test/"))
+        assertFalse(providerUrlMatches(WebAiService.MUSE, "https://www.meta.ai/"))
+        assertFalse(providerUrlMatches(WebAiService.META_AI, "https://muse.ai/"))
+    }
+
+    @Test
     fun everyProviderHasAuditableTweaksAndOwnedHosts() {
         WebAiService.entries.forEach { service ->
             assertTrue(ProviderWebRegistry.ownedHosts(service).isNotEmpty())

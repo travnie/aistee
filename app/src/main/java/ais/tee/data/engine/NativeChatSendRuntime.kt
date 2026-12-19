@@ -4,6 +4,7 @@ import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.ClientToolCallingStrategy
+import ais.tee.data.model.ClaudeCitedDocument
 import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
@@ -11,6 +12,7 @@ import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
 import ais.tee.data.model.normalizeApiProcessingMode
 import ais.tee.data.model.runtimeCapabilities
+import ais.tee.data.model.supportsOpenAiWebSearch
 import ais.tee.data.model.Profile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -22,6 +24,7 @@ internal class NativeToolScopeRevokedException : CancellationException("Tool sco
 /** Final HTTP enqueue and user revocation share a short, non-suspending gate. */
 class NativeToolRequestScope internal constructor(
     private val gate: Any,
+    internal val mcpToolNames: Set<String> = emptySet(),
     private val allowed: () -> Boolean,
 ) {
     internal fun isAllowed(): Boolean = allowed()
@@ -55,7 +58,24 @@ internal data class NativeChatSendRequest(
     val chatGptPlanClientId: String? = null,
     /** Non-null only for an explicitly scoped foreground OpenAI MCP send. */
     val openAiToolRequestScope: NativeToolRequestScope? = null,
+    /** Explicit single-send opt-in; never queued, compared, plan-funded, or combined with client tools. */
+    val useOpenAiWebSearch: Boolean = false,
+    val claudeCitedDocument: ClaudeCitedDocument? = null,
 ) {
+    init {
+        require(claudeCitedDocument == null || (
+            targetProvider == AiProvider.CLAUDE && providersToRun == listOf(AiProvider.CLAUDE) &&
+                apiKeys.claudeKey.isNotBlank() &&
+                tools.isEmpty() && openAiToolRequestScope == null && !allowSingleProviderSimulationFallback &&
+                systemInstruction == null && profile == null && conversationHistory.isEmpty()
+            )) { "Claude citations require a single direct document-only send" }
+        require(!useOpenAiWebSearch || (
+            targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
+                chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
+                !allowSingleProviderSimulationFallback && tools.isEmpty() && openAiToolRequestScope == null &&
+                supportsOpenAiWebSearch(selectedModel)
+            )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
+    }
     init {
         require(openAiToolRequestScope == null || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
@@ -173,12 +193,15 @@ internal suspend fun executeNativeChatSend(
             executeTool = providerToolExecutor,
             chatGptPlan = planAuth,
             openAiToolRequestScope = request.openAiToolRequestScope,
+            useOpenAiWebSearch = request.useOpenAiWebSearch,
+            claudeCitedDocument = request.claudeCitedDocument,
         )
         return NativeChatGeneratedResponse(
             provider = provider,
             model = response.modelName?.takeIf { it.isNotBlank() } ?: model,
             message = response,
-            toolReceipts = providerReceipts.toList(),
+            toolReceipts = if (request.openAiToolRequestScope != null && !response.isError)
+                providerReceipts.map { it.confirmMcpDelivery() } else providerReceipts.toList(),
         ).also(onResponse)
     }
 

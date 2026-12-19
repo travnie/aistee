@@ -331,6 +331,10 @@ internal fun describeAction(action: ActiveSkillToolAction): String = when (actio
     }
     is ActiveSkillToolAction.Email ->
         "Open an email draft (not sent):\nTo: ${action.to.joinToString().ifEmpty { "(none)" }}\nSubject: ${action.subject}\n\n${action.body}"
+    is ActiveSkillToolAction.OpenDialer ->
+        "Open the dialer with ${action.number}. Start the call in the phone app."
+    is ActiveSkillToolAction.SmsDraft ->
+        "Open an SMS draft:\nTo: ${action.number}\n\n${action.body}\n\nReview and send in the messages app."
     is ActiveSkillToolAction.Notification ->
         "Schedule a reminder at ${java.time.Instant.ofEpochMilli(action.atEpochMs)}:\n${action.title}\n${action.text}"
     is ActiveSkillToolAction.Clipboard -> "Copy to the clipboard:\n${action.text}"

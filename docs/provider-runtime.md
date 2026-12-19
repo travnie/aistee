@@ -37,6 +37,7 @@ Transport, SSE and provider-history regressions stay in local JVM/shared tests. 
 - append the current user prompt exactly once;
 - replay only successful, complete, non-simulated assistant responses from the selected provider;
 - replay a prior user prompt only when that provider produced a replayable response to that turn;
+- scan newest-first; stop at turn/character budget, without building older turns or validating discarded replay state;
 - bound history by both turn count and approximate character budget;
 - reserve history budget for the current prompt and system instruction;
 - keep provider-owned replay state opaque, provider/model-scoped, budgeted only when replayable, and out of serialization/UI/export/log output.
@@ -64,6 +65,8 @@ The REST path remains stateless, but Aistee now retains the full model `Content`
 A future move to Gemini Interactions can still be evaluated, but only with an explicit privacy/storage decision because that would change the current client-managed stateless model.
 
 ### OpenAI
+
+**Native Web Search (direct API key).** Chat actions → Send with Web Search. Explicit one-shot opt-in on documented models; normal sends unchanged. Search uses visible bounded chat history and the selected profile, without opaque replay, active-skill declarations, Bench tools or MCP. Public search queries may derive from chat context; API billing applies. No offline queue, account-plan route, compare, simulation or automatic retry. Over-budget requests stay unsent. Completed URL citations receive clickable markers in their enclosing Markdown block; oversized or unparseable answers fall back to plain text with exact offsets. Uncited exports retain Markdown v1. Cited exports use v2 byte-framed sources and optional synthetic top-level fence closers on all turns within the Markdown render limit. Both stay outside original message bytes; import validates the closer against the original body. Import accepts v1/v2; imported sources show their host, remain clickable on oversized literal answers, and never enter replay. Older v1-only apps cannot re-import cited v2 files. Real-device/provider verification remains follow-up work.
 
 The Responses API remains client-managed and stateless with `store=false`. Aistee requests `reasoning.encrypted_content`, retains the complete ordered `response.output` array as ephemeral provider replay state, and sends those output items back between the matching user turns on the next request. This preserves encrypted reasoning items without exposing or rewriting their contents.
 
@@ -201,6 +204,7 @@ remain out of scope until an official third-party contract is available.
 - [x] Persist the last selected web chat and favorite chats; starred providers move to a Favorites section in provider pickers.
 - [x] Recover individual WebViews after renderer-process termination without clearing provider-owned sessions; selected low-memory loss recreates the last URL, inactive loss stays evicted until selected, and a renderer crash requires explicit recovery. Reopen a recognized conversation URL (ChatGPT, Claude, Gemini, DeepSeek) or open provider home. No auth URLs, query strings, fragments, or persisted recovery state. Live provider verification pending.
 - [x] Keep selected, untracked, or activity-uncertain WebView renderers at IMPORTANT priority; only hidden tracked MRU WebViews with freshly confirmed inactivity may waive renderer priority under memory pressure now that renderer termination recovery is in place.
+- [x] Provider diagnostics and copied reports show WebView support for document-start scripts, message listeners and renderer responsiveness callbacks. Runtime check failures show unknown. Activity tracking reports selector configuration. Signed-in provider checks remain manual.
 - [ ] Continue provider-specific mobile performance tweaks where they are measurable and safely scoped.
 - [ ] Web stars and timelines: provider-scoped turn-anchor candidates (ChatGPT, Claude, Gemini) are counted in Provider diagnostics (user/assistant/stable-id counts only, never text or attribute values). A Web timeline ships per provider only after on-device counts confirm the selectors; stars only where a stable message id exists, keyed by provider + conversation path + id with no page text stored. Web quote stays design-only until a trustworthy excerpt source exists.
 
@@ -257,7 +261,7 @@ Architecture rule: Codex app-server is an **opt-in Agent Lab extension**, never 
 
 Native Android tool calling now uses a separate namespaced tool schema on the `ACCOUNT_PLAN` route. Every model-requested tool still passes through the same bounded native executor, skill approval checks and receipts as API-key tools. Account-plan tool results are replayed only under the same model and account scope, with no API fallback. This does **not** turn the Android client into a Codex host: app-server remains an optional external runtime.
 
-**Claude and Google subscription boundaries (verified October 2026):** Anthropic's [Help Center](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) says subscription allowances may cover Claude Agent SDK / `claude -p` / third-party usage, while its [legal guidance](https://code.claude.com/docs/en/legal-and-compliance) prohibits a third-party app from offering Claude.ai sign-in or brokering Claude consumer tokens. Do not implement direct Claude subscription OAuth or credential transfer in Aistee. An independently authenticated, unmodified Claude Code runtime is a possible optional adapter, subject to Anthropic's current terms. Google [Antigravity FAQ](https://www.antigravity.google/docs/faq/) and [terms](https://antigravity.google/terms) prohibit consumer-plan third-party bridging; use the official app separately or a distinct API-key route. Neither subscription route may silently incur metered API usage.
+**Claude and Google subscription boundaries:** no consumer-token brokering or silent metered fallback. See [subscription-backed runtime routes](terminal-agent.md#subscription-backed-runtime-routes-december-2026) for the current official CLI/ACP and Google AI Ultra pilot eligibility. Aistee is not an approved Ultra inference client. Antigravity ACP uses its independently authenticated official runtime; no direct plan-token transport.
 
 Protocol reference: https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server
 

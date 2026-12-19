@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import ais.tee.share.copyPlainTextToClipboard
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebProviderLayout
 import ais.tee.data.model.onboardingCapabilities
 import ais.tee.data.preferences.WebChatPreferencesStore
 import ais.tee.data.preferences.webTextZoomOptions
@@ -80,8 +81,11 @@ import ais.tee.ui.components.AiBrandIcon
 import ais.tee.ui.components.brandMarkDrawable
 import ais.tee.ui.viewmodel.StudioUiState
 import ais.tee.ui.viewmodel.StudioViewModel
+import ais.tee.web.ProviderDiagnosticEvent
+import ais.tee.web.ProviderDiagnosticLogStore
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderWebRegistry
+import ais.tee.web.WebTrackerBlocking
 import ais.tee.web.WebUserTurnDirection
 import ais.tee.web.WebUserTurnJumpResult
 import ais.tee.web.jumpToWebUserTurn
@@ -91,11 +95,13 @@ import ais.tee.web.probeProviderDiagnostics
 import ais.tee.web.providerDiagnosticsHost
 import ais.tee.web.providerDiagnosticsPageHost
 import ais.tee.web.providerDiagnosticsDocumentMatches
+import ais.tee.web.acknowledgeProviderGenerationCompletion
 import ais.tee.web.applyProviderWebTweaks
 import ais.tee.web.applyStudioPromptToFocusedEditor
 import ais.tee.web.installProviderGenerationTracker
 import ais.tee.web.installStudioPromptTargetTracker
 import ais.tee.web.probeProviderGenerationActivity
+import ais.tee.web.probeProviderGenerationActivityWithToken
 import ais.tee.web.providerUrlMatches
 import ais.tee.web.providerGenerationTrackingSupported
 import ais.tee.web.sanitizeProviderAcceptTypes
@@ -108,6 +114,7 @@ import kotlinx.coroutines.launch
 private val comfortableWebWidth = 720.dp
 private const val WEB_ACTIVITY_POLL_MS = 1_200L
 private const val LRU_GENERATION_PROBE_TIMEOUT_MS = 500L
+private const val ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS = 5_000L
 private const val RENDERER_INACTIVITY_CONFIRM_DELAY_MS = 500L
 
 internal fun studioPromptForWebChat(renderedInstructions: String): String? =
@@ -246,6 +253,7 @@ internal fun WebChatScreen(
     )
     val persistentProviderNavigation = webProviderNavigationIsPersistent(navigationSuiteType)
     var providerPanelExpanded by rememberSaveable { mutableStateOf(true) }
+    var editingProviders by rememberSaveable { mutableStateOf(false) }
     val providerSearchQuery = rememberSaveable { mutableStateOf("") }
     val providerListScroll = rememberScrollState()
     val providerRecentScroll = rememberScrollState()
@@ -255,12 +263,18 @@ internal fun WebChatScreen(
         WebChatPreferencesStore(context.applicationContext)
     }
     val recentWebServices = remember(selectedService) { webPreferences.loadRecentWebServices() }
-    var preferredIdentityMethod by remember { mutableStateOf(webPreferences.loadPreferredIdentityMethod()) }
-    var comfortableWidth by remember(selectedService) {
+    var webSettingsRevision by remember { mutableIntStateOf(0) }
+    var preferredIdentityMethod by remember(webSettingsRevision) {
+        mutableStateOf(webPreferences.loadPreferredIdentityMethod())
+    }
+    var comfortableWidth by remember(selectedService, webSettingsRevision) {
         mutableStateOf(webPreferences.loadComfortableWidth(selectedService))
     }
-    var webTextZoom by remember(selectedService) {
+    var webTextZoom by remember(selectedService, webSettingsRevision) {
         mutableStateOf(webPreferences.loadTextZoom(selectedService))
+    }
+    var trackerBlockingEnabled by remember(selectedService, webSettingsRevision) {
+        mutableStateOf(webPreferences.loadTrackerBlocking(selectedService))
     }
     val browserLaunchFailure = stringResource(R.string.web_sign_in_browser_failure)
     val currentPendingWebShare by rememberUpdatedState(uiState.pendingWebShare)
@@ -276,8 +290,19 @@ internal fun WebChatScreen(
     var showDraftVault by rememberSaveable(selectedService, isActive) { mutableStateOf(false) }
     var bookmarksServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     val bookmarkBackup = rememberWebChatBookmarkBackupActions(viewModel::showSnackbar)
+    val settingsBackup = rememberWebChatSettingsBackupActions(
+        onMessage = viewModel::showSnackbar,
+        onRestored = {
+            webSettingsRevision++
+            viewModel.saveWebProviderLayout(webPreferences.loadProviderLayout())
+        },
+    )
     val promptVaultTransfer = rememberWebPromptVaultTransfer(viewModel)
     var showProviderDiagnosticsDialog by remember { mutableStateOf(false) }
+    var diagnosticLogEnabled by remember { mutableStateOf(webPreferences.loadDiagnosticLogEnabled()) }
+    // Sync synchronously during composition: WebView creation and loadUrl run in the same
+    // composition pass, so a LaunchedEffect would drop the first page events.
+    ProviderDiagnosticLogStore.syncEnabled(diagnosticLogEnabled)
     var showClearProviderSessionsDialog by remember { mutableStateOf(false) }
     var diagnosticsProbeResult by remember { mutableStateOf<ProviderDiagnosticsProbeResult?>(null) }
     var diagnosticsProbeRequestId by remember { mutableIntStateOf(0) }
@@ -361,6 +386,7 @@ internal fun WebChatScreen(
 
     var liveServices by remember { mutableStateOf(nextWebViewLru(emptyList(), selectedService)) }
     val webViewMap = remember { mutableStateMapOf<WebAiService, WebView>() }
+    val activityPollGate = remember { WebActivityPollGate<WebView>() }
     val lastKnownUrls = remember { mutableStateMapOf<WebAiService, String>() }
     val activityStatuses = remember { mutableStateMapOf<WebAiService, WebChatActivityStatus>() }
     val desktopModes = remember { mutableStateMapOf<WebAiService, Boolean>() }
@@ -472,6 +498,7 @@ internal fun WebChatScreen(
         if (findSession?.webView === deadView) closeFindInPage(rendererGone = true)
         val isCurrentInstance = webViewMap[service] === deadView
         releasePendingTextClaimsFor(deadView)
+        activityPollGate.forget(deadView)
         if (isCurrentInstance) {
             invalidateRendererWaiveEligibility(service)
             // Renderer loss must not cancel an in-flight provider selection. Existing
@@ -552,7 +579,7 @@ internal fun WebChatScreen(
         service: WebAiService,
         observation: WebChatGenerationObservation
     ) {
-        if (service != selectedService) return
+        if (service != currentSelectedService) return
         val nextDesktopMode = pendingDesktopModes[service] ?: return
         val webView = webViewMap[service] ?: return
         val pageUrl = webView.url
@@ -573,15 +600,43 @@ internal fun WebChatScreen(
 
     fun probeServiceActivity(service: WebAiService) {
         val webView = webViewMap[service] ?: return
-        probeProviderGenerationActivity(webView, service) { observation ->
+        val ticket = activityPollGate.begin(webView) ?: return
+        drawerScope.launch {
+            delay(ROUTINE_ACTIVITY_PROBE_TIMEOUT_MS)
+            activityPollGate.abandon(webView, ticket)
+        }
+        val expectedRevision = documentRevisions[service] ?: 0
+        val expectedUrl = webView.url
+        probeProviderGenerationActivityWithToken(webView, service, consumeCompletion = false) { result ->
+            if (!activityPollGate.finish(webView, ticket)) return@probeProviderGenerationActivityWithToken
+            val observation = result.observation
+            val completionSeq = result.completionSeq
             val mappedWebView = webViewMap[service]
+            // Reject stale results: navigation bumps the revision; eviction keeps it but skips the URL check.
+            if (!routineActivityResultIsCurrent(
+                    expectedRevision,
+                    documentRevisions[service] ?: 0,
+                    mappedWebView === webView,
+                    expectedUrl,
+                    webView.url
+                )
+            ) return@probeProviderGenerationActivityWithToken
+            // Evicted views are destroyed: nothing left to acknowledge. The token guards against
+            // erasing a newer completion that landed between the probe and this ack.
+            if (mappedWebView === webView && completionSeq != null && (
+                    observation == WebChatGenerationObservation.COMPLETED ||
+                        observation == WebChatGenerationObservation.COMPLETED_WHILE_SELECTED
+                    )
+            ) {
+                acknowledgeProviderGenerationCompletion(webView, service, completionSeq)
+            }
             val shouldApply = shouldApplyWebChatObservation(
                 observation = observation,
                 isLiveService = service in liveServices,
                 isSameWebView = mappedWebView === webView,
                 hasCurrentWebView = mappedWebView != null
             )
-            if (!shouldApply) return@probeProviderGenerationActivity
+            if (!shouldApply) return@probeProviderGenerationActivityWithToken
             rendererInactivityConfirmed[service] = rendererInactivityConfirmedAfterObservation(
                 wasConfirmed = rendererInactivityConfirmed[service] == true,
                 observation = observation
@@ -590,7 +645,7 @@ internal fun WebChatScreen(
             activityStatuses[service] = nextObservedWebChatActivityStatus(
                 previous = previous,
                 observation = observation,
-                isSelected = selectedService == service,
+                isSelected = currentSelectedService == service,
                 isLiveService = service in liveServices
             )
             applyPendingDesktopModeIfSafe(service, observation)
@@ -829,6 +884,7 @@ internal fun WebChatScreen(
                 pendingSharedTextInsertion.value = null
             }
             val webViews = webViewMap.values.toList()
+            activityPollGate.clear()
             webViewMap.clear()
             webViews.forEach(::releaseWebView)
         }
@@ -867,6 +923,7 @@ internal fun WebChatScreen(
         // Keeping the old instances around would let a later provider selection
         // reuse a renderer created with the session we just signed out.
         val webViewsToRelease = webViewMap.values.toList()
+        activityPollGate.clear()
         webViewMap.clear()
         webViewInstanceRevisions.clear()
         liveServices = emptyList()
@@ -1232,13 +1289,14 @@ internal fun WebChatScreen(
             selectedService = selectedService,
             activityStatuses = activityStatuses,
             providerFavicons = providerFavicons,
-            favoriteServices = uiState.favoriteWebServices,
+            providerLayout = uiState.webProviderLayout,
             recentServices = recentWebServices,
             providersWithDrafts = providersWithDrafts,
             searchQuery = providerSearchQuery,
             listScroll = providerListScroll,
             recentScroll = providerRecentScroll,
             onToggleFavorite = viewModel::toggleFavoriteWebService,
+            onEditProviders = { editingProviders = true },
             onSelectService = { service ->
                 activateService(service)
                 if (!persistent) drawerScope.launch { drawerState.close() }
@@ -1332,10 +1390,18 @@ internal fun WebChatScreen(
                                 comfortableWidth = enabled
                             },
                             webTextZoom = webTextZoom,
+                            webSettingsRevision = webSettingsRevision,
                             onTextZoomChanged = { percent ->
                                 webPreferences.saveTextZoom(selectedService, percent)
                                 webTextZoom = percent
                             },
+                            trackerBlockingEnabled = trackerBlockingEnabled,
+                            onTrackerBlockingChanged = { enabled ->
+                                webPreferences.saveTrackerBlocking(selectedService, enabled)
+                                trackerBlockingEnabled = enabled
+                            },
+                            onBackupWebSettings = { settingsBackup.export() },
+                            onRestoreWebSettings = { settingsBackup.importBackup() },
                             onShowSnackbar = viewModel::showSnackbar
                         )
                         findSession?.takeIf { it.webView === activeWebView }?.let {
@@ -1367,6 +1433,9 @@ internal fun WebChatScreen(
                     val isCurrentService = selectedService == service
                     val isRendererInactivityConfirmed = rendererInactivityConfirmed[service] == true
                     val pageLoadState = remember { WebPageLoadState(service) }
+                    val trackerBlocking = remember {
+                        WebTrackerBlocking(service, webPreferences.loadTrackerBlocking(service))
+                    }
                     // Preserve the renderer's original default, including platform accessibility scaling.
                     val originalTextZoom = remember { intArrayOf(100) }
 
@@ -1405,6 +1474,7 @@ internal fun WebChatScreen(
                                 initialUrl = lastKnownUrls[service] ?: service.url,
                                 isDesktop = initialDesktopMode,
                                 pageLoadState = pageLoadState,
+                                trackerBlocking = trackerBlocking,
                                 isServiceSelected = { viewModel.uiState.value.selectedWebService == service },
                                 isRendererInactivityConfirmed = {
                                     rendererInactivityConfirmed[service] == true
@@ -1559,6 +1629,7 @@ internal fun WebChatScreen(
                         },
                         update = { wv ->
                             if (isCurrentService && isActive) {
+                                trackerBlocking.enabled = trackerBlockingEnabled
                                 val zoom = webTextZoom ?: originalTextZoom[0]
                                 if (wv.settings.textZoom != zoom) wv.settings.textZoom = zoom
                             }
@@ -1589,6 +1660,7 @@ internal fun WebChatScreen(
                         },
                         onRelease = { wv ->
                             releasePendingTextClaimsFor(wv)
+                            activityPollGate.detach(wv)
                             if (webViewMap.remove(service, wv)) {
                                 cancelPendingUploadFor(service, "WebView released")
                                 if (findSession?.webView === wv) closeFindInPage()
@@ -1667,6 +1739,17 @@ internal fun WebChatScreen(
         ) {
             webChatContent()
         }
+    }
+
+    if (editingProviders && isActive) {
+        WebProviderLayoutDialog(
+            layout = uiState.webProviderLayout,
+            onSave = {
+                viewModel.saveWebProviderLayout(it)
+                editingProviders = false
+            },
+            onDismiss = { editingProviders = false },
+        )
     }
 
     if (showClearProviderSessionsDialog && isActive) {
@@ -1807,6 +1890,23 @@ internal fun WebChatScreen(
             fileChooserAcceptTypes = fileChooserAcceptTypes[selectedService],
             fileChooserOutcome = fileChooserOutcomes[selectedService],
             probeResult = diagnosticsProbeResult,
+            diagnosticLogEnabled = diagnosticLogEnabled,
+            onToggleDiagnosticLog = { enabled ->
+                diagnosticLogEnabled = enabled
+                webPreferences.saveDiagnosticLogEnabled(enabled)
+                ProviderDiagnosticLogStore.syncEnabled(enabled)
+                if (!enabled) ProviderDiagnosticLogStore.log.clear()
+            },
+            diagnosticLog = ProviderDiagnosticLogStore.log,
+            onCopyLog = { report ->
+                copyPlainTextToClipboard(
+                    context = context,
+                    label = "Aistee provider diagnostic log",
+                    text = report,
+                    sensitive = false,
+                )
+                viewModel.showSnackbar("Copied privacy-safe provider diagnostic log.")
+            },
             onRefresh = ::refreshProviderDiagnostics,
             onDismiss = { showProviderDiagnosticsDialog = false },
             onCopyReport = { report ->
@@ -2060,13 +2160,44 @@ private fun WebChatToolbar(
     comfortableWidth: Boolean,
     onToggleComfortableWidth: () -> Unit,
     webTextZoom: Int?,
+    webSettingsRevision: Int,
     onTextZoomChanged: (Int?) -> Unit,
+    trackerBlockingEnabled: Boolean,
+    onTrackerBlockingChanged: (Boolean) -> Unit,
+    onBackupWebSettings: () -> Unit,
+    onRestoreWebSettings: () -> Unit,
     onShowSnackbar: (String) -> Unit
 ) {
     val context = LocalContext.current
     val brandColor = Color(selectedService.brandHexColor)
     var menuExpanded by remember { mutableStateOf(false) }
+    var showWebTools by remember(selectedService) { mutableStateOf(false) }
     var showTextZoom by remember(selectedService) { mutableStateOf(false) }
+    if (showWebTools) {
+        WebChatToolsDialog(
+            providerLabel = selectedService.shortName,
+            trackerBlockingEnabled = trackerBlockingEnabled,
+            onTrackerBlockingChanged = onTrackerBlockingChanged,
+            comfortableWidth = comfortableWidth,
+            onToggleComfortableWidth = onToggleComfortableWidth,
+            textZoomLabel = stringResource(R.string.web_text_zoom_menu, webTextZoomLabel(webTextZoom)),
+            onShowTextZoom = {
+                showWebTools = false
+                showTextZoom = true
+            },
+            onShowPromptVault = {
+                showWebTools = false
+                onShowPromptVault()
+            },
+            onShowDraftVault = {
+                showWebTools = false
+                onShowDraftVault()
+            },
+            onBackupSettings = onBackupWebSettings,
+            onRestoreSettings = onRestoreWebSettings,
+            onDismiss = { showWebTools = false },
+        )
+    }
     if (showTextZoom) {
         WebTextZoomDialog(
             selectedService = selectedService,
@@ -2081,7 +2212,7 @@ private fun WebChatToolbar(
     val turnPreferences = remember(context.applicationContext) {
         WebChatPreferencesStore(context.applicationContext)
     }
-    var disabledTurnNavigationServices by remember {
+    var disabledTurnNavigationServices by remember(webSettingsRevision) {
         mutableStateOf(turnPreferences.loadDisabledTurnNavigationServices())
     }
     var showTimeline by remember(selectedService, activeWebView, currentUrl) { mutableStateOf(false) }
@@ -2200,6 +2331,15 @@ private fun WebChatToolbar(
                             return@DropdownMenu
                         }
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.web_tools_menu)) },
+                            leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                showWebTools = true
+                            },
+                            modifier = Modifier.testTag("btn_web_tools")
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.web_find_title)) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             enabled = activeWebView != null,
@@ -2305,15 +2445,6 @@ private fun WebChatToolbar(
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text("Draft Vault (local)") },
-                            leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onShowDraftVault()
-                            },
-                            modifier = Modifier.testTag("btn_web_draft_vault")
-                        )
-                        DropdownMenuItem(
                             text = { Text("Local chat bookmarks") },
                             leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
                             enabled = activeWebView != null,
@@ -2336,15 +2467,6 @@ private fun WebChatToolbar(
                                 onShowSnackbar("Copied address")
                                 menuExpanded = false
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Prompt Vault (local)") },
-                            leadingIcon = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onShowPromptVault()
-                            },
-                            modifier = Modifier.testTag("btn_web_prompt_vault")
                         )
                         DropdownMenuItem(
                             text = { Text("Quick prompt / profile") },
@@ -2391,23 +2513,6 @@ private fun WebChatToolbar(
                                     )
                                 }
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Comfortable reading width") },
-                            trailingIcon = { Checkbox(checked = comfortableWidth, onCheckedChange = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onToggleComfortableWidth()
-                            },
-                            modifier = Modifier.testTag("toggle_web_comfortable_width"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.web_text_zoom_menu, webTextZoomLabel(webTextZoom))) },
-                            onClick = {
-                                menuExpanded = false
-                                showTextZoom = true
-                            },
-                            modifier = Modifier.testTag("btn_web_text_zoom"),
                         )
                         DropdownMenuItem(
                             text = { Text("Open provider in browser tab") },
@@ -2514,10 +2619,11 @@ internal fun WebProviderDrawer(
     selectedService: WebAiService,
     activityStatuses: Map<WebAiService, WebChatActivityStatus>,
     providerFavicons: Map<WebAiService, Bitmap>,
-    favoriteServices: Set<WebAiService>,
+    providerLayout: WebProviderLayout,
     recentServices: List<WebAiService> = emptyList(),
     providersWithDrafts: Set<WebAiService> = emptySet(),
     onToggleFavorite: (WebAiService) -> Unit,
+    onEditProviders: () -> Unit,
     onSelectService: (WebAiService) -> Unit,
     onOpenNativeCompare: () -> Unit,
     onOpenStudio: () -> Unit,
@@ -2527,13 +2633,15 @@ internal fun WebProviderDrawer(
     modalDrawerState: DrawerState? = null,
 ) {
     var query by searchQuery
-    val sections = remember(favoriteServices, query) {
-        filterWebChatSections(webChatSections(favoriteServices), query)
+    val sections = remember(providerLayout, query) {
+        filterWebChatSections(webChatSections(providerLayout), query)
     }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val recentShortcuts = if (query.isBlank()) {
-        recentServices.distinct().filter { it != selectedService && it !in favoriteServices }.take(3)
+        recentServices.distinct().filter {
+            it != selectedService && it !in providerLayout.favorites && it !in providerLayout.hidden
+        }.take(3)
     } else emptyList()
     fun chooseProvider(service: WebAiService) {
         focusManager.clearFocus()
@@ -2551,12 +2659,20 @@ internal fun WebProviderDrawer(
                 .then(if (persistent) Modifier else Modifier.focusTarget())
                 .verticalScroll(listScroll)
         ) {
-            Text(
-                text = "Chats",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Chats", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                TextButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        onEditProviders()
+                    },
+                    modifier = Modifier.testTag("btn_edit_web_providers"),
+                ) { Text(stringResource(R.string.web_provider_edit)) }
+            }
 
             OutlinedTextField(
                 value = query,
@@ -2611,7 +2727,9 @@ internal fun WebProviderDrawer(
 
             if (sections.all.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.web_provider_search_empty),
+                    text = stringResource(
+                        if (query.isBlank()) R.string.web_providers_all_hidden else R.string.web_provider_search_empty,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
@@ -2644,7 +2762,7 @@ internal fun WebProviderDrawer(
                 WebProviderDrawerItem(
                     service = service,
                     isSelected = selectedService == service,
-                    isFavorite = service in favoriteServices,
+                    isFavorite = false,
                     activityStatus = activityStatuses[service] ?: WebChatActivityStatus.IDLE,
                     hasDraft = service in providersWithDrafts,
                     favicon = providerFavicons[service],
@@ -2664,7 +2782,7 @@ internal fun WebProviderDrawer(
                     WebProviderDrawerItem(
                         service = service,
                         isSelected = selectedService == service,
-                        isFavorite = service in favoriteServices,
+                        isFavorite = false,
                         activityStatus = activityStatuses[service] ?: WebChatActivityStatus.IDLE,
                         hasDraft = service in providersWithDrafts,
                         favicon = providerFavicons[service],
@@ -2879,6 +2997,7 @@ private fun createConfiguredWebView(
     initialUrl: String,
     isDesktop: Boolean,
     pageLoadState: WebPageLoadState,
+    trackerBlocking: WebTrackerBlocking,
     isServiceSelected: () -> Boolean,
     isRendererInactivityConfirmed: () -> Boolean,
     onDocumentStarted: () -> Unit,
@@ -2984,15 +3103,29 @@ private fun createConfiguredWebView(
         }
 
         webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                trackerBlocking.intercept(request)
+
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 url?.let(onUrlChanged)
                 onNavStateChanged(view?.canGoBack() ?: false, view?.canGoForward() ?: false)
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                trackerBlocking.updateMainFrame(url)
                 pageLoadState.onPageStarted(url)
                 onDocumentStarted()
                 url?.let { pageUrl ->
+                    ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.PAGE_STARTED, pageUrl)
+                    ProviderDiagnosticLogStore.log.record(
+                        service,
+                        if (providerUrlMatches(service, pageUrl)) {
+                            ProviderDiagnosticEvent.PROVIDER_PAGE
+                        } else {
+                            ProviderDiagnosticEvent.OFF_PROVIDER_PAGE
+                        },
+                        pageUrl
+                    )
                     onUrlChanged(pageUrl)
                     if (favicon != null && providerUrlMatches(service, pageUrl)) {
                         onFaviconChanged(favicon)
@@ -3003,9 +3136,17 @@ private fun createConfiguredWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let { pageUrl ->
+                    ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.PAGE_FINISHED, pageUrl)
                     onUrlChanged(pageUrl)
                     view?.takeIf { pageLoadState.failure == null }?.let { webView ->
                         applyProviderWebTweaks(webView, service, pageUrl)
+                        if (providerUrlMatches(service, pageUrl)) {
+                            ProviderDiagnosticLogStore.log.record(
+                                service,
+                                ProviderDiagnosticEvent.PROVIDER_TWEAKS_APPLIED,
+                                pageUrl
+                            )
+                        }
                         installStudioPromptTargetTracker(webView, service, pageUrl)
                         installProviderGenerationTracker(
                             webView,
@@ -3019,7 +3160,11 @@ private fun createConfiguredWebView(
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
+                trackerBlocking.updateMainFrame(url)
                 pageLoadState.onPageCommitVisible(url)
+                if (url != null) {
+                    ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.PAGE_COMMITTED, url)
+                }
             }
 
             override fun onReceivedError(
@@ -3028,6 +3173,14 @@ private fun createConfiguredWebView(
                 error: WebResourceError?
             ) {
                 if (pageLoadState.onReceivedError(request, error?.errorCode)) {
+                    ProviderDiagnosticLogStore.log.record(
+                        service,
+                        ProviderDiagnosticEvent.LOAD_FAILED,
+                        "kind=${pageLoadState.failure?.name?.lowercase()}"
+                    )
+                    if (pageLoadState.retryUrl != null) {
+                        ProviderDiagnosticLogStore.log.record(service, ProviderDiagnosticEvent.GET_RETRY_OFFERED)
+                    }
                     onProgressChanged(100)
                 }
             }
@@ -3049,6 +3202,11 @@ private fun createConfiguredWebView(
                 view: WebView,
                 detail: RenderProcessGoneDetail
             ): Boolean {
+                ProviderDiagnosticLogStore.log.record(
+                    service,
+                    ProviderDiagnosticEvent.RENDERER_GONE,
+                    "crashed=${detail.didCrash()}"
+                )
                 onRendererGone(view, detail.didCrash())
                 return true
             }
@@ -3059,10 +3217,22 @@ private fun createConfiguredWebView(
                 error: SslError?
             ) {
                 handler?.cancel()
-                if (pageLoadState.onReceivedSslError(error?.url)) onProgressChanged(100)
+                if (pageLoadState.onReceivedSslError(error?.url)) {
+                    ProviderDiagnosticLogStore.log.record(
+                        service,
+                        ProviderDiagnosticEvent.SSL_ERROR_BLOCKED,
+                        error?.url
+                    )
+                    onProgressChanged(100)
+                }
             }
         }
 
+        ProviderDiagnosticLogStore.log.record(
+            service,
+            ProviderDiagnosticEvent.WEBVIEW_CREATED,
+            "desktop=$isDesktop"
+        )
         loadUrl(initialUrl)
     }
 

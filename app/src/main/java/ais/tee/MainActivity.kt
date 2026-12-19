@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ais.tee.data.document.MarkdownDocumentFileAccess
 import ais.tee.data.document.MarkdownWorkspaceRecoveryStore
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebProviderLayout
 import ais.tee.data.model.webChatSections
 import ais.tee.data.security.TextInspectionResult
 import ais.tee.data.security.TextInspector
@@ -543,7 +545,7 @@ private fun IncomingShareRoutingDialogs(
         } else {
             IncomingShareProviderDialog(
                 payload = payload,
-                favoriteServices = uiState.favoriteWebServices,
+                providerLayout = uiState.webProviderLayout,
                 onOpenMarkdown = if (payload.canOpenInMarkdownWorkspace()) {
                     {
                         openIncomingInMarkdown(
@@ -566,7 +568,7 @@ private fun IncomingShareRoutingDialogs(
 @Composable
 private fun IncomingShareProviderDialog(
     payload: IncomingSharePayload,
-    favoriteServices: Set<WebAiService>,
+    providerLayout: WebProviderLayout,
     onOpenMarkdown: (() -> Unit)?,
     markdownEnabled: Boolean,
     onSelect: (WebAiService) -> Unit,
@@ -609,7 +611,7 @@ private fun IncomingShareProviderDialog(
             add("${payload.attachmentCount} attachment$suffix")
         }
     }.joinToString(" + ")
-    val sections = webChatSections(favoriteServices, includeBrowserChats = false)
+    val sections = webChatSections(providerLayout, includeBrowserChats = false)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -644,6 +646,9 @@ private fun IncomingShareProviderDialog(
                         Text("Markdown workspace", modifier = Modifier.fillMaxWidth())
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                }
+                if (sections.all.isEmpty()) {
+                    Text(stringResource(R.string.web_share_no_visible_providers))
                 }
                 if (sections.favorites.isNotEmpty()) {
                     Text(

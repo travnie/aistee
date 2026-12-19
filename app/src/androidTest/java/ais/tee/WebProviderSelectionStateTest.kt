@@ -4,6 +4,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
 import ais.tee.data.model.WebAiService
+import ais.tee.data.preferences.WebChatPreferencesStore
 import ais.tee.ui.viewmodel.StudioViewModel
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
@@ -104,6 +107,47 @@ class WebProviderSelectionStateTest {
             chatGpt.webViewClient.onPageFinished(chatGpt, chatGpt.url)
         }
         awaitTrackerSelection(chatGpt, selected = true)
+    }
+
+    @Test
+    fun webToolsKeepsTrackerBlockingPerProviderAndExposesLocalVaults() {
+        val preferences = WebChatPreferencesStore(composeRule.activity)
+        val chatGpt = WebAiService.CHATGPT
+        val claude = WebAiService.CLAUDE
+        val previousChatGpt = preferences.loadTrackerBlocking(chatGpt)
+        val previousClaude = preferences.loadTrackerBlocking(claude)
+        preferences.saveTrackerBlocking(chatGpt, false)
+        preferences.saveTrackerBlocking(claude, false)
+        val done = composeRule.onNodeWithText(composeRule.activity.getString(R.string.web_tools_done))
+        try {
+            // Recreate selected-provider state even if the test launches on ChatGPT.
+            switchProvider(claude.id)
+            switchProvider(chatGpt.id)
+            openWebTools()
+            val trackerSwitch = composeRule.onNodeWithTag("toggle_web_tracker_blocking")
+            trackerSwitch.assertIsOff().performClick().assertIsOn()
+            composeRule.onNodeWithTag("btn_web_prompt_vault").assertExists()
+            composeRule.onNodeWithTag("btn_web_draft_vault").assertExists()
+            done.performClick()
+
+            switchProvider(claude.id)
+            openWebTools()
+            trackerSwitch.assertIsOff()
+            done.performClick()
+
+            switchProvider(chatGpt.id)
+            openWebTools()
+            trackerSwitch.assertIsOn().performClick().assertIsOff()
+            done.performClick()
+        } finally {
+            preferences.saveTrackerBlocking(chatGpt, previousChatGpt)
+            preferences.saveTrackerBlocking(claude, previousClaude)
+        }
+    }
+
+    private fun openWebTools() {
+        composeRule.onNodeWithTag("btn_web_more").performClick()
+        composeRule.onNodeWithTag("btn_web_tools").performClick()
     }
 
     private fun awaitTrackerSelection(webView: WebView, selected: Boolean) {
