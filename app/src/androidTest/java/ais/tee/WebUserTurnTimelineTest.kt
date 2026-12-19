@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
 import ais.tee.data.model.WebAiService
@@ -116,6 +117,44 @@ class WebUserTurnTimelineTest {
             }
             verified.get()
         }
+    }
+
+    @Test
+    fun readingBarKeepsTheDraftAndClosesOnBackOrNavigation() {
+        val view = loadConversationFixture()
+        fun openBar() {
+            composeRule.onNodeWithTag(MORE_MENU).performClick()
+            composeRule.onNodeWithTag("btn_web_reading_bar").performScrollTo().performClick()
+            composeRule.onNodeWithTag("web_reading_bar").assertIsDisplayed()
+        }
+        openBar()
+        composeRule.onNodeWithTag("web_reading_timeline").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("web_timeline_turn_3").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("web_timeline_turn_3").performClick()
+        awaitClosed()
+        composeRule.onNodeWithTag("web_reading_next").performClick()
+        val verified = AtomicBoolean(false)
+        composeRule.waitUntil(5_000) {
+            composeRule.runOnIdle {
+                view.evaluateJavascript(
+                    "(function(){var r=document.querySelectorAll('[data-message-author-role=\"user\"]')[4].getBoundingClientRect();" +
+                        "return Math.abs((r.top+r.bottom)/2-window.innerHeight/2)<2 && " +
+                        "document.getElementById('composer').value === 'Keep this draft';})()"
+                ) { verified.set(it == "true") }
+            }
+            verified.get()
+        }
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNodeWithTag("web_reading_bar").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(FIXTURE_URL, view.url) }
+        openBar()
+        composeRule.runOnIdle { view.loadUrl(RELOADED_FIXTURE_URL) }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("web_reading_bar").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.runOnIdle { assertSame(view, visibleWebView(composeRule.activity.window.decorView)) }
     }
 
     @Test

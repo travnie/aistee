@@ -101,18 +101,25 @@ class ChatGptPlanRouteTest {
             inputTokens = 20, outputTokens = 8, totalTokens = 28,
             cachedInputTokens = 4, reasoningTokens = 3,
         )
-        val result = service.sumCompletedPlanToolUsage(first, second)
+        val result = service.sumCompletedToolUsage(first, second)
         assertEquals(30L, result.inputTokens)
         assertEquals(13L, result.outputTokens)
         assertEquals(43L, result.totalTokens)
         assertEquals(6L, result.cachedInputTokens)
         assertEquals(4L, result.reasoningTokens)
         assertEquals(null, result.costUsd)
-        val incomplete = service.sumCompletedPlanToolUsage(
+        val incomplete = service.sumCompletedToolUsage(
             first, ais.tee.data.model.ProviderUsage(inputTokens = 1),
         )
         assertEquals(null, incomplete.outputTokens)
         assertEquals(null, incomplete.totalTokens)
+        val overflow = service.sumCompletedToolUsage(
+            first.copy(inputTokens = Long.MAX_VALUE, costUsd = Double.MAX_VALUE),
+            second.copy(costUsd = Double.MAX_VALUE),
+        )
+        assertEquals(null, overflow.inputTokens)
+        assertEquals(null, overflow.costUsd)
+        assertEquals(13L, overflow.outputTokens)
     }
 
     @Test

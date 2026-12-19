@@ -3,10 +3,13 @@ package ais.tee.data.engine
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.CapabilityDecision
+import ais.tee.data.model.McpChatToolSelection
+import ais.tee.data.model.McpToolCatalog
 import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
+import ais.tee.data.tokenizer.LocalTokenCounter
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -34,6 +37,7 @@ class ScopedOpenAiToolsTest {
 
     private class Harness(
         firstResponse: String = """{"status":"completed","output":[{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}]}""",
+        finalResponse: String = """{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done"}]}]}""",
     ) {
         val allowed = AtomicBoolean(true)
         val requests = AtomicInteger()
@@ -45,11 +49,7 @@ class ScopedOpenAiToolsTest {
             payloads += Json.parseToJsonElement(buffer.readUtf8()).jsonObject
             val count = requests.incrementAndGet()
             if (chain.request().body?.isOneShot() == true) oneShotRequests.incrementAndGet()
-            val body = if (count == 1) {
-                firstResponse
-            } else {
-                """{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done"}]}]}"""
-            }
+            val body = if (count == 1) firstResponse else finalResponse
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(200).message("OK").body(body.toResponseBody("application/json".toMediaType())).build()
         }.build())
@@ -60,6 +60,7 @@ class ScopedOpenAiToolsTest {
         model: String = "gpt-test-model",
         tools: List<NativeToolDefinition> = listOf(tool),
         mcpNames: Set<String> = setOf(tool.name),
+        preferDeferred: Boolean = true,
         executor: suspend (NativeToolCall) -> NativeToolResult,
     ) =
         h.service.generateResponse(
@@ -67,7 +68,7 @@ class ScopedOpenAiToolsTest {
             apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
             allowSimulationFallback = false, tools = tools, executeTool = executor,
             onTextDelta = { throw AssertionError("Scoped tools must use the buffered route") },
-            openAiToolRequestScope = NativeToolRequestScope(h.allowed, mcpNames, h.allowed::get),
+            openAiToolRequestScope = NativeToolRequestScope(h.allowed, mcpNames, preferDeferred, h.allowed::get),
         )
 
     @Test
@@ -157,8 +158,8 @@ class ScopedOpenAiToolsTest {
     fun hostedSearchDefersOnlySelectedMcpToolsAndReplaysWithinTheSend() = runBlocking {
         val h = Harness(
             """{"status":"completed","output":[
-                {"type":"tool_search_call","execution":"server","call_id":null,"status":"completed","arguments":{"paths":["aistee_mcp"]}},
-                {"type":"tool_search_output","execution":"server","call_id":null,"status":"completed","created_by":"provider","tools":[
+                {"type":"tool_search_call","call_id":null,"status":"completed","action":{"type":"search","queries":["aistee_mcp"]}},
+                {"type":"tool_search_output","call_id":null,"status":"completed","created_by":"provider","tools":[
                     {"type":"namespace","name":"aistee_mcp","description":"Selected MCP tools: Read, Look up entries","tools":[
                         {"type":"function","name":"read","description":"Read","parameters":{"type":"object"},"strict":false,"defer_loading":true}
                     ]}
@@ -173,6 +174,14 @@ class ScopedOpenAiToolsTest {
         assertEquals("done", response.text)
         assertNull(response.providerReplayState)
         assertFalse("parallel_tool_calls" in h.payloads.first())
+        val receipt = requireNotNull(response.mcpToolLoading)
+        assertTrue(receipt.deferred)
+        assertEquals(1, receipt.completedSearches)
+        assertEquals(2, receipt.selectedTools)
+        assertEquals(2, receipt.providerRequests)
+        assertEquals(1, receipt.successfulShares)
+        assertEquals(1, receipt.requestedCalls)
+        assertNull(response.usage)
 
         val declared = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
         assertEquals(3, declared.size)
@@ -201,6 +210,104 @@ class ScopedOpenAiToolsTest {
     }
 
     @Test
+    fun bothLoadingModesMeasureTheSameSelectionWithoutAddingRequestsOrCountingLocalTools() = runBlocking {
+        val names = setOf("read", "lookup")
+        val tools = listOf(tool, otherMcpTool, localTool)
+        for (defer in listOf(false, true)) {
+            val namespace = if (defer) """"namespace":"aistee_mcp",""" else ""
+            val h = Harness(
+                """{"status":"completed","usage":{"input_tokens":100,"output_tokens":5},"output":[
+                    {"type":"function_call",$namespace"call_id":"first","name":"read","arguments":"{}"},
+                    {"type":"function_call",$namespace"call_id":"second","name":"lookup","arguments":"{}"},
+                    {"type":"function_call","call_id":"third","name":"local","arguments":"{}"}
+                ]}""",
+                """{"status":"completed","usage":{"input_tokens":175,"output_tokens":11,
+                    "input_tokens_details":{"cached_tokens":80}},"output":[{"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"done"}]}]}""",
+            )
+            val response = send(h, "gpt-5.6", tools, names, preferDeferred = defer) {
+                NativeToolResult(it.callId, it.name, "private output", isError = it.name == "lookup")
+            }
+            assertFalse(response.isError)
+            assertEquals(2, h.requests.get())
+            assertEquals(2, h.oneShotRequests.get())
+            assertEquals(defer, h.payloads.first()["tools"].toString().contains("defer_loading"))
+            assertEquals(275L, response.usage?.inputTokens)
+            assertEquals(16L, response.usage?.outputTokens)
+            assertEquals(291L, response.usage?.totalTokens)
+            assertNull(response.usage?.cachedInputTokens)
+            val receipt = requireNotNull(response.mcpToolLoading)
+            assertEquals(defer, receipt.deferred)
+            assertEquals(2, receipt.selectedTools)
+            assertEquals(2, receipt.providerRequests)
+            assertEquals(0, receipt.completedSearches)
+            assertEquals(2, receipt.requestedCalls)
+            assertEquals(1, receipt.successfulShares)
+            assertTrue(receipt.providerMillis >= 0)
+            assertFalse(receipt.toString().contains("private"))
+            assertNull(response.providerReplayState)
+        }
+    }
+
+    @Test
+    fun measureSerializedToolDeclarationsForTheSameDiscoveredSubset() = runBlocking {
+        // Only the serialized tools array is measured locally. Provider context and billing
+        // depend on hosted search and must be read from a real response, never inferred here.
+        val entries = (1..9).joinToString(",") { index ->
+            """{"name":"read_$index","description":"Read entry $index by title","inputSchema":{"type":"object","properties":{"title":{"type":"string","description":"Exact title of the requested entry."}},"required":["title"],"additionalProperties":false}}"""
+        }
+        val catalog = requireNotNull(McpToolCatalog.fromToolsListResponse(
+            "demo", "a".repeat(32), """{"jsonrpc":"2.0","id":1,"result":{"tools":[$entries]}}""",
+            discoveryEndpoint = "https://example.org/mcp",
+        ))
+        for (size in listOf(2, 8)) {
+            val names = catalog.browse().take(size).map { it.nativeName }
+            val tools = requireNotNull(McpChatToolSelection.prepare(catalog, names)).definitions
+            for (defer in listOf(false, true)) {
+                val h = Harness("""{"status":"completed","output":[]}""")
+                val response = send(h, "gpt-5.6", tools, names.toSet(), preferDeferred = defer) {
+                    error("No tool call requested")
+                }
+                assertEquals(defer, response.mcpToolLoading?.deferred)
+                assertNull(response.usage)
+                val declared = h.payloads.single().getValue("tools").jsonArray
+                val functions = if (defer) declared.first().jsonObject.getValue("tools").jsonArray else declared
+                assertEquals(names, functions.map { it.jsonObject.getValue("name").jsonPrimitive.content })
+                assertEquals(if (defer) size else 0, functions.count { "defer_loading" in it.jsonObject })
+                val wire = declared.toString()
+                println("tools=$size deferred=$defer bytes=${wire.toByteArray().size} o200k=${LocalTokenCounter.count(wire)}")
+            }
+        }
+    }
+
+    @Test
+    fun usageRemainsUnknownWhenEitherCompletedRoundOmitsIt() = runBlocking {
+        val usage = """"usage":{"input_tokens":11,"output_tokens":2},"""
+        for (first in listOf(true, false)) {
+            val h = Harness(
+                """{${if (first) usage else ""}"status":"completed","output":[
+                    {"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}]}""",
+                """{${if (!first) usage else ""}"status":"completed","output":[]}""",
+            )
+            val response = send(h) { NativeToolResult(it.callId, it.name, "ok") }
+            assertFalse(response.isError)
+            assertNull(response.usage)
+            assertEquals(2, response.mcpToolLoading?.providerRequests)
+        }
+    }
+
+    @Test
+    fun eagerScopeAlsoRejectsUnexpectedNamespaces() = runBlocking {
+        val h = Harness("""{"status":"completed","output":[{"type":"function_call","namespace":"aistee_mcp",
+            "call_id":"c1","name":"read","arguments":"{}"}]}""")
+        val response = send(h, "gpt-5.6", listOf(tool, otherMcpTool), setOf("read", "lookup"),
+            preferDeferred = false) { throw AssertionError("Unexpected call") }
+        assertTrue(response.isError)
+        assertNull(response.mcpToolLoading)
+        assertEquals(1, h.requests.get())
+    }
+
+    @Test
     fun unknownModelsAndSingleSelectionsUseFlatFunctionTools() = runBlocking {
         for ((model, names) in listOf("gpt-test-model" to setOf("read", "lookup"), "gpt-5.6" to setOf("read"))) {
             val h = Harness()
@@ -210,6 +317,7 @@ class ScopedOpenAiToolsTest {
             val declared = h.payloads.first().getValue("tools").jsonArray.map { it.jsonObject }
             assertEquals(tools.map { it.name }, declared.map { it.getValue("name").jsonPrimitive.content })
             assertTrue(declared.all { it.getValue("type").jsonPrimitive.content == "function" && "defer_loading" !in it })
+            assertEquals(false, response.mcpToolLoading?.deferred)
         }
     }
 

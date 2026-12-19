@@ -1398,32 +1398,44 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * Appends a text Library asset to the active native chat's draft. Fails rather than writing
      * into another chat if the active conversation or its draft changes while the asset loads.
      */
-    suspend fun insertProjectLibraryAssetIntoDraft(asset: ProjectLibraryAsset, maxChars: Int): Boolean {
+    suspend fun insertProjectLibraryAssetIntoDraft(
+        asset: ProjectLibraryAsset,
+        maxChars: Int,
+        expectedConversationId: String,
+    ): Boolean {
         val start = _uiState.value
-        val conversationId = start.nativeChat.activeConversation?.id
-        if (conversationId == null || !start.isNativeConversationStoreReady || !asset.canInsertIntoDraft()) return false
-        val text = loadProjectLibraryAsset(asset.id) ?: return false
-        val baseDraft = _uiState.value.nativeChat.activeConversation
-            ?.takeIf { it.id == conversationId }
-            ?.draft
+        val base = start.nativeChat.activeConversation ?: return false
+        if (!asset.canInsertIntoDraft() || base.id != expectedConversationId ||
+            !start.canInsertReviewedAsset(asset, base)) return false
+        val loaded = loadProjectLibraryAssetWithMetadata(asset.id) ?: return false
+        if (loaded.metadata != asset) return false
+        val draft = withContext(Dispatchers.Default) { appendToNativeChatDraft(loaded.text, base.draft, maxChars) }
             ?: return false
-        val draft = withContext(Dispatchers.Default) { appendToNativeChatDraft(text, baseDraft, maxChars) }
-            ?: return false
-        val current = _uiState.value
-        val active = current.nativeChat.activeConversation
-        if (!current.isNativeConversationStoreReady || active?.id != conversationId || active.draft != baseDraft) {
-            return false
-        }
-        updateActiveNativeConversation(persist = false) { conversation ->
-            conversation.copy(
-                draft = draft,
-                draftSourceAssetIds = (conversation.draftSourceAssetIds + asset.id)
-                    .filter { it.isNotBlank() }
-                    .distinct(),
+        while (true) {
+            val current = _uiState.value
+            if (!current.canInsertReviewedAsset(asset, base)) return false
+            val next = current.copy(
+                nativeChat = current.nativeChat.updateActiveConversation { conversation ->
+                    conversation.copy(
+                        draft = draft,
+                        draftSourceAssetIds = (conversation.draftSourceAssetIds + asset.id)
+                            .filter { it.isNotBlank() }.distinct(),
+                    )
+                },
+                inputBudgetPreflight = null,
             )
+            if (_uiState.compareAndSet(current, next)) {
+                scheduleNativeChatDraftPersistence()
+                return true
+            }
         }
-        scheduleNativeChatDraftPersistence()
-        return true
+    }
+
+    private fun StudioUiState.canInsertReviewedAsset(asset: ProjectLibraryAsset, base: NativeChatConversation): Boolean {
+        val active = nativeChat.activeConversation ?: return false
+        return isNativeConversationStoreReady && isProjectLibraryReady && !isChatGenerating &&
+            pendingChatContextWarning == null && active.id == base.id && active.draft == base.draft &&
+            active.projectId == base.projectId && active.projectId == asset.projectId && asset in projectLibrary.assets
     }
 
     /** Starts a standalone job with [provider]'s async API; its text result goes to [projectId]. */

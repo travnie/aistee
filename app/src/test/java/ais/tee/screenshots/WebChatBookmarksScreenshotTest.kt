@@ -1,6 +1,9 @@
 package ais.tee.screenshots
 
 import ais.tee.data.model.WebAiService
+import ais.tee.data.model.WebChatBookmark
+import ais.tee.data.preferences.BrowserBookmarkPreview
+import ais.tee.ui.screens.BrowserBookmarkReview
 import ais.tee.data.preferences.WebChatBookmarkPersistence
 import ais.tee.data.preferences.WebChatBookmarkSaveResult
 import ais.tee.data.preferences.WebChatBookmarkStore
@@ -11,6 +14,7 @@ import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -47,6 +51,28 @@ class WebChatBookmarksScreenshotTest {
     @Test
     @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun expanded() = capture("web_bookmarks_expanded")
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun reviewRequiresSelectionAndNeverExceedsAvailableSlots() {
+        val preview = BrowserBookmarkPreview(listOf(
+            WebChatBookmark("a", "chatgpt", "https://chatgpt.com/c/a", "First", "Work"),
+            WebChatBookmark("b", "claude", "https://claude.ai/chat/b", "Second", ""),
+        ), available = 1, skipped = 2)
+        val imports = mutableListOf<Set<String>>()
+        compose.setContent {
+            AisteeTheme { BrowserBookmarkReview(preview, onDismiss = {}, onConfirm = { imports += it }) }
+        }
+        compose.onNodeWithTag("browser_bookmark_confirm").assertIsNotEnabled()
+        compose.onNodeWithText("Select all").assertDoesNotExist()
+        compose.onNodeWithText("First").performClick()
+        compose.onNodeWithText("Second").assertIsNotEnabled()
+        compose.onNodeWithTag("browser_bookmark_review")
+            .captureRoboImage("build/outputs/roborazzi/browser_bookmark_review.png")
+        assertTrue(imports.isEmpty())
+        compose.onNodeWithTag("browser_bookmark_confirm").performClick()
+        assertEquals(listOf(setOf("a")), imports)
+    }
 
     private fun capture(name: String, fontScale: Float = 1f) {
         val store = WebChatBookmarkStore(MemoryPersistence())

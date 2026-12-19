@@ -1,10 +1,27 @@
 package ais.tee.data.model
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val MAX_MCP_CHAT_TOOLS = 8
 const val MAX_MCP_CHAT_DEFINITION_CHARS = 32_000
+
+/** Only for the already scoped direct OpenAI API-key route. */
+fun canDeferMcpTools(model: String, selectedCount: Int): Boolean =
+    selectedCount in 2..MAX_MCP_CHAT_TOOLS && supportsOpenAiToolSearch(model)
+
+/** Counts for one completed send. No catalog, arguments, URLs, call IDs or provider replay data. */
+@Serializable
+data class McpToolLoadingReceipt(
+    val deferred: Boolean,
+    val selectedTools: Int,
+    val providerRequests: Int,
+    val providerMillis: Long,
+    val completedSearches: Int,
+    val requestedCalls: Int,
+    val successfulShares: Int,
+)
 
 /** Explicit per-send subset of one discovery. Not a permission, grant or persisted registry. */
 class McpChatToolSelection private constructor(

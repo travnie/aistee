@@ -31,7 +31,7 @@ internal fun webRendererRecoveryAction(
 /** Explicit crash recovery only. Recognized conversation paths; never replay auth or transient URLs. */
 internal fun webRendererCrashConversationUrl(service: WebAiService, lastUrl: String?): String? {
     val safe = safeWebChatBookmarkUrl(service, lastUrl) ?: return null
-    if (!ProviderWebRegistry.isConversationRecoveryRoute(service, URI(safe))) return null
+    if (!ProviderWebRegistry.isConversationRoute(service, URI(safe))) return null
     return safe
 }
 

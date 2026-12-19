@@ -227,7 +227,7 @@ class ExternalPromptVaultAdaptersTest {
     }
 
     @Test
-    fun externalExportRoundTripsBothShapesWithoutMetadata() {
+    fun externalExportRoundTripsAllShapesWithoutMetadata() {
         val prompts = listOf(
             PortablePrompt.fromLibrary("Żółć", "line 1\n\"quoted\" 🙂"),
             PortablePrompt.fromLibrary("Other", "  keep whitespace  "),
@@ -241,13 +241,54 @@ class ExternalPromptVaultAdaptersTest {
             assertNull(PortablePromptBackup.decode(document.text))
             assertEquals(document.text, ExternalPromptVaultAdapters.encode(prompts, adapter.id, 4_096)?.text)
             val root = Json.parseToJsonElement(document.text)
-            val entries = if (adapter.id == "prompt-list-envelope") {
-                val envelope = root as JsonObject
-                assertEquals(setOf("prompts"), envelope.keys)
-                envelope["prompts"] as JsonArray
-            } else root as JsonArray
-            entries.forEach { assertEquals(setOf("title", "content"), (it as JsonObject).keys) }
+            if (adapter.id == "gemini-voyager.prompts.v1") {
+                assertEquals(Json.parseToJsonElement("""
+                    {"format":"gemini-voyager.prompts.v1","items":[
+                        {"name":"Żółć","text":"line 1\n\"quoted\" 🙂"},
+                        {"name":"Other","text":"  keep whitespace  "}
+                    ]}
+                """), root)
+            } else {
+                val entries = if (adapter.id == "prompt-list-envelope") {
+                    val envelope = root as JsonObject
+                    assertEquals(setOf("prompts"), envelope.keys)
+                    envelope["prompts"] as JsonArray
+                } else root as JsonArray
+                entries.forEach { assertEquals(setOf("title", "content"), (it as JsonObject).keys) }
+            }
         }
+    }
+
+    @Test
+    fun voyagerAndClaudeNexusUseNamesOrFirstNonBlankLineAndNeverImportSyncFields() {
+        val longLine = "a".repeat(59) + "🙂"
+        val raw = """
+            {"format":"gemini-voyager.prompts.v1","exportedAt":"2026-03-10T00:00:00Z","items":[
+                {"name":"  Review  ","text":"Topic\nDetails","tags":["code"],"createdAt":42,"id":"private","folder":"ignored"},
+                {"text":"\n  $longLine\nBody","tags":[],"id":"id","createdAt":1},
+                {"text":"  First line\r\nrest  ","name":" "},
+                {"text":" "},{"content":"unsupported","title":"wrong key"},{"text":3},{"text":"\uD800"}
+            ]}
+        """.trimIndent()
+        val result = assertNotNull(ExternalPromptVaultAdapters.decode(raw))
+        assertEquals("gemini-voyager.prompts.v1", result.adapterId)
+        assertEquals(4, result.skipped)
+        assertEquals(listOf("Review", "a".repeat(59), "First line"), result.prompts.map { it.title })
+        assertEquals(listOf("Topic\nDetails", "\n  $longLine\nBody", "  First line\r\nrest  "),
+            result.prompts.map { it.text })
+        assertTrue(result.prompts.all { it.folder == null })
+        assertEquals(1, result.prompts.sumOf { it.tagCount })
+    }
+
+    @Test
+    fun voyagerRequiresExactFormatAndCannotMasqueradeAsAisteeOrAGenericList() {
+        val items = """"items":[{"text":"Example"}]"""
+        val format = """"format":"gemini-voyager.prompts.v1""""
+        val other = """"prompts":[{"title":"T","content":"Body"}]"""
+        assertNull(ExternalPromptVaultAdapters.decode("{$items}"))
+        assertNull(ExternalPromptVaultAdapters.decode("{$format,$other}"))
+        assertNull(ExternalPromptVaultAdapters.decode("""{"format":"gemini-voyager.prompts.v2",$items,$other}"""))
+        assertNull(ExternalPromptVaultAdapters.decode("""{"kind":"aistee-prompt-vault",$format,$items}"""))
     }
 
     @Test
@@ -283,7 +324,8 @@ class ExternalPromptVaultAdaptersTest {
 
     @Test
     fun adapterRegistryIsOrderedAndLabeled() {
-        assertEquals(listOf("prompt-list-envelope", "bare-prompt-array"), ExternalPromptVaultAdapters.adapters.map { it.id })
+        assertEquals(listOf("prompt-list-envelope", "bare-prompt-array", "gemini-voyager.prompts.v1"),
+            ExternalPromptVaultAdapters.adapters.map { it.id })
         assertTrue(ExternalPromptVaultAdapters.adapters.all { it.label.isNotBlank() })
     }
 }

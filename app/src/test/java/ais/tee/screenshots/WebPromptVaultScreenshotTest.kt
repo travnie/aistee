@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -124,6 +125,7 @@ class WebPromptVaultScreenshotTest {
         )
         val inboxTitle = "Inbox prompt"
         val workTitle = "Work prompt"
+        var exportId: String? = null
         val filterTag = "web_prompt_vault_project_filter"
         val archive = ProjectLibraryArchive(
             projects = listOf(inbox, work),
@@ -135,7 +137,7 @@ class WebPromptVaultScreenshotTest {
                     service = WebAiService.CHATGPT, archive = archive, libraryReady = true,
                     pendingDraft = false, draftBusy = false, loadText = { prompt },
                     onStage = { false }, onCopy = { false }, onImport = {}, onExport = {},
-                    onExportAll = {}, transferBusy = false, onDismiss = {},
+                    onExportAll = { exportId = it }, transferBusy = false, onDismiss = {},
                 )
             }
         }
@@ -148,6 +150,11 @@ class WebPromptVaultScreenshotTest {
         compose.onNodeWithText("All projects").performClick()
         compose.onNodeWithText("Project: All projects").assertIsDisplayed()
         compose.onNodeWithText(inboxTitle).assertIsDisplayed()
+        compose.onNodeWithTag("web_prompt_vault_content")
+            .performScrollToNode(hasTestTag("web_prompt_vault_export_external"))
+        compose.onNodeWithTag("web_prompt_vault_export_external").performClick()
+        compose.onNodeWithText("Voyager / Claude Nexus v1").performClick()
+        compose.runOnIdle { assertEquals("gemini-voyager.prompts.v1", exportId) }
     }
 
     private fun capture(name: String, scale: Float = 1f) {

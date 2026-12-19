@@ -79,6 +79,29 @@ class WebUserTurnTimelineTest {
         evaluate(cx, scope, "window.__aisteeVerifiedTurnRoute = 'https://chatgpt.com/c/old';")
         assertEquals("null", evaluate(cx, scope, read))
         assertNull(webUserTurnTimelineReadScript(WebAiService.QWEN, TOKEN))
+        assertNull(webUserTurnTimelineCheckScript(WebAiService.QWEN, TOKEN))
+        assertNull(webUserTurnTimelineJumpScript(WebAiService.QWEN, TOKEN, 0))
+    }
+
+    @Test
+    fun navigationPreflightNeverHooksAnIdentityPage() = inPage(3) { cx, scope ->
+        evaluate(cx, scope, "location.hostname = 'accounts.google.com';")
+        val tracker = requireNotNull(webUserTurnRouteTrackerScript(WebAiService.GEMINI))
+        assertEquals("", evaluate(cx, scope, tracker))
+        assertEquals("undefined", evaluate(cx, scope, "typeof window.__aisteeTurnRouteTracker"))
+    }
+
+    @Test
+    fun manualGesturesAfterTimelineSelectionForgetTheCursorBeforeTheFirstArrowJump() = inPage(4) { cx, scope ->
+        evaluate(cx, scope, "var listeners = {}; window.addEventListener = function(k, f){listeners[k]=f;};")
+        evaluate(cx, scope, read)
+        assertEquals(MOVED, evaluate(cx, scope, jump(0)))
+        evaluate(cx, scope, "listeners.wheel();")
+        assertEquals("null", evaluate(cx, scope, "window.__aisteeUserTurnCursor"))
+        val next = requireNotNull(webUserTurnJumpScript(WebAiService.CHATGPT, WebUserTurnDirection.NEXT))
+        assertEquals(MOVED, evaluate(cx, scope, next))
+        assertEquals("3", evaluate(cx, scope, JUMPED))
+        assertEquals(TRUE, evaluate(cx, scope, "window.__aisteeUserTurnCursor.nodeRef.deref() === nodes[3]"))
     }
 
     @Test

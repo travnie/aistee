@@ -1,6 +1,8 @@
 package ais.tee.screenshots
 
 import ais.tee.web.WebUserTurnTimeline
+import ais.tee.data.model.WebAiService
+import ais.tee.ui.screens.WebReadingBar
 import ais.tee.ui.screens.WebUserTurnTimelinePicker
 import ais.tee.ui.theme.AisteeTheme
 import android.app.Application
@@ -40,6 +42,29 @@ class AdaptiveWebTimelineScreenshotTest {
     @Test
     @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun expanded() = capture("web_timeline_expanded")
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xxhdpi")
+    fun readingBarFitsCompactAtDoubleTextSizeAndWaitsForClicks() {
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                AisteeTheme {
+                    WebReadingBar(
+                        service = WebAiService.CHATGPT,
+                        onPrevious = { actions += "previous" }, onNext = { actions += "next" },
+                        onTimeline = { actions += "timeline" }, onTextZoom = { actions += "zoom" },
+                        onClose = { actions += "close" },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("web_reading_bar").captureRoboImage("build/outputs/roborazzi/web_reading_bar.png")
+        assertEquals(emptyList<String>(), actions)
+        val expected = listOf("previous", "timeline", "next", "zoom", "close")
+        expected.forEach { compose.onNodeWithTag("web_reading_$it").assertIsDisplayed().performClick() }
+        assertEquals(expected, actions)
+    }
 
     private fun capture(name: String, fontScale: Float = 1f) {
         var selected = -1

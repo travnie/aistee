@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -2219,6 +2220,11 @@ private fun WebChatToolbar(
     val turnNavigationEnabled = webUserTurnNavigationEnabled(
         selectedService, disabledTurnNavigationServices
     )
+    var reading by remember(selectedService, activeWebView, currentUrl, isLoading, webSettingsRevision) {
+        mutableStateOf(false)
+    }
+    val canRead = turnNavigationEnabled && activeWebView != null && !isLoading &&
+        providerUrlMatches(selectedService, currentUrl)
 
     if (showTimeline && turnNavigationEnabled && activeWebView != null) {
         WebUserTurnTimelineDialog(
@@ -2241,7 +2247,17 @@ private fun WebChatToolbar(
                 .fillMaxWidth()
                 .statusBarsPadding()
         ) {
-            Row(
+            if (reading && canRead) {
+                BackHandler(enabled = !showTimeline && !showTextZoom) { reading = false }
+                WebReadingBar(
+                    service = selectedService,
+                    onPrevious = onPreviousUserTurn,
+                    onNext = onNextUserTurn,
+                    onTimeline = { showTimeline = true },
+                    onTextZoom = { showTextZoom = true },
+                    onClose = { reading = false },
+                )
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -2374,6 +2390,16 @@ private fun WebChatToolbar(
                             )
                         }
                         if (turnNavigationEnabled) {
+                            DropdownMenuItem(
+                                text = { Text("Reading bar (beta)") },
+                                leadingIcon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
+                                enabled = canRead,
+                                onClick = {
+                                    menuExpanded = false
+                                    reading = true
+                                },
+                                modifier = Modifier.testTag("btn_web_reading_bar")
+                            )
                             DropdownMenuItem(
                                 text = { Text("Conversation timeline (beta)") },
                                 leadingIcon = { Icon(Icons.Default.List, contentDescription = null) },
@@ -2559,6 +2585,48 @@ private fun WebChatToolbar(
                     trackColor = Color.Transparent
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun WebReadingBar(
+    service: WebAiService,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onTimeline: () -> Unit,
+    onTextZoom: () -> Unit,
+    onClose: () -> Unit,
+) {
+    // Replace the toolbar in place. No renderer resize, persistent listeners or idle DOM scans.
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).testTag("web_reading_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (maxWidth < 76.dp * LocalDensity.current.fontScale) {
+                Box(Modifier.padding(start = 8.dp).semantics { contentDescription = service.shortName }) {
+                    WebProviderIdentityIcon(service, favicon = null, fallbackTint = Color(service.brandHexColor), size = 22.dp)
+                }
+            } else {
+                Text(service.shortName, style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        IconButton(onClick = onTextZoom, modifier = Modifier.testTag("web_reading_zoom")) {
+            Icon(Icons.Default.FormatSize, contentDescription = "Text size")
+        }
+        IconButton(onClick = onPrevious, modifier = Modifier.testTag("web_reading_previous")) {
+            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous user turn")
+        }
+        IconButton(onClick = onTimeline, modifier = Modifier.testTag("web_reading_timeline")) {
+            Icon(Icons.Default.FormatListNumbered, contentDescription = "Conversation timeline")
+        }
+        IconButton(onClick = onNext, modifier = Modifier.testTag("web_reading_next")) {
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next user turn")
+        }
+        IconButton(onClick = onClose, modifier = Modifier.testTag("web_reading_close")) {
+            Icon(Icons.Default.Close, contentDescription = "Close reading bar")
         }
     }
 }

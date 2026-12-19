@@ -210,7 +210,7 @@ class WebUserTurnNavigationTest {
             context.languageVersion = Context.VERSION_ES6
             val scope = context.initStandardObjects()
             context.evaluateString(scope, """
-                var location = { href: "$PAGE" };
+                var location = { hostname: 'chatgpt.com', protocol: 'https:', href: "$PAGE" };
                 var listeners = {};
                 var window = {
                     addEventListener: function(event, callback) {
@@ -288,8 +288,67 @@ class WebUserTurnNavigationTest {
         assertEquals(WebUserTurnJumpResult.NO_TURNS, parseWebUserTurnJumpResult("\"no-turns\""))
         assertEquals(WebUserTurnJumpResult.BOUNDARY, parseWebUserTurnJumpResult("\"boundary\""))
         assertEquals(WebUserTurnJumpResult.OFF_PROVIDER, parseWebUserTurnJumpResult("\"off-provider\""))
+        assertEquals(WebUserTurnJumpResult.STALE, parseWebUserTurnJumpResult("\"stale\""))
         assertEquals(WebUserTurnJumpResult.FAILED, parseWebUserTurnJumpResult(null))
         assertEquals(WebUserTurnJumpResult.FAILED, parseWebUserTurnJumpResult("\"unexpected\""))
+    }
+
+    @Test
+    fun staleGenerationGuardRejectsLateJumpInJs() {
+        val context = Context.enter()
+        try {
+            context.optimizationLevel = -1
+            context.languageVersion = Context.VERSION_ES6
+            val scope = context.initStandardObjects()
+            context.evaluateString(scope, """
+                var location = { hostname: 'chatgpt.com', protocol: 'https:', href: "$PAGE" };
+                var listeners = {};
+                var window = {
+                    innerHeight: 400,
+                    addEventListener: function(event, callback) { listeners[event] = callback; }
+                };
+                var history = {
+                    pushState: function() { return true; },
+                    replaceState: function() { return true; }
+                };
+                var turnNodes = [{
+                    nodeType: 1, top: 100, height: 24, parentElement: null,
+                    matches: function() { return false; },
+                    getBoundingClientRect: function() {
+                        return { top: 100, bottom: 124, width: 100, height: 24 };
+                    },
+                    scrollIntoView: function() {}
+                }];
+                var document = {
+                    documentElement: { clientHeight: 400 },
+                    querySelectorAll: function() { return turnNodes; }
+                };
+            """.trimIndent(), "stale-setup", 1, null)
+
+            fun startJump(): String = Context.toString(context.evaluateString(
+                scope, requireNotNull(webUserTurnRouteTrackerScript(WebAiService.CHATGPT)),
+                "route-tracker", 1, null
+            ))
+
+            val initial = startJump()
+            val initialGeneration = initial.substringAfter('\n').toLong()
+
+            // Simulate SPA navigation that advances the generation.
+            context.evaluateString(scope, "history.pushState({}, '', '$PAGE')",
+                "advance-generation", 1, null)
+
+            // A jump script stamped with the old generation must fail closed as stale.
+            val staleScript = requireNotNull(webUserTurnJumpScript(
+                WebAiService.CHATGPT, WebUserTurnDirection.NEXT,
+                expectedGeneration = initialGeneration
+            ))
+            val result = Context.toString(context.evaluateString(
+                scope, staleScript, "stale-jump", 1, null
+            ))
+            assertEquals("stale", result)
+        } finally {
+            Context.exit()
+        }
     }
 
     private fun runJump(

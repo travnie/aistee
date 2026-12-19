@@ -5,8 +5,10 @@ import ais.tee.data.model.WebAiService
 import ais.tee.data.model.WebChatBookmark
 import ais.tee.data.model.cleanWebBookmarkFolder
 import ais.tee.data.model.cleanWebBookmarkTitle
+import ais.tee.data.model.decodeBrowserBookmarks
 import ais.tee.data.model.encodeBrowserBookmarks
 import ais.tee.data.security.EncryptedJsonStore
+import ais.tee.web.ProviderWebRegistry
 import ais.tee.web.providerUrlMatches
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -38,8 +40,17 @@ internal sealed interface WebChatBookmarkImportResult {
     data class Rejected(val reason: String) : WebChatBookmarkImportResult
 }
 
-/** Guard SAF reads before parsing untrusted JSON. */
-internal fun readWebChatBookmarkBackup(input: InputStream): String? = runCatching {
+internal class BrowserBookmarkPreview(
+    val candidates: List<WebChatBookmark>,
+    val available: Int,
+    val skipped: Int,
+)
+
+/** Guard SAF reads before parsing untrusted JSON or browser HTML. */
+internal fun readWebChatBookmarkBackup(
+    input: InputStream,
+    maxChars: Int = WEB_BOOKMARK_BACKUP_MAX_CHARS,
+): String? = runCatching {
     val decoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -49,7 +60,7 @@ internal fun readWebChatBookmarkBackup(input: InputStream): String? = runCatchin
         while (true) {
             val count = reader.read(buffer)
             if (count == -1) break
-            require(content.length + count <= WEB_BOOKMARK_BACKUP_MAX_CHARS)
+            require(content.length + count <= maxChars)
             content.append(buffer, 0, count)
         }
         content.toString()
@@ -167,6 +178,33 @@ internal class WebChatBookmarkStore(private val persistence: WebChatBookmarkPers
     fun exportBrowserBookmarks(): String? {
         val snapshot = load()
         return if (snapshot.readable) encodeBrowserBookmarks(snapshot.bookmarks) else null
+    }
+
+    /** Read once and review in memory. A folder label never selects a provider. */
+    fun previewBrowserBookmarks(raw: String): BrowserBookmarkPreview? {
+        val file = decodeBrowserBookmarks(raw) ?: return null
+        val local = load().takeIf { it.readable } ?: return null
+        val seen = local.bookmarks.mapTo(mutableSetOf()) { webBookmarkIdentityKey(it.providerId, it.url) }
+        val candidates = file.links.mapNotNull { link ->
+            val uri = runCatching { URI(link.url) }.getOrNull() ?: return@mapNotNull null
+            val service = WebAiService.entries.firstOrNull { ProviderWebRegistry.isConversationRoute(it, uri) }
+                ?: return@mapNotNull null
+            val safe = safeWebChatBookmarkUrl(service, link.url) ?: return@mapNotNull null
+            val folder = link.folderFor(service) ?: return@mapNotNull null
+            if (!seen.add(webBookmarkIdentityKey(service.id, safe))) return@mapNotNull null
+            WebChatBookmark(UUID.randomUUID().toString(), service.id, safe, link.title, folder)
+        }
+        return BrowserBookmarkPreview(candidates, MAX_BOOKMARKS - local.bookmarks.size,
+            file.skipped + file.links.size - candidates.size)
+    }
+
+    fun importBrowserBookmarks(preview: BrowserBookmarkPreview, selectedIds: Set<String>): WebChatBookmarkImportResult {
+        val chosen = preview.candidates.filter { it.id in selectedIds }
+        if (chosen.size !in 1..preview.available || chosen.size != selectedIds.size) {
+            return WebChatBookmarkImportResult.Rejected("Invalid bookmark selection")
+        }
+        // The JSON merge rechecks the live encrypted store, capacity, addresses and duplicates.
+        return importPortableArchive(Json.encodeToString(Archive(1, chosen)))
     }
 
     /** Merge only. Invalid archives and unreadable local storage never overwrite existing data. */

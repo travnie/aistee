@@ -35,10 +35,10 @@ Minimum Android version: **8.0 (API 26)**.
 
 | | Already implemented |
 | --- | --- |
-| :globe_with_meridians: **Web chats** | Provider-owned WebView sessions, uploads, favorites, encrypted local bookmarks/folders, local Prompt Vault and selected activity tracking |
+| :globe_with_meridians: **Web chats** | Provider-owned WebView sessions, uploads, favorites, encrypted bookmarks with reviewed browser import, Prompt Vault transfers and an optional reading bar |
 | :speech_balloon: **Native + API** | Gemini, OpenAI, Claude, compatible gateways and eligible ChatGPT-plan sign-in; compare, streaming and provider-scoped history |
-| :card_file_box: **Local workspace** | Projects, editable Library assets, Markdown/Docbench previews, imports and exports |
-| :toolbox: **Tools & skills** | Token counting, Bench actions, QR generation, explicit skill trust and sandbox execution |
+| :card_file_box: **Local workspace** | Projects, editable Library assets, optional side-by-side chat and Library, Markdown/Docbench previews |
+| :toolbox: **Tools & skills** | Token counting, Bench actions, QR generation, explicit skill trust, sandbox execution and [scoped MCP tools](docs/mcp-verification.md) |
 | :iphone: **Android** | Adaptive Material 3 UI, conversation widgets, notifications and native Direct Reply |
 | :closed_lock_with_key: **Privacy** | No Aistee account wall, encrypted native API keys, App lock and privacy controls |
 

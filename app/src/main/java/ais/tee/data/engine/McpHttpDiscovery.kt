@@ -426,8 +426,9 @@ internal fun mcpNameHeader(name: String): String =
     else "=?base64?" + Base64.getEncoder().encodeToString(name.toByteArray(Charsets.UTF_8)) + "?="
 
 // isOneShot also blocks status-driven follow-ups (for example 503 + Retry-After: 0).
-internal fun oneShotMcpBody(json: String): RequestBody {
-    val delegate = json.toRequestBody(JSON_CONTENT_TYPE)
+internal fun oneShotMcpBody(json: String): RequestBody = oneShotMcpBody(json.toRequestBody(JSON_CONTENT_TYPE))
+
+internal fun oneShotMcpBody(delegate: RequestBody): RequestBody {
     return object : RequestBody() {
         override fun contentType() = delegate.contentType()
         override fun contentLength() = delegate.contentLength()

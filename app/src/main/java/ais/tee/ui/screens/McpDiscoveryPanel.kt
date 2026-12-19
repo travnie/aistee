@@ -34,7 +34,6 @@ import ais.tee.data.engine.McpToolCallReview
 import ais.tee.data.engine.McpToolCallOutcome
 import ais.tee.data.engine.McpToolCallFailure
 import ais.tee.share.copyPlainTextToClipboard
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -192,7 +191,7 @@ internal fun McpDiscoveryPanel(
                     )
                 }
             }
-            item { McpSavedServerControls(state, store) }
+            item { McpSavedServerControls(state, store, scope) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (state.outcome !is McpDiscoveryOutcome.AuthorizationRequired) {
@@ -206,7 +205,7 @@ internal fun McpDiscoveryPanel(
                         OutlinedButton(onClick = { state.reset() }, modifier = Modifier.testTag("mcp_oauth_disconnect")) {
                             Text("Disconnect locally")
                         }
-                        Text("Disconnect discards the local grant, not the remote authorization.",
+                        Text("Disconnect ends this session. Saved sign-ins and remote authorization remain.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (state.outcome is McpDiscoveryOutcome.AuthorizationRequired) {
@@ -244,7 +243,7 @@ internal fun McpDiscoveryPanel(
                         enabled = state.endpoint.isNotBlank() && !state.busy &&
                             state.outcome !is McpDiscoveryOutcome.AuthorizationRequired,
                         modifier = Modifier.testTag("mcp_discover"),
-                    ) { Text(if (state.busy && state.outcome == null) "Discovering…" else "Discover tools") }
+                    ) { Text(if (state.busy && !state.savedServers.refreshing && state.outcome == null) "Discovering…" else "Discover tools") }
                     Text(
                         "No provider cookies, API keys, chats or local files are attached. " +
                             "An authorized MCP session sends only its scoped bearer grant. Manual calls require separate confirmation.",
@@ -282,24 +281,7 @@ internal fun McpDiscoveryPanel(
                 is McpDiscoveryOutcome.AuthorizationRequired -> item {
                     McpAuthorizationControls(state, response.challenge, scope, authInspector, signIn,
                         onGrantConnected = { grant ->
-                            // Store the optional refresh grant on the matching saved server,
-                            // encrypted at rest; the bearer token itself is never persisted.
-                            val refresh = grant.refreshToken ?: return@McpAuthorizationControls
-                            scope.launch(Dispatchers.IO) {
-                                val endpoint = validatedMcpEndpoint(response.challenge.endpoint) ?: return@launch
-                                val server = store.load().servers.firstOrNull { saved ->
-                                    validatedMcpEndpoint(saved.endpoint) == endpoint
-                                } ?: return@launch
-                                val stored = store.saveOAuthGrant(
-                                    id = server.id,
-                                    endpoint = server.endpoint,
-                                    refreshToken = refresh,
-                                    tokenEndpoint = grant.tokenEndpoint,
-                                    clientId = grant.clientId,
-                                )
-                                if (!stored) store.clearOAuthGrant(server.id)
-                                state.savedServers.reload(store)
-                            }
+                            state.savedServers.rememberSignIn(scope, store, state, grant)
                         })
                 }
                 is McpDiscoveryOutcome.Failure -> item {

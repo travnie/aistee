@@ -55,6 +55,10 @@ internal class McpOAuthGrant private constructor(
     fun isUsableFor(endpoint: HttpUrl, nowNanos: Long = clock()): Boolean =
         !discarded.get() && endpoint == resource && expiresAtNanos - nowNanos > 0
 
+    /** Resource binding only, ignoring access-token expiry. Used to persist rotated refresh tokens. */
+    fun matchesResource(endpoint: HttpUrl): Boolean =
+        !discarded.get() && endpoint == resource
+
     fun authorizationFor(endpoint: HttpUrl, nowNanos: Long = clock()): String? =
         if (isUsableFor(endpoint, nowNanos)) "Bearer $token" else null
 
@@ -123,8 +127,8 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                 val grant = requestGrant(request, pending.resource, started)
                 if (grant == null || grant.authorizationFor(pending.resource) == null) McpOAuthResult.Failed
                 else {
-                    grant?.tokenEndpoint = pending.tokenEndpoint.toString()
-                    grant?.clientId = pending.clientId
+                    grant.tokenEndpoint = pending.tokenEndpoint.toString()
+                    grant.clientId = pending.clientId
                     McpOAuthResult.Connected(grant)
                 }
             } ?: McpOAuthResult.TimedOut
@@ -135,8 +139,7 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
 
     /**
      * Explicit, user-initiated refresh using a stored refresh_token. Never called
-     * automatically; a failed or invalid_grant response yields [McpOAuthResult.Failed]
-     * so the caller can clear the stored grant instead of retrying.
+     * automatically. Only a definitive invalid_grant invalidates the stored grant.
      */
     suspend fun refreshGrant(
         tokenEndpoint: HttpUrl,
@@ -145,6 +148,11 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
         resource: HttpUrl,
     ): McpOAuthResult {
         currentCoroutineContext().ensureActive()
+        if (McpOAuthPending.checkedOAuthEndpoint(tokenEndpoint.toString()) != tokenEndpoint ||
+            validatedMcpEndpoint(resource.toString()) != resource ||
+            clientId.length !in 1..2_048 || clientId.any { it.isWhitespace() || it.isISOControl() } ||
+            refreshToken.length !in 1..8_192 || !refreshTokenPattern.matches(refreshToken)
+        ) return McpOAuthResult.Failed
         val request = buildRefreshRequest(tokenEndpoint, clientId, refreshToken, resource)
         val started = clock()
         return try {
@@ -180,7 +188,7 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                 .build()
             return Request.Builder().url(tokenEndpoint)
                 .header("Accept", "application/json")
-                .post(form)
+                .post(oneShotMcpBody(form))
                 .build()
         }
     }
@@ -199,28 +207,8 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                         var invalidGrant = false
                         val grant = runCatching {
                             response.use {
-                                if (it.code != 200) {
-                                    if (it.code == 400) {
-                                        val errorBody = it.body
-                                        if (errorBody != null) {
-                                            val stream = errorBody.byteStream()
-                                            val bytes = ByteArray(TOKEN_BYTES + 1)
-                                            var size = 0
-                                            while (size < bytes.size) {
-                                                val n = stream.read(bytes, size, bytes.size - size)
-                                                if (n == -1) break
-                                                size += n
-                                            }
-                                            val text = Charsets.UTF_8.newDecoder()
-                                                .onMalformedInput(CodingErrorAction.REPLACE)
-                                                .onUnmappableCharacter(CodingErrorAction.REPLACE)
-                                                .decode(ByteBuffer.wrap(bytes, 0, size)).toString()
-                                            if (text.contains("invalid_grant")) invalidGrant = true
-                                        }
-                                    }
-                                    return@use null
-                                }
-                                val body = it.body ?: return@use null
+                                if (it.code != 200 && it.code != 400) return@use null
+                                val body = it.body
                                 val mime = body.contentType() ?: return@use null
                                 if (mime.type != "application" || mime.subtype != "json") return@use null
                                 val stream = body.byteStream()
@@ -236,6 +224,14 @@ internal class McpOAuthTokenExchange(private val calls: Call.Factory = secureMcp
                                     .onMalformedInput(CodingErrorAction.REPORT)
                                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                                     .decode(ByteBuffer.wrap(bytes, 0, size)).toString()
+                                if (it.code == 400) {
+                                    // Descriptions, HTML and unrelated errors never revoke a stored grant.
+                                    if (hasSafeMcpJsonDepth(text, 16)) {
+                                        val error = Json.parseToJsonElement(text) as? JsonObject
+                                        invalidGrant = error?.get("error") == JsonPrimitive("invalid_grant")
+                                    }
+                                    return@use null
+                                }
                                 McpOAuthGrant.fromResponse(resource, text, started, clock)
                             }
                         }.getOrNull()

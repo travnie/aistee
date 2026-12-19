@@ -72,19 +72,7 @@ internal fun webUserTurnJumpScript(
                 var middle = height / 2;
                 var margin = 8;
                 var target = null;
-                // A real touch, mouse, wheel or key action can move the page independently
-                // of Aistee's programmatic jumps. Forget the prior DOM anchor on interaction.
-                // Install only one tiny page-local listener set; do not inspect message text.
-                if (!window.__aisteeTurnGestureResetInstalled &&
-                    typeof window.addEventListener === 'function') {
-                    var clearJumpCursor = function() {
-                        window.__aisteeUserTurnCursor = null;
-                    };
-                    ['touchstart', 'pointerdown', 'wheel', 'keydown'].forEach(function(type) {
-                        window.addEventListener(type, clearJumpCursor, true);
-                    });
-                    window.__aisteeTurnGestureResetInstalled = true;
-                }
+                ${webTurnGestureResetScript()}
                 // The last jump may have been clamped by the provider's scroll container.
                 // Keep only an ephemeral DOM reference, never text, message IDs or history.
                 var last = window.__aisteeUserTurnCursor;
@@ -124,10 +112,10 @@ internal fun webUserTurnJumpScript(
                 if (!target) return 'boundary';
                 target.node.scrollIntoView({ behavior: 'auto', block: 'center' });
                 $routeGuard
-                window.__aisteeUserTurnCursor = {
-                    node: target.node,
-                    url: String(location.href || '')
-                };
+                var cursor = { url: String(location.href || '') };
+                if (typeof WeakRef === 'function') cursor.nodeRef = new WeakRef(target.node);
+                else cursor.node = target.node;
+                window.__aisteeUserTurnCursor = cursor;
                 return 'moved';
             } catch (e) {
                 return 'failed';
@@ -135,6 +123,17 @@ internal fun webUserTurnJumpScript(
         })();
     """.trimIndent()
 }
+
+// Whichever navigation action runs first, a manual scroll must relinquish its anchor.
+internal fun webTurnGestureResetScript(): String = """
+    if (!window.__aisteeTurnGestureResetInstalled && typeof window.addEventListener === 'function') {
+        var clearJumpCursor = function() { window.__aisteeUserTurnCursor = null; };
+        ['touchstart', 'pointerdown', 'wheel', 'keydown'].forEach(function(type) {
+            window.addEventListener(type, clearJumpCursor, true);
+        });
+        window.__aisteeTurnGestureResetInstalled = true;
+    }
+""".trimIndent()
 
 /**
  * Page-local route revision, installed only on explicit turn navigation. No JS bridge,
@@ -146,6 +145,7 @@ internal fun webUserTurnRouteTrackerScript(service: WebAiService): String? {
     val selector = javascriptStringLiteral(anchors.userSelector)
     return """
         (function() {
+            ${providerRuntimeGuardScript(service, "''")}
             var route = String(location.href || '');
             var tracker = window.__aisteeTurnRouteTracker;
             if (!tracker) {
@@ -227,6 +227,7 @@ internal fun parseWebUserTurnJumpResult(raw: String?): WebUserTurnJumpResult = w
     "no-turns" -> WebUserTurnJumpResult.NO_TURNS
     "boundary" -> WebUserTurnJumpResult.BOUNDARY
     "off-provider" -> WebUserTurnJumpResult.OFF_PROVIDER
+    "stale" -> WebUserTurnJumpResult.STALE
     else -> WebUserTurnJumpResult.FAILED
 }
 

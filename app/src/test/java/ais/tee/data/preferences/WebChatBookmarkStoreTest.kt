@@ -290,6 +290,93 @@ class WebChatBookmarkStoreTest {
         assertEquals(before, persistence.value)
     }
 
+    @Test
+    fun htmlRoundTripNeedsReviewAndMergesOnlySelectedProviderLinks() {
+        val source = WebChatBookmarkStore(FakePersistence())
+        val title = "Źródło <&> \"🙂\" &amp; '"
+        source.save(service, address, title, "Work/Tom & Jane/Review")
+        source.save(WebAiService.CLAUDE, "https://claude.ai/chat/other", "Other", "")
+        val html = requireNotNull(source.exportBrowserBookmarks())
+        val persistence = FakePersistence()
+        val dest = WebChatBookmarkStore(persistence)
+        val preview = requireNotNull(dest.previewBrowserBookmarks("\uFEFF" + html.replace("\n", "\r\n")))
+        assertEquals(2, preview.candidates.size)
+        assertEquals(0, preview.skipped)
+        assertNull(persistence.value)
+        val selected = preview.candidates.single { it.providerId == service.id }
+        assertEquals(title, selected.title)
+        assertEquals("Work/Tom & Jane/Review", selected.folder)
+        assertTrue(dest.importBrowserBookmarks(preview, setOf("unknown")) is WebChatBookmarkImportResult.Rejected)
+        assertNull(persistence.value)
+        assertEquals(WebChatBookmarkImportResult.Imported(1, 0), dest.importBrowserBookmarks(preview, setOf(selected.id)))
+        assertEquals(listOf(selected), dest.load().bookmarks)
+        val next = requireNotNull(dest.previewBrowserBookmarks(html))
+        assertEquals(1, next.skipped)
+        assertEquals("", next.candidates.single().folder)
+        dest.save(WebAiService.CLAUDE, "https://claude.ai/chat/other", "Saved since review", "")
+        assertEquals(WebChatBookmarkImportResult.Imported(0, 1),
+            dest.importBrowserBookmarks(next, setOf(next.candidates.single().id)))
+        assertEquals("Saved since review", dest.load().bookmarks.last().title)
+    }
+
+    @Test
+    fun browserLinksRequireExactConversationRoutesAndNeverTrustLabelsOrAttributes() {
+        val rows = listOf(
+            "https://chatgpt.com/c/one", "https://CHATGPT.com:443/c/one",
+            "https://claude.ai/chat/two", "https://gemini.google.com/app/three",
+            "https://chat.deepseek.com/a/chat/s/four", "https://chatgpt.com/api/key",
+            "https://test.chatgpt.com/c/subdomain", "https://claude.ai/chat/token?secret=1",
+            "https://claude.ai/chat/path#private", "https://chatgpt.com/c/a%2Fb",
+            "javascript:alert(1)", "file:///data", "https://user@chatgpt.com/c/one",
+            "https://www.kimi.com/chat/unknown", "https://chatgpt.com/c/form/login",
+            "http://chatgpt.com/c/no", "https://chatgpt.com/c/.", "https://chatgpt.com:8443/c/no",
+        )
+        val html = buildString {
+            appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
+            appendLine("<H1>Bookmarks</H1>")
+            appendLine("<DL><p>")
+            appendLine("<DT><H3 ADD_DATE=\"123\">Claude</H3>")
+            appendLine("<DL><p>")
+            rows.forEach { appendLine("""<DT><A HREF="$it" ADD_DATE="0" ICON="data:image/x">Link</A>""") }
+            appendLine("""<DT><A HREF="https://chatgpt.com/c/hostile"><img src="x"></A>""")
+            appendLine("</DL><p>")
+            appendLine("</DL><p>")
+        }
+        val store = WebChatBookmarkStore(FakePersistence())
+        val preview = requireNotNull(store.previewBrowserBookmarks(html))
+        assertEquals(listOf("chatgpt", "claude", "gemini", "deepseek"), preview.candidates.map { it.providerId })
+        assertTrue(preview.candidates.all { it.folder == "Claude" })
+        assertEquals(rows.size + 1 - 4, preview.skipped)
+        assertEquals(0, store.load().bookmarks.size)
+    }
+
+    @Test
+    fun brokenHtmlAndStorageChangesNeverPartiallyWrite() {
+        val persistence = FakePersistence()
+        val store = WebChatBookmarkStore(persistence)
+        val html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+            <DT><A HREF="$address">Imported</A>
+            </DL><p>
+        """.trimIndent()
+        assertNull(store.previewBrowserBookmarks(html.substringAfter('\n')))
+        assertNull(store.previewBrowserBookmarks(html.substringBeforeLast('\n')))
+        assertNull(store.previewBrowserBookmarks(html.replace("<DT>", "<script>\n<DT>")))
+        assertNull(store.previewBrowserBookmarks(html + "\n</DL>"))
+        assertNull(store.previewBrowserBookmarks(html.replace("<DT>", "<DT><H3>Broken</H3>\n<DT>")))
+        val review = requireNotNull(store.previewBrowserBookmarks(html))
+        val ids = setOf(review.candidates.single().id)
+        persistence.allowWrite = false
+        assertTrue(store.importBrowserBookmarks(review, ids) is WebChatBookmarkImportResult.Rejected)
+        assertNull(persistence.value)
+        persistence.value = "{bad"
+        persistence.allowWrite = true
+        assertNull(store.previewBrowserBookmarks(html))
+        assertTrue(store.importBrowserBookmarks(review, ids) is WebChatBookmarkImportResult.Rejected)
+        assertEquals("{bad", persistence.value)
+    }
+
     private class FakePersistence(
         var value: String? = null,
         var allowWrite: Boolean = true,
