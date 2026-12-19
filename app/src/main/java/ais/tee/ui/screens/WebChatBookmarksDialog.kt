@@ -243,17 +243,26 @@ internal fun WebChatBookmarksDialog(
             busy = true
             scope.launch {
                 try {
-                    val preview = withContext(Dispatchers.IO) {
-                        val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
-                        readWebChatBookmarkBackup(input, BROWSER_BOOKMARK_MAX_CHARS)
-                            ?.let(store::previewBrowserBookmarks)
+                    var storageUnavailable = false
+                    val status = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: return@withContext "Could not read the selected file."
+                        val raw = readWebChatBookmarkBackup(input, BROWSER_BOOKMARK_MAX_CHARS)
+                            ?: return@withContext "Could not read the selected file."
+                        if (!store.load().readable) {
+                            storageUnavailable = true
+                            return@withContext "Bookmark storage is unavailable. Reset it before importing."
+                        }
+                        val preview = store.previewBrowserBookmarks(raw)
+                            ?: return@withContext "Could not read the bookmarks. Use a UTF-8 Netscape HTML export up to $BROWSER_BOOKMARK_MAX_CHARS characters."
+                        when {
+                            preview.candidates.isEmpty() -> "No new supported conversation links. Skipped ${preview.skipped}."
+                            preview.available == 0 -> "Bookmark storage is full. Remove a bookmark to import more."
+                            else -> { browserPreview = preview; null }
+                        }
                     }
-                    browserStatus = when {
-                        preview == null -> "Could not read the bookmarks. Use a UTF-8 Netscape HTML export up to $BROWSER_BOOKMARK_MAX_CHARS characters."
-                        preview.candidates.isEmpty() -> "No new supported conversation links. Skipped ${preview.skipped}."
-                        preview.available == 0 -> "Bookmark storage is full. Remove a bookmark to import more."
-                        else -> { browserPreview = preview; null }
-                    }
+                    if (storageUnavailable) refresh()
+                    browserStatus = status
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

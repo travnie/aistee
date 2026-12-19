@@ -125,6 +125,55 @@ class McpServerStoreTest {
         assertFalse(McpServerSaveResult.Saved(config).toString().contains("secret"))
     }
 
+    @Test fun signInSupersedesExistingGrantWithCurrentSnapshot() {
+        val server = saved()
+        assertTrue(store.saveOAuthGrant(server, "old-token", "https://auth.example.org/token", "client-1"))
+        val withGrant = store.load().servers.single()
+
+        // A fresh sign-in on the same server supersedes the old refresh token.
+        assertTrue(store.saveOAuthGrantForSignIn(withGrant, "new-token", "https://auth.example.org/token", "client-1"))
+        val afterSignIn = store.load().servers.single()
+        assertEquals("new-token", afterSignIn.refreshToken)
+    }
+
+    @Test fun signInSucceedsWhenSnapshotHasStaleRefreshToken() {
+        val server = saved()
+        assertTrue(store.saveOAuthGrant(server, "old-token", "https://auth.example.org/token", "client-1"))
+        val staleSnapshot = store.load().servers.single()
+
+        // A concurrent refresh rotates the token on disk.
+        assertTrue(store.saveOAuthGrant(staleSnapshot, "rotated-token", "https://auth.example.org/token", "client-1"))
+
+        // The sign-in started from the stale snapshot must still succeed.
+        assertTrue(store.saveOAuthGrantForSignIn(staleSnapshot, "sign-in-token", "https://auth.example.org/token", "client-1"))
+        assertEquals("sign-in-token", store.load().servers.single().refreshToken)
+    }
+
+    @Test fun signInPreservesConcurrentLabelChange() {
+        val server = saved()
+        assertTrue(store.saveOAuthGrant(server, "old-token", "https://auth.example.org/token", "client-1"))
+        val staleSnapshot = store.load().servers.single()
+
+        // A concurrent rename changes the label on disk.
+        store.save(server.id, "Renamed", endpoint)
+
+        // Sign-in from the stale snapshot preserves the new label.
+        assertTrue(store.saveOAuthGrantForSignIn(staleSnapshot, "new-token", "https://auth.example.org/token", "client-1"))
+        val after = store.load().servers.single()
+        assertEquals("Renamed", after.label)
+        assertEquals("new-token", after.refreshToken)
+    }
+
+    @Test fun signInFailsWhenEndpointChanged() {
+        val server = saved()
+        val staleSnapshot = store.load().servers.single()
+
+        // The endpoint was changed on disk meanwhile.
+        store.save(server.id, "Tools", "$endpoint/other")
+
+        assertFalse(store.saveOAuthGrantForSignIn(staleSnapshot, "new-token", "https://auth.example.org/token", "client-1"))
+    }
+
     @Test fun oauthGrantRoundTripsEncryptedAndClearsOnInvalidGrant() {
         val server = saved()
         assertTrue(store.saveOAuthGrant(server, "refresh-token-value", "https://auth.example.org/token", "client-1"))

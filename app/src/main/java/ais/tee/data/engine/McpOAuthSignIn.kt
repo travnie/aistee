@@ -55,6 +55,10 @@ internal class McpOAuthGrant private constructor(
     fun isUsableFor(endpoint: HttpUrl, nowNanos: Long = clock()): Boolean =
         !discarded.get() && endpoint == resource && expiresAtNanos - nowNanos > 0
 
+    /** Resource binding only, ignoring access-token expiry. Used to persist rotated refresh tokens. */
+    fun matchesResource(endpoint: HttpUrl): Boolean =
+        !discarded.get() && endpoint == resource
+
     fun authorizationFor(endpoint: HttpUrl, nowNanos: Long = clock()): String? =
         if (isUsableFor(endpoint, nowNanos)) "Bearer $token" else null
 

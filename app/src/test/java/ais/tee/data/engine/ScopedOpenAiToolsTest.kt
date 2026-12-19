@@ -158,8 +158,8 @@ class ScopedOpenAiToolsTest {
     fun hostedSearchDefersOnlySelectedMcpToolsAndReplaysWithinTheSend() = runBlocking {
         val h = Harness(
             """{"status":"completed","output":[
-                {"type":"tool_search_call","execution":"server","call_id":null,"status":"completed","arguments":{"paths":["aistee_mcp"]}},
-                {"type":"tool_search_output","execution":"server","call_id":null,"status":"completed","created_by":"provider","tools":[
+                {"type":"tool_search_call","call_id":null,"status":"completed","action":{"type":"search","queries":["aistee_mcp"]}},
+                {"type":"tool_search_output","call_id":null,"status":"completed","created_by":"provider","tools":[
                     {"type":"namespace","name":"aistee_mcp","description":"Selected MCP tools: Read, Look up entries","tools":[
                         {"type":"function","name":"read","description":"Read","parameters":{"type":"object"},"strict":false,"defer_loading":true}
                     ]}

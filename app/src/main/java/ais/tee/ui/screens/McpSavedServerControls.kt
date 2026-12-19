@@ -145,7 +145,7 @@ internal class McpSavedServersState {
         mutate(scope, store) {
             val stored = withContext(Dispatchers.IO) {
                 if (refresh == null) store.clearOAuthGrant(server)
-                else store.saveOAuthGrant(server, refresh, grant.tokenEndpoint, grant.clientId)
+                else store.saveOAuthGrantForSignIn(server, refresh, grant.tokenEndpoint, grant.clientId)
             }
             if (!stored) error = "Could not update the saved sign-in. A previous sign-in may still be stored."
         }
@@ -195,7 +195,7 @@ internal class McpSavedServersState {
                 val stored = withContext(NonCancellable) {
                     val updated = withContext(Dispatchers.IO) {
                         when {
-                            grant != null && grant.isUsableFor(endpoint) -> store.saveOAuthGrant(
+                            grant != null && grant.matchesResource(endpoint) -> store.saveOAuthGrant(
                                 server, rotated.refreshToken, server.tokenEndpoint, server.clientId,
                             )
                             result == McpOAuthResult.InvalidGrant -> store.clearOAuthGrant(server)
@@ -213,15 +213,24 @@ internal class McpSavedServersState {
                 }
                 if (isActive && state.epoch == epoch && selected(state)?.id == server.id) {
                     state.oauthNotice = when {
-                        grant != null && stored && selected(state) == rotated && grant.isUsableFor(endpoint) -> {
+                        grant != null && stored && selected(state) == rotated && grant.matchesResource(endpoint) -> {
                             // Drop stale discovery, drafted calls and the previous access grant.
                             state.reset(keepAuthorization = true)
                             state.oauthGrant?.discard()
-                            state.oauthGrant = grant
-                            "Sign-in refreshed. Discover tools to use this session."
+                            if (grant.isUsableFor(endpoint)) {
+                                state.oauthGrant = grant
+                                "Sign-in refreshed. Discover tools to use this session."
+                            } else {
+                                // Refresh token persisted; access token expired during the disk write.
+                                "Sign-in refreshed. Sign in again to use this session."
+                            }
                         }
-                        result == McpOAuthResult.InvalidGrant && stored ->
+                        result == McpOAuthResult.InvalidGrant && stored -> {
+                            // The stored credential is gone; disarm the in-memory grant,
+                            // discovery results and call drafts so revoked state stays unusable.
+                            state.reset(keepAuthorization = false)
                             "Refresh rejected. The saved sign-in was removed. Sign in again."
+                        }
                         grant != null || result == McpOAuthResult.InvalidGrant || selected(state) != server ->
                             "Could not update the saved sign-in. Check the server and sign in again."
                         result == McpOAuthResult.TimedOut -> "Refresh timed out. The saved sign-in was kept."

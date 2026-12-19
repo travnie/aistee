@@ -2058,7 +2058,6 @@ class AiChatService(
 
             if (deferredMcpNames.isNotEmpty()) searches += output.count {
                 it["type"]?.jsonPrimitive?.contentOrNull == "tool_search_call" &&
-                    it["execution"]?.jsonPrimitive?.contentOrNull == "server" &&
                     it["status"]?.jsonPrimitive?.contentOrNull == "completed"
             }
             val calls = parseOpenAiToolCalls(parsed, json, deferredMcpNames, scoped = requestScope != null)

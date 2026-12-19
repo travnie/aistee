@@ -112,6 +112,10 @@ private fun String.skipBrowserSeparators(): String? {
     return if (offset == 0) this else substring(offset)
 }
 
+private fun String.decodeBookmarkEntities(): String =
+    replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&#x27;", "'").replace("&apos;", "'").replace("&amp;", "&")
+
 private fun String.bookmarkHref(): String? {
     val prefix = "<DT><A HREF=\""
     if (!startsWith(prefix, true)) return null
@@ -119,7 +123,7 @@ private fun String.bookmarkHref(): String? {
     if (end - prefix.length !in 1..2048 || getOrNull(end + 1) !in listOf(' ', '>')) return null
     val close = indexOf('>', end + 1)
     if (close < 0 || otherHref.containsMatchIn(substring(end + 1, close))) return null
-    return substring(prefix.length, end)
+    return substring(prefix.length, end).decodeBookmarkEntities()
 }
 
 private fun String.bookmarkLabel(tag: String): String? {
@@ -130,6 +134,5 @@ private fun String.bookmarkLabel(tag: String): String? {
     val label = substring(start + 1, length - closing.length)
     if (label.length > 576 || '<' in label) return null
     // Decode once, in particular preserving an escaped literal entity like &amp;lt;.
-    return label.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-        .replace("&#39;", "'").replace("&#x27;", "'").replace("&apos;", "'").replace("&amp;", "&")
+    return label.decodeBookmarkEntities()
 }

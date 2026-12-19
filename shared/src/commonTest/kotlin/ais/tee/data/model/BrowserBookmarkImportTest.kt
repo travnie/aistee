@@ -48,6 +48,14 @@ class BrowserBookmarkImportTest {
     }
 
     @Test
+    fun hrefEntitiesAreDecodedLikeLabels() {
+        val encoded = """<DT><A HREF="https://chatgpt.com/c/abc?x=1&amp;y=2">Q &amp; A</A>"""
+        val file = assertNotNull(decodeBrowserBookmarks("$header\n$encoded\n</DL><p>"))
+        assertEquals("https://chatgpt.com/c/abc?x=1&y=2", file.links.single().url)
+        assertEquals("Q & A", file.links.single().title)
+    }
+
+    @Test
     fun badOrDeepFoldersAreNotSilentlyFlattenedAndAmbiguousLinksAreSkipped() {
         val nested = "<DT><H3>Folder</H3>\n<DL><p>\n"
         fun nestedFile(depth: Int) = header + "\n" + nested.repeat(depth) + link + "\n" + "</DL><p>\n".repeat(depth + 1)

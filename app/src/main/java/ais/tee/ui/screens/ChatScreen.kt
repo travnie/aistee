@@ -275,8 +275,8 @@ private fun NativeChatWorkspace(viewModel: StudioViewModel, uiState: StudioUiSta
     val conversations = remember(uiState.nativeChat.conversations) {
         uiState.nativeChat.conversations.sortedByDescending { it.updatedAtEpochMs }
     }
-    val projectNames = remember(archive.projects, layout.wide) {
-        if (layout.wide) archive.projects.associate { it.id to it.name } else emptyMap()
+    val projectNames = remember(archive.projects) {
+        archive.projects.associate { it.id to it.name }
     }
     val navigationRequest = uiState.nativeChatNavigationRequest
 
@@ -355,6 +355,7 @@ private fun NativeChatWorkspace(viewModel: StudioViewModel, uiState: StudioUiSta
                     search = search,
                     listState = historyScroll,
                     projectNames = projectNames,
+                    showProjectNames = layout.wide,
                     onToggleLibrary = if (layout.wide && project != null) ({
                         if (layout.showsLibrary) restoreConversationList() else showWorkspace(NativeWorkspaceMode.Library)
                     }) else null,
@@ -1842,6 +1843,7 @@ internal fun NativeConversationsPane(
     search: MutableState<String> = remember { mutableStateOf("") },
     listState: LazyListState = rememberLazyListState(),
     projectNames: Map<String, String> = emptyMap(),
+    showProjectNames: Boolean = true,
     onToggleLibrary: (() -> Unit)? = null,
     libraryVisible: Boolean = false,
 ) {
@@ -1977,7 +1979,7 @@ internal fun NativeConversationsPane(
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                 )
-                                projectNames[conversation.projectId]?.let { name ->
+                                if (showProjectNames) projectNames[conversation.projectId]?.let { name ->
                                     Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isActive) MaterialTheme.colorScheme.onSecondaryContainer

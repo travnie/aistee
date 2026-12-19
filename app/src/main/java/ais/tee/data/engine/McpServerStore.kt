@@ -70,6 +70,37 @@ internal class McpServerStore(private val persistence: McpServerPersistence) {
             updated == expected || write(McpServerConfigurations.replace(snapshot.servers, updated))
         }
 
+    /**
+     * Persist a fresh sign-in, superseding any existing grant on the same saved server.
+     * Matches on stable identity (id + endpoint) rather than the whole record, so a
+     * concurrent refresh or rename does not reject the newest sign-in as stale.
+     * Re-reads under the lock and preserves concurrent metadata (e.g. label changes).
+     */
+    fun saveOAuthGrantForSignIn(
+        expected: McpServerConfiguration,
+        refreshToken: String,
+        tokenEndpoint: String,
+        clientId: String,
+    ): Boolean =
+        synchronized(lock) {
+            val snapshot = readSnapshot()
+            if (!snapshot.readable) return@synchronized false
+            val current = snapshot.servers.firstOrNull {
+                it.id == expected.id && it.endpoint == expected.endpoint
+            } ?: return@synchronized false
+            if (refreshToken.isBlank() || tokenEndpoint.isBlank() || clientId.isBlank() ||
+                !McpServerConfigurations.validRefreshToken(refreshToken) ||
+                !McpServerConfigurations.validTokenEndpoint(tokenEndpoint) ||
+                !McpServerConfigurations.validClientId(clientId)
+            ) return@synchronized false
+            val updated = current.copy(
+                refreshToken = refreshToken,
+                tokenEndpoint = tokenEndpoint,
+                clientId = clientId,
+            )
+            updated == current || write(McpServerConfigurations.replace(snapshot.servers, updated))
+        }
+
     /** Clear the stored refresh grant (e.g. after invalid_grant); the access grant stays volatile. */
     fun clearOAuthGrant(expected: McpServerConfiguration): Boolean = synchronized(lock) {
         val snapshot = readSnapshot()
