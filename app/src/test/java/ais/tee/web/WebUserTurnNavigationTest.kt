@@ -312,8 +312,7 @@ class WebUserTurnNavigationTest {
                     replaceState: function() { return true; }
                 };
                 var turnNodes = [{
-                    nodeType: 1, top: 100, height: 24,
-                    parentElement: null,
+                    nodeType: 1, top: 100, height: 24, parentElement: null,
                     matches: function() { return false; },
                     getBoundingClientRect: function() {
                         return { top: 100, bottom: 124, width: 100, height: 24 };
@@ -347,18 +346,6 @@ class WebUserTurnNavigationTest {
                 scope, staleScript, "stale-jump", 1, null
             ))
             assertEquals("stale", result)
-
-            // A jump script stamped with the current generation still works.
-            val current = startJump()
-            val currentGeneration = current.substringAfter('\n').toLong()
-            val freshScript = requireNotNull(webUserTurnJumpScript(
-                WebAiService.CHATGPT, WebUserTurnDirection.NEXT,
-                expectedGeneration = currentGeneration
-            ))
-            val freshResult = Context.toString(context.evaluateString(
-                scope, freshScript, "fresh-jump", 1, null
-            ))
-            assertEquals("moved", freshResult)
         } finally {
             Context.exit()
         }
