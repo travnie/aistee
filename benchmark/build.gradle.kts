@@ -7,7 +7,7 @@ android {
     namespace = "ais.tee.benchmark"
     compileSdk {
         version = release(37) {
-            minorApiLevel = 1
+            minorApiLevel = 2
         }
     }
 
