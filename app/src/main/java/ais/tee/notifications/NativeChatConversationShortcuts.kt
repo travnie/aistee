@@ -1,5 +1,6 @@
 package ais.tee.notifications
 
+import ais.tee.R
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,6 +12,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import ais.tee.MainActivity
 import ais.tee.navigation.AisteeQuickActionNavigation
+import androidx.core.graphics.drawable.IconCompat
 import java.security.MessageDigest
 
 private const val SHORTCUT_ID_PREFIX = "native-chat:"
@@ -140,6 +142,8 @@ internal object NativeChatConversationShortcuts {
         return ShortcutInfoCompat.Builder(appContext, shortcutId)
             .setShortLabel(presentation.shortLabel)
             .setLongLabel(presentation.longLabel)
+            // Without an icon a pinned shortcut gets the launcher's generic placeholder.
+            .setIcon(IconCompat.createWithResource(appContext, R.mipmap.ic_launcher))
             .setIntent(launchIntent)
             .setPerson(assistant)
             .setLocusId(LocusIdCompat(shortcutId))
