@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -63,6 +64,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal fun profilePlaygroundDestination(): NavigationTab = NavigationTab.PLAYGROUND
+
+/** System Back on a Studio sub-screen returns to the Studio hub; primary tabs keep the default. */
+internal fun backTargetTab(tab: NavigationTab): NavigationTab? = when (tab) {
+    NavigationTab.INSTRUCTIONS, NavigationTab.YAML, NavigationTab.PLAYGROUND, NavigationTab.SKILLS ->
+        NavigationTab.STUDIO
+    else -> null
+}
 
 internal fun showPrimaryNavigation(tab: NavigationTab): Boolean = tab != NavigationTab.WEB_CHATS
 
@@ -182,6 +190,10 @@ class MainActivity : ComponentActivity() {
                         },
                         modifier = Modifier.fillMaxSize()
                     ) { innerPadding ->
+                        // Composed before the screen content so BackHandlers inside screens keep priority.
+                        backTargetTab(uiState.currentTab)?.let { backTarget ->
+                            BackHandler { viewModel.selectTab(backTarget) }
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
