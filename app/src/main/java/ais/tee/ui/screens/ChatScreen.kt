@@ -93,6 +93,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.sensitiveContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
@@ -1866,7 +1867,9 @@ internal fun NativeConversationsPane(
 
     Surface(
         tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxSize().testTag("native_conversations_pane"),
+        // The pane scaffold focuses the first target of an incoming pane. Without this one that is
+        // the search field, and the keyboard opens over the list.
+        modifier = Modifier.fillMaxSize().testTag("native_conversations_pane").focusTarget(),
     ) {
         LazyColumn(
             state = listState,
