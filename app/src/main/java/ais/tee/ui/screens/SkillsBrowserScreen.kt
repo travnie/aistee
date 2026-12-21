@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -264,13 +265,7 @@ fun SkillsBrowserScreen(
             }
 
             item {
-                ScrollableTabRow(
-                    selectedTabIndex = selectedCategoryTab,
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    edgePadding = 0.dp,
-                    modifier = Modifier.clip(MaterialTheme.shapes.medium)
-                ) {
+                val categoryTabs: @Composable () -> Unit = {
                     Tab(
                         selected = selectedCategoryTab == 0,
                         onClick = { selectedCategoryTab = 0 },
@@ -292,6 +287,25 @@ fun SkillsBrowserScreen(
                         onClick = { selectedCategoryTab = 2 },
                         text = { Text("Templates (${SkillsAndDocsRepository.templates.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                     )
+                }
+                val containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                val contentColor = MaterialTheme.colorScheme.primary
+                // Equal-width tabs split labels mid-word at large fonts; let them scroll there instead.
+                if (LocalDensity.current.fontScale > 1.3f) {
+                    PrimaryScrollableTabRow(
+                        selectedTabIndex = selectedCategoryTab,
+                        containerColor = containerColor,
+                        contentColor = contentColor,
+                        edgePadding = 0.dp,
+                        modifier = Modifier.clip(MaterialTheme.shapes.medium),
+                    ) { categoryTabs() }
+                } else {
+                    TabRow(
+                        selectedTabIndex = selectedCategoryTab,
+                        containerColor = containerColor,
+                        contentColor = contentColor,
+                        modifier = Modifier.clip(MaterialTheme.shapes.medium),
+                    ) { categoryTabs() }
                 }
             }
 
