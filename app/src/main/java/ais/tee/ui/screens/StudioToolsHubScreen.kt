@@ -43,7 +43,8 @@ fun SkillsBrowserScreen(viewModel: StudioViewModel) {
         onDispose { mcpPreview.reset() }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    // statusBarsPadding also consumes the inset, so child Scaffolds/TopAppBars do not pad for it again.
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         PrimaryScrollableTabRow(selectedTabIndex = section.ordinal) {
             StudioToolsSection.entries.forEach { candidate ->
                 Tab(
