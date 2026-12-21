@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -763,8 +764,9 @@ private fun PromptRoutePreviewCard(uiState: StudioUiState) {
 
 @Composable
 private fun PromptRouteRow(label: String, value: String) {
+    val labelWidth = 76.dp * LocalDensity.current.fontScale
     Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -772,7 +774,7 @@ private fun PromptRouteRow(label: String, value: String) {
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(76.dp)
+            modifier = Modifier.width(labelWidth)
         )
         Text(
             text = value,
