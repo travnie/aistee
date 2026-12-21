@@ -69,7 +69,8 @@ fun YamlEditorScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    // TabRow sits flush at the top; pad and consume the status bar inset so child Scaffolds skip it.
+    Column(modifier = modifier.fillMaxSize().statusBarsPadding()) {
         TabRow(selectedTabIndex = selectedDocumentTool, modifier = Modifier.fillMaxWidth()) {
             Tab(
                 selected = selectedDocumentTool == 0,
