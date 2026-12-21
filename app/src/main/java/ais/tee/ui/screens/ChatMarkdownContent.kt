@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -355,7 +356,8 @@ private fun headingStyle(level: Int): TextStyle = when (level) {
 
 @Composable
 private fun ChatMarkdownTable(table: MarkdownTable, color: Color) {
-    val widths = remember(table) { markdownTableColumnWidths(table) }
+    val fontScale = LocalDensity.current.fontScale
+    val widths = remember(table, fontScale) { markdownTableColumnWidths(table, fontScale) }
     Box(
         modifier = Modifier
             .border(1.dp, color.copy(alpha = 0.2f), MaterialTheme.shapes.small)

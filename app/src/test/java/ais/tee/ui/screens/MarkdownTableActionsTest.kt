@@ -1,9 +1,11 @@
 package ais.tee.ui.screens
 
+import ais.tee.data.document.extractMarkdownTables
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.ModelChatMessage
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,5 +53,26 @@ class MarkdownTableActionsTest {
         val csv = markdownTableCsv(markdownTablesForMessageActions(response)[1])
 
         assertEquals("A,B\r\n\"'=SUM(1,2)\",x\r\n", csv)
+    }
+
+    @Test
+    fun columnWidthsGrowWithFontScaleSoWordsStayWhole() {
+        val table = extractMarkdownTables(
+            "| Transport | Target |\n| --- | --- |\n| Compare fan-out | Gemini |\n"
+        ).single()
+
+        assertEquals(144.dp, markdownTableColumnWidths(table)[0])
+        assertEquals(264.dp, markdownTableColumnWidths(table, fontScale = 2f)[0])
+        assertEquals(72.dp, markdownTableColumnWidths(table)[1])
+        assertEquals(120.dp, markdownTableColumnWidths(table, fontScale = 2f)[1])
+    }
+
+    @Test
+    fun columnWidthCapGrowsWithFontScale() {
+        val longCell = "x".repeat(40)
+        val table = extractMarkdownTables("| Head |\n| --- |\n| $longCell |\n").single()
+
+        assertEquals(280.dp, markdownTableColumnWidths(table)[0])
+        assertEquals(560.dp, markdownTableColumnWidths(table, fontScale = 2f)[0])
     }
 }

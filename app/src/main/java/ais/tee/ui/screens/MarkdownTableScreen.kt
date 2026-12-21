@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,10 +67,14 @@ private const val TABLE_CELL_CHAR_WIDTH_DP = 8
 private val MIN_TABLE_COLUMN_WIDTH = 72.dp
 private val MAX_TABLE_COLUMN_WIDTH = 280.dp
 
-internal fun markdownTableColumnWidths(table: MarkdownTable): List<Dp> =
+/** Column widths; [fontScale] grows the per-char estimate and the cap so words stay whole at large fonts. */
+internal fun markdownTableColumnWidths(table: MarkdownTable, fontScale: Float = 1f): List<Dp> =
     List(table.columnCount) { column ->
         val longest = (listOf(table.header) + table.rows).maxOf { row -> row.getOrElse(column) { "" }.length }
-        (longest * TABLE_CELL_CHAR_WIDTH_DP + 24).dp.coerceIn(MIN_TABLE_COLUMN_WIDTH, MAX_TABLE_COLUMN_WIDTH)
+        ((longest * TABLE_CELL_CHAR_WIDTH_DP * fontScale) + 24).dp.coerceIn(
+            MIN_TABLE_COLUMN_WIDTH,
+            (MAX_TABLE_COLUMN_WIDTH * fontScale).coerceAtLeast(MIN_TABLE_COLUMN_WIDTH)
+        )
     }
 
 private fun MarkdownTableAlignment.toTextAlign(): TextAlign = when (this) {
@@ -88,7 +93,8 @@ fun MarkdownTableScreen(
     onExportCsv: (String) -> Unit,
     onSaveToLibrary: ((String) -> Unit)?,
 ) {
-    val widths = remember(table) { markdownTableColumnWidths(table) }
+    val fontScale = LocalDensity.current.fontScale
+    val widths = remember(table, fontScale) { markdownTableColumnWidths(table, fontScale) }
     val horizontalScroll = rememberScrollState()
     var showActions by remember { mutableStateOf(false) }
 

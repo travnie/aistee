@@ -264,10 +264,11 @@ fun SkillsBrowserScreen(
             }
 
             item {
-                TabRow(
+                ScrollableTabRow(
                     selectedTabIndex = selectedCategoryTab,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     contentColor = MaterialTheme.colorScheme.primary,
+                    edgePadding = 0.dp,
                     modifier = Modifier.clip(MaterialTheme.shapes.medium)
                 ) {
                     Tab(
