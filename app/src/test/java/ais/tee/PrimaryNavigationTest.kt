@@ -136,4 +136,21 @@ class PrimaryNavigationTest {
         )
         assertNull(AisteeQuickActionNavigation.destination("unknown"))
     }
+
+    @Test
+    fun studioSubScreensNavigateBackToTheStudioHub() {
+        listOf(
+            NavigationTab.INSTRUCTIONS,
+            NavigationTab.YAML,
+            NavigationTab.PLAYGROUND,
+            NavigationTab.SKILLS
+        ).forEach { tab -> assertEquals(NavigationTab.STUDIO, backTargetTab(tab)) }
+    }
+
+    @Test
+    fun primaryTabsKeepDefaultSystemBack() {
+        assertNull(backTargetTab(NavigationTab.WEB_CHATS))
+        assertNull(backTargetTab(NavigationTab.COMPARE_HUB))
+        assertNull(backTargetTab(NavigationTab.STUDIO))
+    }
 }

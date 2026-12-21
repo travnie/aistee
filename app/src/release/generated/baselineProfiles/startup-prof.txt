@@ -20659,3 +20659,9 @@ SPLais/tee/ui/viewmodel/StudioUiState;->getIncognitoConversationId()Ljava/lang/S
 SPLais/tee/ui/viewmodel/StudioUiState;->isChatGenerating()Z
 SPLais/tee/widget/NativeChatWidgetArchiveFingerprint;->equals(Ljava/lang/Object;)Z
 SPLais/tee/widget/NativeChatWidgetConversation;->equals(Ljava/lang/Object;)Z
+SPLais/tee/MainActivityKt;->backTargetTab(Lais/tee/ui/viewmodel/NavigationTab;)Lais/tee/ui/viewmodel/NavigationTab;
+SPLais/tee/MainActivityKt$WhenMappings;-><clinit>()V
+SPLais/tee/ui/viewmodel/ExternalMarkdownOpenResult;->$values()[Lais/tee/ui/viewmodel/ExternalMarkdownOpenResult;
+SPLais/tee/ui/viewmodel/ExternalMarkdownOpenResult;-><clinit>()V
+SPLais/tee/ui/viewmodel/ExternalMarkdownOpenResult;-><init>(Ljava/lang/String;I)V
+SPLais/tee/ui/viewmodel/ExternalMarkdownOpenResult;->values()[Lais/tee/ui/viewmodel/ExternalMarkdownOpenResult;
