@@ -20655,3 +20655,7 @@ SPLokhttp3/internal/tls/OkHostnameVerifier;-><clinit>()V
 SPLokhttp3/internal/tls/OkHostnameVerifier;-><init>()V
 Lorg/chromium/support_lib_boundary/FeatureFlagHolderBoundaryInterface;
 Lorg/chromium/support_lib_boundary/WebViewClientBoundaryInterface;
+SPLais/tee/ui/viewmodel/StudioUiState;->getIncognitoConversationId()Ljava/lang/String;
+SPLais/tee/ui/viewmodel/StudioUiState;->isChatGenerating()Z
+SPLais/tee/widget/NativeChatWidgetArchiveFingerprint;->equals(Ljava/lang/Object;)Z
+SPLais/tee/widget/NativeChatWidgetConversation;->equals(Ljava/lang/Object;)Z
