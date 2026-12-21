@@ -8,9 +8,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalWindowInfo
 import kotlin.math.roundToInt
 
 /**
@@ -23,10 +23,12 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun Modifier.consumeInsetsBelow(): Modifier {
-    val windowHeight = LocalWindowInfo.current.containerSize.height
     var below by remember { mutableIntStateOf(0) }
     return this
         .onGloballyPositioned { coordinates ->
+            // Height and position from the same layout pass: a composition-time window height
+            // can be stale after rotation and swallow the IME inset.
+            val windowHeight = coordinates.findRootCoordinates().size.height
             val bottom = coordinates.positionInWindow().y + coordinates.size.height
             below = (windowHeight - bottom.roundToInt()).coerceAtLeast(0)
         }
