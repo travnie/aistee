@@ -12,6 +12,7 @@
     <queries>
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.google.ai.edge.gallery" />
+        <package android:name="com.google.aiedge.gallery" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />

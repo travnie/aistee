@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,7 +56,10 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
     var status by remember { mutableStateOf(NanoAvailability.UNCHECKED) }
     var notice by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf<Long?>(null) }
-    var confirmGallery by remember { mutableStateOf(false) }
+    var galleryScanRevision by remember { mutableStateOf(0) }
+    var installedGalleries by remember { mutableStateOf(DeviceAiHandoff.installedGalleries(context)) }
+    var selectedGallery by remember { mutableStateOf(installedGalleries.singleOrNull()) }
+    var confirmGallery by remember { mutableStateOf<GalleryInstall?>(null) }
     var confirmDownload by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
 
@@ -88,8 +92,14 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 job?.cancel()
-                confirmGallery = false
+                confirmGallery = null
                 confirmDownload = false
+            }
+            if (event == Lifecycle.Event.ON_RESUME) {
+                galleryScanRevision++
+                installedGalleries = DeviceAiHandoff.installedGalleries(context)
+                selectedGallery = selectedGallery?.takeIf { it in installedGalleries }
+                    ?: installedGalleries.singleOrNull()
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -163,17 +173,34 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         HorizontalDivider()
         Text("AI Edge Gallery", style = MaterialTheme.typography.titleMedium)
         Text("Use the installed app's local models and agent skills. Review the prompt there before sending.")
+        if (installedGalleries.isEmpty()) {
+            Text("No supported Gallery package found. Install the APK or Google Play version.")
+        } else {
+            installedGalleries.forEach { install ->
+                FilterChip(
+                    selected = selectedGallery == install,
+                    onClick = { selectedGallery = install },
+                    enabled = !busy,
+                    label = { Text(install.label) },
+                )
+            }
+        }
+        val gallery = selectedGallery
+        val galleryPromptReady = remember(gallery, galleryScanRevision) {
+            gallery != null && DeviceAiHandoff.galleryPromptSupported(context, gallery)
+        }
+        if (gallery != null && !galleryPromptReady) Text("Update Gallery to 1.0.25 or newer to hand off a reviewed prompt.")
         Button(
-            onClick = { confirmGallery = true },
-            enabled = valid && !busy,
+            onClick = { confirmGallery = gallery },
+            enabled = valid && !busy && galleryPromptReady,
             modifier = Modifier.fillMaxWidth().testTag("device_ai_gallery_prompt"),
         ) { Text("Open prompt in Gallery") }
         OutlinedButton(
             onClick = {
-                notice = if (DeviceAiHandoff.openGalleryModels(context)) null
+                notice = if (gallery != null && DeviceAiHandoff.openGalleryModels(context, gallery)) null
                     else "Gallery unavailable. Install or update it from its releases."
             },
-            enabled = !busy,
+            enabled = !busy && gallery != null,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Open Gallery models") }
         TextButton(onClick = {
@@ -209,24 +236,24 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         notice?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 
-    if (confirmGallery) {
+    confirmGallery?.let { gallery ->
         AlertDialog(
-            onDismissRequest = { confirmGallery = false },
+            onDismissRequest = { confirmGallery = null },
             title = { Text("Open this prompt in AI Edge Gallery?") },
             text = {
                 Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-                    Text("Only the following text is handed to the installed Gallery app. No browser fallback.")
+                    Text("Only the following text is handed to Gallery (${gallery.label}). No browser fallback.")
                     Text(prompt, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmGallery = false
-                    notice = if (DeviceAiHandoff.openGalleryPrompt(context, prompt)) null
+                    confirmGallery = null
+                    notice = if (DeviceAiHandoff.openGalleryPrompt(context, gallery, prompt)) null
                         else "Gallery could not open this prompt. Install or update the app."
                 }) { Text("Open Gallery") }
             },
-            dismissButton = { TextButton(onClick = { confirmGallery = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmGallery = null }) { Text("Cancel") } },
         )
     }
 

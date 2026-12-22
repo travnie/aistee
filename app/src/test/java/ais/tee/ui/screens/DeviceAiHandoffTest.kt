@@ -21,11 +21,11 @@ class DeviceAiHandoffTest {
     @Test
     fun galleryPromptStaysPackageScopedAndEncoded() {
         val prompt = "hello & query=other # / 你好\n😀"
-        val intent = DeviceAiHandoff.galleryPromptIntent(prompt)
+        val intent = DeviceAiHandoff.galleryPromptIntent(GalleryInstall.APK, prompt)
         assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals(DeviceAiHandoff.GALLERY_PACKAGE, intent.`package`)
+        assertEquals("com.google.aiedge.gallery", intent.`package`)
         val data = requireNotNull(intent.data)
-        assertEquals(DeviceAiHandoff.GALLERY_PACKAGE, data.scheme)
+        assertEquals("com.google.ai.edge.gallery", data.scheme)
         assertEquals("llm_agent_chat", data.host)
         assertEquals(setOf("query"), data.queryParameterNames)
         assertEquals(prompt, data.getQueryParameter("query"))
@@ -35,10 +35,22 @@ class DeviceAiHandoffTest {
 
     @Test
     fun galleryModelManagerCarriesNoPrompt() {
-        val intent = DeviceAiHandoff.galleryModelsIntent()
-        assertEquals(DeviceAiHandoff.GALLERY_PACKAGE, intent.`package`)
+        val intent = DeviceAiHandoff.galleryModelsIntent(GalleryInstall.PLAY)
+        assertEquals("com.google.ai.edge.gallery", intent.`package`)
         assertEquals("global_model_manager", intent.data?.host)
         assertNull(intent.data?.query)
+    }
+
+    @Test
+    fun promptHandoffRequiresVerifiedGalleryVersion() {
+        assertFalse(DeviceAiHandoff.supportedGalleryPromptVersion(null))
+        assertFalse(DeviceAiHandoff.supportedGalleryPromptVersion("1.0.24"))
+        assertTrue(DeviceAiHandoff.supportedGalleryPromptVersion("1.0.25"))
+        assertTrue(DeviceAiHandoff.supportedGalleryPromptVersion("1.1.0"))
+        assertFalse(DeviceAiHandoff.supportedGalleryPromptVersion("unknown"))
+        val intent = DeviceAiHandoff.galleryPromptIntent(GalleryInstall.PLAY, "test")
+        assertEquals("com.google.ai.edge.gallery", intent.`package`)
+        assertEquals("com.google.ai.edge.gallery", intent.data?.scheme)
     }
 
     @Test
@@ -46,7 +58,7 @@ class DeviceAiHandoffTest {
         assertFalse(devicePromptAllowed(" "))
         assertTrue(devicePromptAllowed("x".repeat(DEVICE_PROMPT_MAX_CHARS)))
         assertFalse(devicePromptAllowed("x".repeat(DEVICE_PROMPT_MAX_CHARS + 1)))
-        assertThrows(IllegalArgumentException::class.java) { DeviceAiHandoff.galleryPromptIntent("") }
+        assertThrows(IllegalArgumentException::class.java) { DeviceAiHandoff.galleryPromptIntent(GalleryInstall.APK, "") }
     }
 
     @Test
