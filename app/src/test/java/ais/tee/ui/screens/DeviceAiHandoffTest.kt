@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Looper
 import ais.tee.data.engine.DEVICE_PROMPT_MAX_CHARS
 import ais.tee.data.engine.NANO_MAX_OUTPUT_TOKENS
 import ais.tee.data.engine.NanoAvailability
@@ -89,6 +90,19 @@ class DeviceAiHandoffTest {
         assertEquals(GalleryInstall.PLAY, chooseGalleryInstall(GalleryInstall.PLAY, both))
         assertEquals(GalleryInstall.APK, chooseGalleryInstall(GalleryInstall.PLAY, mapOf(GalleryInstall.APK to true)))
         assertNull(chooseGalleryInstall(GalleryInstall.APK, emptyMap()))
+    }
+
+    @Test
+    fun geminiLauncherLookupRunsOffMainAndFailsClosed() {
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun getPackageManager(): PackageManager {
+                assertNotSame(Looper.getMainLooper(), Looper.myLooper())
+                throw SecurityException("Package unavailable")
+            }
+        }
+        runBlocking {
+            assertFalse(DeviceAiHandoff.openGemini(context) { error("Unexpected launch") })
+        }
     }
 
     @Test

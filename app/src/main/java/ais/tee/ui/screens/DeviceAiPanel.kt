@@ -79,14 +79,14 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
     var downloadProgress by remember { mutableStateOf<Long?>(null) }
     var installedGalleries by remember { mutableStateOf<Map<GalleryInstall, Boolean>?>(null) }
     var selectedGallery by remember { mutableStateOf<GalleryInstall?>(null) }
-    var galleryLaunchJob by remember { mutableStateOf<Job?>(null) }
-    val galleryLaunching = galleryLaunchJob != null
+    var handoffJob by remember { mutableStateOf<Job?>(null) }
+    val handoffLaunching = handoffJob != null
     var confirmGallery by remember { mutableStateOf<GalleryInstall?>(null) }
     var confirmDownload by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
 
     fun runNano(action: suspend () -> Unit) {
-        if (job != null || galleryLaunchJob != null || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (job != null || handoffJob != null || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         nanoNotice = null
         downloadProgress = null
         scope.launchDeviceOperation(
@@ -118,11 +118,20 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         }
     }
 
+    fun runHandoff(action: suspend () -> Unit) {
+        if (job != null || handoffJob != null || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        scope.launchDeviceOperation(
+            onStarted = { handoffJob = it },
+            onFinished = { pending, _ -> if (handoffJob === pending) handoffJob = null },
+            action = action,
+        )
+    }
+
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 job?.cancel()
-                galleryLaunchJob?.cancel()
+                handoffJob?.cancel()
                 confirmGallery = null
                 confirmDownload = false
             }
@@ -131,7 +140,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         onDispose {
             owner.lifecycle.removeObserver(observer)
             job?.cancel()
-            galleryLaunchJob?.cancel()
+            handoffJob?.cancel()
         }
     }
 
@@ -144,7 +153,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         }
     }
 
-    val busy = job != null || galleryLaunching
+    val busy = job != null || handoffLaunching
     val valid = devicePromptAllowed(prompt)
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -261,8 +270,11 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         ) { Text("Copy prompt") }
         Button(
             onClick = {
-                notice = if (DeviceAiHandoff.openGemini(context)) null
-                    else "Gemini app unavailable. Use the website if preferred."
+                runHandoff {
+                    notice = if (DeviceAiHandoff.openGemini(context) {
+                            owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        }) null else "Gemini app unavailable. Use the website if preferred."
+                }
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
@@ -288,12 +300,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
                 TextButton(onClick = {
                     confirmGallery = null
                     val input = prompt
-                    scope.launchDeviceOperation(
-                        onStarted = { galleryLaunchJob = it },
-                        onFinished = { pending, _ ->
-                            if (galleryLaunchJob === pending) galleryLaunchJob = null
-                        },
-                    ) {
+                    runHandoff {
                         notice = if (DeviceAiHandoff.openGalleryPrompt(context, gallery, input) {
                                 owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                             }) null else "Gallery could not open this prompt. Install or update the app."

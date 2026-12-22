@@ -87,10 +87,15 @@ internal object DeviceAiHandoff {
         launch(context, galleryModelsIntent(install))
 
     // Public launcher only; no private Google activity or unsupported prompt extra.
-    fun openGemini(context: Context): Boolean = try {
-        context.packageManager.getLaunchIntentForPackage(GEMINI_PACKAGE)?.let { launch(context, it) } ?: false
-    } catch (_: SecurityException) {
-        false
+    suspend fun openGemini(context: Context, canLaunch: () -> Boolean): Boolean {
+        val intent = withContext(Dispatchers.IO) {
+            try {
+                context.packageManager.getLaunchIntentForPackage(GEMINI_PACKAGE)
+            } catch (_: SecurityException) {
+                null
+            }
+        } ?: return false
+        return canLaunch() && launch(context, intent)
     }
 
     private fun launch(context: Context, intent: Intent): Boolean = try {
