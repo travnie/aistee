@@ -161,8 +161,47 @@ class StudioPackageAdaptersTest {
         assertFailsWith<IllegalArgumentException> {
             StudioPackageAdapters.forHost(invalid, StudioPackageHost.CODEX)
         }
-        // The Claude namespace restriction is host-specific.
+        // The Claude namespace restriction is host-specific (not inherited by Grok Build).
+        assertTrue(".claude-plugin/plugin.json" in
+            StudioPackageAdapters.forHost(reserved, StudioPackageHost.GROK_BUILD).files)
         assertTrue(".codex-plugin/plugin.json" in
             StudioPackageAdapters.forHost(reserved, StudioPackageHost.CODEX).files)
+    }
+    @Test
+    fun nativeTargetsDeriveHostSpecificManifestsAndPreserveAttachments() {
+        val endpoint = "https://docs.example.org/mcp"
+        val path = "skills/helper/references/guide.md"
+        val portable = StudioPackageBuilder.createPlugin("helper-kit", "Helper", listOf(skill),
+            listOf(StudioMcpServer("docs", endpoint)),
+            StudioPackageMetadata(version = "2.0.0", displayName = "Helper Kit", author = "Team"),
+            mapOf(path to byteArrayOf(1, 2, -1)))
+        val hosts = listOf(
+            Triple(StudioPackageHost.ANTIGRAVITY, ".antigravity-plugin/plugin.json", "mcp_config.json"),
+            Triple(StudioPackageHost.CURSOR, ".cursor-plugin/plugin.json", "mcp.json"),
+            Triple(StudioPackageHost.GROK_BUILD, ".claude-plugin/plugin.json", ".mcp.json")
+        )
+        for ((host, manifestPath, configPath) in hosts) {
+            val derived = StudioPackageAdapters.forHost(portable, host)
+            val manifest = Json.parseToJsonElement(derived.files.getValue(manifestPath)).jsonObject
+            assertEquals("2.0.0", manifest.getValue("version").jsonPrimitive.content)
+            assertEquals("Team", manifest.getValue("author").jsonObject.getValue("name").jsonPrimitive.content)
+            val server = Json.parseToJsonElement(derived.files.getValue(configPath)).jsonObject
+                .getValue("mcpServers").jsonObject.getValue("docs").jsonObject
+            assertEquals(endpoint, server.getValue(
+                if (host == StudioPackageHost.ANTIGRAVITY) "serverUrl" else "url"
+            ).jsonPrimitive.content)
+            if (host == StudioPackageHost.GROK_BUILD) {
+                assertEquals("http", server.getValue("type").jsonPrimitive.content)
+                assertEquals(StudioPackageAdapters.forHost(portable, StudioPackageHost.CLAUDE_CODE).files,
+                    derived.files)
+            } else {
+                assertFalse("plugin.json" in derived.files)
+                assertFalse("type" in server)
+                assertEquals("Helper Kit", manifest.getValue("displayName").jsonPrimitive.content)
+            }
+            assertEquals(skill, derived.files.getValue("skills/helper/SKILL.md"))
+            assertTrue(portable.attachments.getValue(path).contentEquals(derived.attachments.getValue(path)))
+        }
+        assertEquals(setOf("plugin.json", "mcp.json", "skills/helper/SKILL.md"), portable.files.keys)
     }
 }

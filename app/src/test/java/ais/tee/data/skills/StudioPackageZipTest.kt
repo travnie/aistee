@@ -54,4 +54,32 @@ class StudioPackageZipTest {
             )
         }
     }
+    @Test
+    fun writesBinaryAttachmentsWithoutTextConversion() {
+        val source = AgentSkillDraftFactory.create("helper", "When asked", "# Instructions\nExplain.")
+        val path = "skills/helper/assets/data.bin"
+        val bytes = byteArrayOf(0, -1, 127, 32)
+        val draft = StudioPackageBuilder.createPlugin("sample", "Description", listOf(source),
+            attachments = mapOf(path to bytes))
+        val output = ByteArrayOutputStream()
+        StudioPackageZip.write(output, StudioPackageAdapters.forHost(draft, StudioPackageHost.CURSOR))
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(output.toByteArray())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes()
+            }
+        }
+        assertEquals(setOf(".cursor-plugin/plugin.json", "skills/helper/SKILL.md", path), entries.keys)
+        org.junit.Assert.assertArrayEquals(bytes, entries.getValue(path))
+    }
+
+    @Test
+    fun rejectsFileDirectoryConflicts() {
+        assertThrows(IllegalArgumentException::class.java) {
+            StudioPackageZip.write(ByteArrayOutputStream(), StudioPackageFiles("bad",
+                mapOf("plugin.json" to "{}", "assets/dir" to "bad"),
+                mapOf("assets/DIR/file" to byteArrayOf(1))))
+        }
+    }
 }

@@ -134,6 +134,7 @@ fun SkillsBrowserScreen(
                             } ?: throw IOException("Cannot open the selected export destination.")
                         }
                         pluginPackagePreview = null
+                        showSkillCreationDialog = false
                         viewModel.showSnackbar("Plugin ZIP exported. No plugin was installed.")
                     }
                 } catch (_: SecurityException) {
@@ -636,13 +637,13 @@ fun SkillsBrowserScreen(
         SkillCreationDialog(
             onDismiss = { showSkillCreationDialog = false },
             onPluginPreview = { preview ->
-                showSkillCreationDialog = false
                 pluginExportHost = StudioPackageHost.PORTABLE
                 pluginPackagePreview = preview
             },
             assistantRoute = if (studioState.isNativeConversationStoreReady) {
                 viewModel.skillAssistRoute()
             } else null,
+            localSkillStore = localSkillStore,
             onAssist = { route, field, name, description, instructions ->
                 viewModel.suggestSkillField(route, field, name, description, instructions)
             },
