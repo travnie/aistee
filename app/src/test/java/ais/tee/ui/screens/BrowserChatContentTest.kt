@@ -35,13 +35,20 @@ class BrowserChatContentTest {
     @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun expandedActionsAreReachable() = assertActionsReachable()
 
-    private fun assertActionsReachable(fontScale: Float = 1f) {
+    @Test
+    @Config(qualifiers = "w400dp-h320dp-xxhdpi")
+    fun notebookLmUsesSameBrowserActions() = assertActionsReachable(
+        fontScale = 1.5f,
+        service = WebAiService.NOTEBOOKLM,
+    )
+
+    private fun assertActionsReachable(fontScale: Float = 1f, service: WebAiService = WebAiService.AI_STUDIO) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
                 AisteeTheme {
                     BrowserChatContent(
-                        service = WebAiService.AI_STUDIO,
+                        service = service,
                         onOpenBrowser = {},
                         onShowDraftVault = {},
                         onShowPromptVault = {},

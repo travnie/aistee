@@ -48,6 +48,15 @@ enum class WebAiService(
         brandHexColor = 0xFF0EA5E9,
         browserOnly = true,
     ),
+    NOTEBOOKLM(
+        id = "google-notebooklm",
+        displayName = "NotebookLM",
+        shortName = "NotebookLM",
+        url = "https://notebooklm.google.com/",
+        description = "Google Gemini Notebook · source-based research · opens in browser",
+        brandHexColor = 0xFF0EA5E9,
+        browserOnly = true,
+    ),
     ANTIGRAVITY(
         id = "google-antigravity",
         displayName = "Google Antigravity",
@@ -154,6 +163,7 @@ enum class WebAiService(
             CHATGPT,
             GEMINI,
             AI_STUDIO,
+            NOTEBOOKLM,
             ANTIGRAVITY,
             DEEPSEEK,
             KIMI,

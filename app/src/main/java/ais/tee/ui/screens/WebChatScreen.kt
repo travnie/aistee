@@ -2007,7 +2007,11 @@ internal fun WebChatScreen(
                 ) {
                     Text(
                         text = if (selectedService.browserOnly) {
-                            "Copy the current Aistee profile and paste it into System instructions in ${selectedService.shortName}."
+                            if (selectedService == WebAiService.NOTEBOOKLM) {
+                                "Copy the current Aistee profile for manual use as a notebook prompt or note."
+                            } else {
+                                "Copy the current Aistee profile and paste it into System instructions in ${selectedService.shortName}."
+                            }
                         } else {
                             "Tap ${selectedService.shortName}'s composer, then apply the current Studio profile. Aistee only inserts into an empty focused editor."
                         },
@@ -2093,7 +2097,11 @@ internal fun BrowserChatContent(
             Text("Open ${service.displayName}")
         }
         Text(
-            "Write and save drafts here. Copy a prompt or your Studio instructions, then paste it in the browser.",
+            if (service == WebAiService.NOTEBOOKLM) {
+                "Write and save drafts here, then copy selected text into a notebook source, note or question. Notebook access stays in your browser."
+            } else {
+                "Write and save drafts here. Copy a prompt or your Studio instructions, then paste it in the browser."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
