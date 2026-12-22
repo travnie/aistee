@@ -26,11 +26,12 @@ const val STUDIO_ICON_PATH = "assets/icon.png"
 const val STUDIO_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024
 const val STUDIO_ATTACHMENTS_MAX_BYTES = 6 * 1024 * 1024
 const val STUDIO_ATTACHMENT_MAX_COUNT = 64
+const val STUDIO_PACKAGE_MAX_PATH_CHARS = 240
 
 /** Only explicit skill support files, package assets or standard root docs; never generated manifests or credential configuration. */
 fun studioAttachmentPathAllowed(path: String): Boolean {
     val parts = path.split('/')
-    if (path.length !in 1..240 || parts.size > 12 ||
+    if (path.length !in 1..STUDIO_PACKAGE_MAX_PATH_CHARS || parts.size > 12 ||
         parts.any { it.length !in 1..100 || it.startsWith('.') ||
             !it.all { ch -> ch.isLetterOrDigit() || ch in "._- " } ||
             it.endsWith('.') || it.endsWith(' ') }) return false
@@ -90,9 +91,9 @@ data class StudioMcpServer(val name: String, val url: String) {
  */
 object StudioPackageBuilder {
     private val packageName = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
-    internal const val MAX_SKILLS = 16
-    internal const val MAX_SKILL_CHARS = 128_000
-    internal const val MAX_TOTAL_CHARS = 512_000
+    const val MAX_SKILLS = 16
+    const val MAX_SKILL_CHARS = 128_000
+    const val MAX_TOTAL_CHARS = 512_000
     private const val MAX_MCP_SERVERS = 8
     private val mcpName = Regex("^[A-Za-z][A-Za-z0-9_-]{0,63}$")
     private val mcpUrl = Regex("^https://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?(/[^?#]*)?$")

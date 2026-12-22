@@ -103,6 +103,21 @@ class StudioPackageImportTest {
     }
 
     @Test
+    fun rejectsMissingOrInvalidMcpServerObjectAndIconWithSpecificErrors() {
+        val original = entries(draft)
+        for (config in listOf("{}", """{"mcpServers":null}""", """{"mcpServers":[]}""")) {
+            val error = assertFailsWith<StudioPackageImportException> {
+                StudioPackageImport.parse(original + ("mcp.json" to config.encodeToByteArray()))
+            }
+            assertEquals("MCP configuration must contain an mcpServers object.", error.message)
+        }
+        val iconError = assertFailsWith<StudioPackageImportException> {
+            StudioPackageImport.parse(original + (STUDIO_ICON_PATH to byteArrayOf(1, 2, 3)))
+        }
+        assertEquals("Plugin icon must be an intact square PNG, 128–2048 pixels.", iconError.message)
+    }
+
+    @Test
     fun importNeverDropsIncompatibleMetadataOrSecrets() {
         val native = StudioPackageAdapters.forHost(draft, StudioPackageHost.CURSOR)
         val text = native.files.getValue("mcp.json")

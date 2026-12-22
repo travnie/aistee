@@ -51,6 +51,7 @@ import ais.tee.data.skills.StudioPackageMetadata
 import ais.tee.data.skills.LocalSkillLibraryStore
 import ais.tee.data.skills.LocalSkillSummary
 import ais.tee.data.skills.STUDIO_ICON_PATH
+import ais.tee.data.skills.STUDIO_PACKAGE_MAX_PATH_CHARS
 import ais.tee.data.skills.STUDIO_ATTACHMENT_MAX_BYTES
 import ais.tee.data.skills.STUDIO_ATTACHMENTS_MAX_BYTES
 import ais.tee.data.skills.STUDIO_ATTACHMENT_MAX_COUNT
@@ -127,6 +128,7 @@ internal fun SkillCreationDialog(
     var pendingImport by remember { mutableStateOf<StudioImportedPackage?>(null) }
     var editingSkill by remember { mutableStateOf<String?>(null) }
     var editingSource by remember { mutableStateOf("") }
+    var editingConnector by remember { mutableStateOf<StudioMcpServer?>(null) }
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -140,8 +142,8 @@ internal fun SkillCreationDialog(
         require(parsed.isValid && manifest.instructions.isNotBlank()) { "Selected SKILL.md is invalid." }
         val draftCount = if (includeDraftSkill) 1 else 0
         val draftChars = if (includeDraftSkill) AgentSkillDraftFactory.create(name, description, instructions).length else 0
-        require(manifest.name !in pickedSkills && pickedSkills.size + draftCount < 16) { "Duplicate skill or skill limit reached." }
-        require(source.length <= 128_000 && pickedSkills.values.sumOf { it.source.length.toLong() } + source.length + draftChars <= 512_000) {
+        require(manifest.name !in pickedSkills && pickedSkills.size + draftCount < StudioPackageBuilder.MAX_SKILLS) { "Duplicate skill or skill limit reached." }
+        require(source.length <= StudioPackageBuilder.MAX_SKILL_CHARS && pickedSkills.values.sumOf { it.source.length.toLong() } + source.length + draftChars <= StudioPackageBuilder.MAX_TOTAL_CHARS) {
             "Selected skill sources exceed the package limit."
         }
         val attachments = files.filterKeys { it != "SKILL.md" }.mapKeys { "skills/${manifest.name}/${it.key}" }
@@ -177,6 +179,11 @@ internal fun SkillCreationDialog(
         pickedSkills = pickedSkills - skill
         attachedFiles = attachedFiles.filterKeys { !it.startsWith("skills/$skill/") }
     }
+    fun discardConnectorEdit() {
+        editingConnector = null
+        mcpAlias = ""
+        mcpEndpoint = ""
+    }
     fun applyImportedPlugin(imported: StudioImportedPackage) {
         pluginName = imported.name
         pluginDescription = imported.description
@@ -194,8 +201,7 @@ internal fun SkillCreationDialog(
         name = ""
         description = ""
         instructions = ""
-        mcpAlias = ""
-        mcpEndpoint = ""
+        discardConnectorEdit()
         supportSkill = null
         attachmentPath = "assets/"
         pendingPath = null
@@ -241,7 +247,7 @@ internal fun SkillCreationDialog(
             scope.launch {
                 try {
                     val source = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { readStudioDocument(it, 512_000) }
+                        context.contentResolver.openInputStream(uri)?.use { readStudioDocument(it, StudioPackageBuilder.MAX_SKILL_CHARS * 4) }
                             ?.decodeToString(throwOnInvalidSequence = true)
                             ?: error("Could not read selected skill.")
                     }
@@ -311,11 +317,11 @@ internal fun SkillCreationDialog(
     val missingInstructions = instructions.isBlank()
     val pluginDraft = remember(
         asPlugin, pluginName, name, description, source,
-        includeDraftSkill, mcpAlias, mcpEndpoint, connectors, pickedSkills, supportFiles,
+        includeDraftSkill, mcpAlias, mcpEndpoint, connectors, editingConnector, pickedSkills, supportFiles,
         pluginDescription, pluginVersion, pluginDisplayName, pluginAuthor, pluginLicense, pluginHomepage
     ) {
         if (!asPlugin) null else runCatching {
-            require(mcpAlias.isBlank() || mcpEndpoint.isNotBlank()) {
+            require((mcpAlias.isBlank() && editingConnector == null) || mcpEndpoint.isNotBlank()) {
                 "Enter an MCP URL for the configured server alias."
             }
             StudioPackageBuilder.createPlugin(
@@ -324,7 +330,7 @@ internal fun SkillCreationDialog(
                 description = pluginDescription.ifBlank { description },
                 skillSources = (if (includeDraftSkill) listOf(source) else emptyList()) +
                     pickedSkills.values.map { it.source },
-                mcpServers = connectors + (if (mcpEndpoint.isBlank()) emptyList()
+                mcpServers = connectors.filter { it != editingConnector } + (if (mcpEndpoint.isBlank()) emptyList()
                     else listOf(StudioMcpServer(
                         name = mcpAlias.ifBlank { "mcp" },
                         url = mcpEndpoint.trim()
@@ -417,7 +423,7 @@ internal fun SkillCreationDialog(
                     FilterChip(
                         selected = !asPlugin,
                         onClick = { asPlugin = false },
-                        enabled = pendingImport == null && editingSkill == null && !fileBusy,
+                        enabled = pendingImport == null && editingSkill == null && editingConnector == null && !fileBusy,
                         label = { Text("Standalone skill") },
                         modifier = Modifier.testTag("studio_standalone_mode")
                     )
@@ -430,19 +436,19 @@ internal fun SkillCreationDialog(
                 }
                 if (asPlugin) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = pluginSection == 0, onClick = { pluginSection = 0 }, enabled = pendingImport == null && editingSkill == null && !fileBusy, label = { Text("Details") })
-                        FilterChip(selected = pluginSection == 1, onClick = { pluginSection = 1 }, enabled = pendingImport == null && editingSkill == null && !fileBusy, label = { Text("Skills (${pickedSkills.size + (if (includeDraftSkill) 1 else 0)})") })
+                        FilterChip(selected = pluginSection == 0, onClick = { pluginSection = 0 }, enabled = pendingImport == null && editingSkill == null && editingConnector == null && !fileBusy, label = { Text("Details") })
+                        FilterChip(selected = pluginSection == 1, onClick = { pluginSection = 1 }, enabled = pendingImport == null && editingSkill == null && editingConnector == null && !fileBusy, label = { Text("Skills (${pickedSkills.size + (if (includeDraftSkill) 1 else 0)})") })
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = pluginSection == 2, onClick = { pluginSection = 2 }, enabled = pendingImport == null && editingSkill == null && !fileBusy, label = { Text("MCP (${connectors.size + (if (mcpEndpoint.isBlank()) 0 else 1)})") })
-                        FilterChip(selected = pluginSection == 3, onClick = { pluginSection = 3 }, enabled = pendingImport == null && editingSkill == null && !fileBusy, label = { Text("Files (${supportFiles.size})") })
+                        FilterChip(selected = pluginSection == 2, onClick = { pluginSection = 2 }, enabled = pendingImport == null && editingSkill == null && editingConnector == null && !fileBusy, label = { Text("MCP (${connectors.size + (if (editingConnector == null && mcpEndpoint.isNotBlank()) 1 else 0)})") })
+                        FilterChip(selected = pluginSection == 3, onClick = { pluginSection = 3 }, enabled = pendingImport == null && editingSkill == null && editingConnector == null && !fileBusy, label = { Text("Files (${supportFiles.size})") })
                     }
                     Text("Selected files and connectors stay in this editing session until export.",
                         style = MaterialTheme.typography.bodySmall)
                     if (pluginSection == 0) {
                     OutlinedButton(
                         onClick = { pluginPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
-                        enabled = !fileBusy && !assisting && pendingImport == null && editingSkill == null,
+                        enabled = !fileBusy && !assisting && pendingImport == null && editingSkill == null && editingConnector == null,
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_import")
                     ) { Text("Import plugin ZIP") }
                     pendingImport?.let { imported ->
@@ -526,7 +532,7 @@ internal fun SkillCreationDialog(
                     FilterChip(
                         selected = includeDraftSkill,
                         onClick = { includeDraftSkill = !includeDraftSkill },
-                        enabled = includeDraftSkill || pickedSkills.size < 16,
+                        enabled = includeDraftSkill || pickedSkills.size < StudioPackageBuilder.MAX_SKILLS,
                         label = { Text("Include drafted skill") },
                         modifier = Modifier.testTag("studio_plugin_include_skill")
                     )
@@ -557,7 +563,7 @@ internal fun SkillCreationDialog(
                                 }
                             },
                             enabled = !fileBusy && (skill.name in pickedSkills ||
-                                pickedSkills.size + (if (includeDraftSkill) 1 else 0) < 16),
+                                pickedSkills.size + (if (includeDraftSkill) 1 else 0) < StudioPackageBuilder.MAX_SKILLS),
                             label = { Text(skill.name) }
                         )
                     }
@@ -576,7 +582,7 @@ internal fun SkillCreationDialog(
                     editingSkill?.let { skill ->
                         OutlinedTextField(
                             value = editingSource,
-                            onValueChange = { editingSource = it.take(128_000) },
+                            onValueChange = { editingSource = it.take(StudioPackageBuilder.MAX_SKILL_CHARS) },
                             label = { Text("SKILL.md · $skill") },
                             supportingText = { Text("Edit frontmatter and instructions; keep the skill name to preserve support file paths.") },
                             minLines = 6,
@@ -589,7 +595,7 @@ internal fun SkillCreationDialog(
                             val total = pickedSkills.filterKeys { it != skill }.values.sumOf { it.source.length.toLong() } +
                                 editingSource.length + draftChars
                             val manifest = parsed.manifest
-                            if (!parsed.isValid || manifest == null || manifest.name != skill || manifest.instructions.isBlank() || total > 512_000) {
+                            if (!parsed.isValid || manifest == null || manifest.name != skill || manifest.instructions.isBlank() || total > StudioPackageBuilder.MAX_TOTAL_CHARS) {
                                 compositionError = "Keep the original skill name, valid frontmatter and instructions within the package size limit."
                             } else {
                                 pickedSkills[skill]?.let { existing ->
@@ -603,14 +609,14 @@ internal fun SkillCreationDialog(
                     }
                     OutlinedButton(
                         onClick = { skillPicker.launch(arrayOf("text/*", "application/octet-stream")) },
-                        enabled = !fileBusy && pickedSkills.size + (if (includeDraftSkill) 1 else 0) < 16,
+                        enabled = !fileBusy && pickedSkills.size + (if (includeDraftSkill) 1 else 0) < StudioPackageBuilder.MAX_SKILLS,
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_add_skill")
                     ) { Text("Include SKILL.md file") }
 
                     }
                     if (pluginSection == 2) {
                     OutlinedButton(
-                        enabled = !fileBusy,
+                        enabled = !fileBusy && editingConnector == null,
                         onClick = {
                             fileBusy = true
                             scope.launch {
@@ -630,7 +636,7 @@ internal fun SkillCreationDialog(
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_saved_connectors")
                     ) { Text("Choose saved MCP connector") }
                     savedConnectors.forEach { (label, endpoint) ->
-                        TextButton(onClick = {
+                        TextButton(enabled = editingConnector == null && !fileBusy, onClick = {
                             val alias = label.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-')
                             mcpAlias = (if (alias.firstOrNull()?.isLetter() == true) alias else "mcp-$alias").take(64)
                             mcpEndpoint = endpoint
@@ -642,9 +648,10 @@ internal fun SkillCreationDialog(
                         TextButton(onClick = {
                             mcpAlias = server.name
                             mcpEndpoint = server.url
-                            connectors = connectors - server
-                        }, enabled = !fileBusy && mcpAlias.isBlank() && mcpEndpoint.isBlank()) { Text("Edit connector") }
-                        TextButton(onClick = { connectors = connectors - server }, enabled = !fileBusy) { Text("Remove connector") }
+                            editingConnector = server
+                            compositionError = null
+                        }, enabled = !fileBusy && editingConnector == null && mcpAlias.isBlank() && mcpEndpoint.isBlank()) { Text("Edit connector") }
+                        TextButton(onClick = { connectors = connectors - server }, enabled = !fileBusy && editingConnector == null) { Text("Remove connector") }
                     }
                     OutlinedTextField(
                         value = mcpAlias,
@@ -664,13 +671,19 @@ internal fun SkillCreationDialog(
                     )
                     OutlinedButton(
                         onClick = {
-                            connectors = connectors + StudioMcpServer(mcpAlias.ifBlank { "mcp" }, mcpEndpoint.trim())
-                            mcpAlias = ""
-                            mcpEndpoint = ""
+                            val replacement = StudioMcpServer(mcpAlias.ifBlank { "mcp" }, mcpEndpoint.trim())
+                            val original = editingConnector
+                            connectors = if (original == null) connectors + replacement
+                                else connectors.map { if (it == original) replacement else it }
+                            discardConnectorEdit()
+                            compositionError = null
                         },
-                        enabled = mcpEndpoint.isNotBlank() && connectors.size < 8,
+                        enabled = !fileBusy && mcpEndpoint.isNotBlank() && (editingConnector != null || connectors.size < 8),
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_add_connector")
-                    ) { Text("Add connector") }
+                    ) { Text(if (editingConnector == null) "Add connector" else "Apply connector edits") }
+                    if (editingConnector != null) {
+                        TextButton(onClick = { discardConnectorEdit(); compositionError = null }) { Text("Discard connector edits") }
+                    }
                     Text(
                         "Only endpoints are exported, never stored OAuth grants. Check URLs for embedded secrets.",
                         style = MaterialTheme.typography.bodySmall
@@ -702,7 +715,7 @@ internal fun SkillCreationDialog(
                     }
                     OutlinedTextField(
                         value = attachmentPath,
-                        onValueChange = { attachmentPath = it.take(240) },
+                        onValueChange = { attachmentPath = it.take(STUDIO_PACKAGE_MAX_PATH_CHARS) },
                         label = { Text("Destination folder or file path") },
                         supportingText = { Text("A folder ending in / keeps the filename; package docs can use README.md, LICENSE, NOTICE or CHANGELOG.md.") },
                         modifier = Modifier.fillMaxWidth()
@@ -856,7 +869,7 @@ internal fun SkillCreationDialog(
                     if (asPlugin) pluginDraft?.getOrNull()?.let(onPluginPreview)
                     else onPreview(source)
                 },
-                enabled = ready && !fileBusy && !assisting && pendingImport == null && editingSkill == null,
+                enabled = ready && !fileBusy && !assisting && pendingImport == null && editingSkill == null && editingConnector == null,
                 modifier = Modifier.testTag("skill_creation_preview")
             ) { Text(if (asPlugin) "Preview plugin files" else "Preview SKILL.md") }
         },

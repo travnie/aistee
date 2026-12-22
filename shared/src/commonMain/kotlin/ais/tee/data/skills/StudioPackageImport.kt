@@ -40,6 +40,8 @@ object StudioPackageImport {
     private fun parseChecked(entries: Map<String, ByteArray>): StudioImportedPackage {
         expect(entries.size in 1..128 && entries.values.sumOf { it.size.toLong() } <= 8_388_608L,
             "Plugin archive exceeds the file or size limit.")
+        expect(entries.keys.all { it.length in 1..STUDIO_PACKAGE_MAX_PATH_CHARS },
+            "Plugin package path exceeds the $STUDIO_PACKAGE_MAX_PATH_CHARS-character limit.")
         val hasPortable = StudioPackageAdapters.manifestPath(StudioPackageHost.PORTABLE) in entries
         val nativeHosts = StudioPackageHost.entries.filter {
             it != StudioPackageHost.PORTABLE && it != StudioPackageHost.GROK_BUILD &&
@@ -72,7 +74,11 @@ object StudioPackageImport {
             homepage = manifest.optionalString("homepage")
         )
         val config = StudioPackageAdapters.mcpPath(primary)?.let { path ->
-            entries[path]?.let(::readObject)
+            entries[path]?.let { bytes ->
+                readObject(bytes).also {
+                    expect(it["mcpServers"] is JsonObject, "MCP configuration must contain an mcpServers object.")
+                }
+            }
         } ?: if (primary == StudioPackageHost.GEMINI_CLI) manifest else null
         val servers = config?.get("mcpServers")?.jsonObject?.map { (alias, value) ->
             StudioMcpServer(alias, value.jsonObject.requiredString(StudioPackageAdapters.endpointKey(primary)))
@@ -111,6 +117,9 @@ object StudioPackageImport {
                 else -> throw StudioPackageImportException(
                     "Unsupported package file. Studio can import skills, references, scripts, assets and package documentation; no hooks or other executable configuration.")
             }
+        }
+        attachments[STUDIO_ICON_PATH]?.let { bytes ->
+            expect(studioIconStructureValid(bytes), "Plugin icon must be an intact square PNG, 128–2048 pixels.")
         }
         val canonical = StudioPackageBuilder.createPlugin(name, description, skills.values.toList(),
             servers, metadata, attachments)

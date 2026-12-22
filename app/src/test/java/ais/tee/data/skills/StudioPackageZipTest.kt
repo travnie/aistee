@@ -122,6 +122,22 @@ class StudioPackageZipTest {
         }
     }
 
+    @Test
+    fun enforcesRelativePathLimitAfterUnwrapping() {
+        val source = AgentSkillDraftFactory.create("helper", "When asked", "# Instructions\nExplain.")
+        val draft = StudioPackageBuilder.createPlugin("sample", "Description", listOf(source))
+        val files = draft.files.mapValues { it.value.encodeToByteArray() }
+        val path = "assets/" + "a".repeat(100) + "/" + "b".repeat(100) + "/" + "c".repeat(31)
+        assertEquals(STUDIO_PACKAGE_MAX_PATH_CHARS, path.length)
+        val wrapped = (files + (path to byteArrayOf(1))).mapKeys { "sample-main/" + it.key }
+        assertEquals(1, StudioPackageZip.read(ByteArrayInputStream(archive(wrapped))).attachments.getValue(path).size)
+        val oversized = (files + ((path + "d") to byteArrayOf(1))).mapKeys { "sample-main/" + it.key }
+        val error = assertThrows(StudioPackageImportException::class.java) {
+            StudioPackageZip.read(ByteArrayInputStream(archive(oversized)))
+        }
+        assertEquals("Plugin package path exceeds the $STUDIO_PACKAGE_MAX_PATH_CHARS-character limit.", error.message)
+    }
+
     private fun archive(files: Map<String, ByteArray>): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->

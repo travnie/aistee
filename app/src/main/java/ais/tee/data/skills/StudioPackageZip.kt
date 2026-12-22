@@ -15,7 +15,7 @@ internal object StudioPackageZip {
         require(draft.paths.size in 2..128 && draft.paths.size == draft.files.size + draft.attachments.size) { "Invalid Studio package file count." }
         val paths = draft.paths
         require(paths.all { path ->
-            path.isNotBlank() && path.length <= 240 && !path.startsWith('/') &&
+            path.isNotBlank() && path.length <= STUDIO_PACKAGE_MAX_PATH_CHARS && !path.startsWith('/') &&
                 !path.contains('\\') && !path.contains(':') &&
                 path.split('/').all { it.isNotBlank() && it != "." && it != ".." }
         }) { "Invalid Studio package path." }
