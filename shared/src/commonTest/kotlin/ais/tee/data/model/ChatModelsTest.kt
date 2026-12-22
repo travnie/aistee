@@ -38,6 +38,7 @@ class ChatModelsTest {
                 WebAiService.CHATGPT,
                 WebAiService.GEMINI,
                 WebAiService.AI_STUDIO,
+                WebAiService.NOTEBOOKLM,
                 WebAiService.ANTIGRAVITY,
                 WebAiService.DEEPSEEK,
                 WebAiService.KIMI,
@@ -92,6 +93,19 @@ class ChatModelsTest {
         assertEquals(service, WebAiService.fromId(service.id))
         assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "AI Studio").all)
         assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
+    }
+
+    @Test
+    fun notebookLmUsesBrowserOwnedSessionAndLocalDraftTools() {
+        val service = WebAiService.NOTEBOOKLM
+        assertTrue(service.browserOnly)
+        assertEquals("https://notebook.google.com/", service.url)
+        assertEquals(service, WebAiService.fromId("google-notebooklm"))
+        assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "Gemini Notebook").all)
+        assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "NotebookLM").all)
+        assertEquals(listOf(service), webChatSections(setOf(service)).favorites)
+        assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
+        assertFalse(service in webChatSections(WebProviderLayout(hidden = setOf(service))).all)
     }
 
     @Test
