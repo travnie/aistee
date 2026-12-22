@@ -90,9 +90,9 @@ data class StudioMcpServer(val name: String, val url: String) {
  */
 object StudioPackageBuilder {
     private val packageName = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
-    private const val MAX_SKILLS = 16
-    private const val MAX_SKILL_CHARS = 128_000
-    private const val MAX_TOTAL_CHARS = 512_000
+    internal const val MAX_SKILLS = 16
+    internal const val MAX_SKILL_CHARS = 128_000
+    internal const val MAX_TOTAL_CHARS = 512_000
     private const val MAX_MCP_SERVERS = 8
     private val mcpName = Regex("^[A-Za-z][A-Za-z0-9_-]{0,63}$")
     private val mcpUrl = Regex("^https://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?(/[^?#]*)?$")

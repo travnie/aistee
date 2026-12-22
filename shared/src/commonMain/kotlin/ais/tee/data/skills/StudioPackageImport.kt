@@ -78,6 +78,7 @@ object StudioPackageImport {
             StudioMcpServer(alias, value.jsonObject.requiredString(StudioPackageAdapters.endpointKey(primary)))
         }.orEmpty()
         val skills = linkedMapOf<String, String>()
+        var skillChars = 0
         val attachments = linkedMapOf<String, ByteArray>()
         val skillPath = Regex("^skills/([a-z0-9]+(?:-[a-z0-9]+)*)/SKILL\\.md$")
         val configPaths = buildSet {
@@ -93,7 +94,14 @@ object StudioPackageImport {
             when {
                 path in configPaths -> Unit
                 skill != null -> {
+                    expect(skills.size < StudioPackageBuilder.MAX_SKILLS &&
+                        bytes.size <= StudioPackageBuilder.MAX_SKILL_CHARS * 4,
+                        "Plugin contains too many or oversized skills.")
                     val source = bytes.decodeToString(throwOnInvalidSequence = true)
+                    skillChars += source.length
+                    expect(source.length <= StudioPackageBuilder.MAX_SKILL_CHARS &&
+                        skillChars <= StudioPackageBuilder.MAX_TOTAL_CHARS,
+                        "Plugin skill content exceeds the editing limit.")
                     val parsed = AgentSkillManifestParser.parse(source)
                     expect(parsed.isValid && parsed.manifest?.name == skill.groupValues[1],
                         "A skill folder does not match its SKILL.md name.")
