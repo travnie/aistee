@@ -37,6 +37,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ais.tee.data.engine.DEVICE_PROMPT_MAX_CHARS
 import ais.tee.data.engine.NanoAvailability
+import ais.tee.data.engine.NanoDownloadFailed
 import ais.tee.data.engine.NanoInputTooLarge
 import ais.tee.data.engine.OnDeviceNano
 import ais.tee.data.engine.devicePromptAllowed
@@ -58,6 +59,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
     var result by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf(NanoAvailability.UNCHECKED) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var nanoNotice by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf<Long?>(null) }
     var installedGalleries by remember { mutableStateOf<Map<GalleryInstall, Boolean>?>(null) }
     var selectedGallery by remember { mutableStateOf<GalleryInstall?>(null) }
@@ -69,20 +71,23 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
 
     fun runNano(action: suspend () -> Unit) {
         if (job != null || galleryLaunching || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        notice = null
+        nanoNotice = null
         downloadProgress = null
         val pending = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 action()
             } catch (cancelled: CancellationException) {
                 status = NanoAvailability.UNCHECKED
-                notice = "Operation stopped. Check model status before retrying."
+                nanoNotice = "Operation stopped. Check model status before retrying."
                 throw cancelled
             } catch (_: NanoInputTooLarge) {
-                notice = "Input is too large for this device model. Shorten it and retry."
+                nanoNotice = "Input is too large for this device model. Shorten it and retry."
+            } catch (_: NanoDownloadFailed) {
+                status = NanoAvailability.UNCHECKED
+                nanoNotice = "Model download failed. Check your connection and model status before retrying."
             } catch (_: Exception) {
                 status = NanoAvailability.UNCHECKED
-                notice = "Gemini Nano could not complete the request. Check model status and retry."
+                nanoNotice = "Gemini Nano could not complete the request. Check model status and retry."
             } finally {
                 downloadProgress = null
                 job = null
@@ -113,7 +118,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val installs = DeviceAiHandoff.installedGalleries(context.applicationContext)
             installedGalleries = installs
-            selectedGallery = selectedGallery?.takeIf(installs::containsKey) ?: installs.keys.singleOrNull()
+            selectedGallery = chooseGalleryInstall(selectedGallery, installs)
             awaitCancellation()
         }
     }
@@ -141,6 +146,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         Text("Local draft generation via Android AICore. No API key or cloud fallback.")
         Text(status.label, style = MaterialTheme.typography.bodyMedium)
         downloadProgress?.let { Text("Downloaded ${it / (1024 * 1024)} MiB") }
+        nanoNotice?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
         OutlinedButton(
             onClick = { runNano { status = OnDeviceNano.check() } },
@@ -171,7 +177,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
             SelectionContainer { Text(output) }
             OutlinedButton(
                 onClick = {
-                    notice = if (copyPlainTextToClipboard(context, "Local draft", output, sensitive = true)) {
+                    nanoNotice = if (copyPlainTextToClipboard(context, "Local draft", output, sensitive = true)) {
                         "Local draft copied."
                     } else "Could not copy draft."
                 },
@@ -188,6 +194,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         } else if (installs.isEmpty()) {
             Text("No supported Gallery package found. Install the APK or Google Play version.")
         } else {
+            if (installs.size > 1 && selectedGallery == null) Text("Choose which Gallery installation to use.")
             installs.keys.forEach { install ->
                 FilterChip(
                     selected = selectedGallery == install,
@@ -292,7 +299,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
                             }
                         }
                         downloadProgress = null
-                        notice = null
+                        nanoNotice = null
                     }
                 }) { Text("Download") }
             },

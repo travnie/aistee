@@ -6,6 +6,7 @@ import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
@@ -35,6 +36,7 @@ internal fun nanoAvailability(status: Int): NanoAvailability = when (status) {
 }
 
 internal class NanoInputTooLarge : Exception()
+internal class NanoDownloadFailed(cause: Throwable? = null) : Exception(cause)
 
 /** Foreground, one-shot local drafting. No provider account, network client or cloud fallback. */
 internal object OnDeviceNano {
@@ -53,13 +55,21 @@ internal object OnDeviceNano {
 
     suspend fun download(onProgress: suspend (Long) -> Unit): NanoAvailability = withClient { client ->
         if (client.checkStatus() == FeatureStatus.DOWNLOADABLE) {
-            client.download().collect { event ->
-                when (event) {
-                    is DownloadStatus.DownloadProgress -> onProgress(event.totalBytesDownloaded)
-                    is DownloadStatus.DownloadStarted -> onProgress(0)
-                    is DownloadStatus.DownloadFailed -> error("Model download failed")
-                    DownloadStatus.DownloadCompleted -> Unit
+            try {
+                client.download().collect { event ->
+                    when (event) {
+                        is DownloadStatus.DownloadProgress -> onProgress(event.totalBytesDownloaded)
+                        is DownloadStatus.DownloadStarted -> onProgress(0)
+                        is DownloadStatus.DownloadFailed -> throw NanoDownloadFailed()
+                        DownloadStatus.DownloadCompleted -> Unit
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: NanoDownloadFailed) {
+                throw failure
+            } catch (failure: Exception) {
+                throw NanoDownloadFailed(failure)
             }
         }
         nanoAvailability(client.checkStatus())

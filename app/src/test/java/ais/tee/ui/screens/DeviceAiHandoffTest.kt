@@ -1,7 +1,9 @@
 package ais.tee.ui.screens
 
 import android.app.Application
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import ais.tee.data.engine.DEVICE_PROMPT_MAX_CHARS
 import ais.tee.data.engine.NANO_MAX_OUTPUT_TOKENS
 import ais.tee.data.engine.NanoAvailability
@@ -9,10 +11,12 @@ import ais.tee.data.engine.devicePromptAllowed
 import ais.tee.data.engine.nanoAvailability
 import ais.tee.data.engine.nanoInputFits
 import com.google.mlkit.genai.common.FeatureStatus
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -59,6 +63,29 @@ class DeviceAiHandoffTest {
         assertTrue(devicePromptAllowed("x".repeat(DEVICE_PROMPT_MAX_CHARS)))
         assertFalse(devicePromptAllowed("x".repeat(DEVICE_PROMPT_MAX_CHARS + 1)))
         assertThrows(IllegalArgumentException::class.java) { DeviceAiHandoff.galleryPromptIntent(GalleryInstall.APK, "") }
+    }
+
+    @Test
+    fun invalidGalleryPromptIsRejectedBeforePackageLookup() {
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun getPackageManager(): PackageManager = error("Unexpected package lookup")
+        }
+        runBlocking {
+            for (prompt in listOf("", " ", "x".repeat(DEVICE_PROMPT_MAX_CHARS + 1))) {
+                assertFalse(DeviceAiHandoff.openGalleryPrompt(context, GalleryInstall.APK, prompt) {
+                    error("Unexpected launch")
+                })
+            }
+        }
+    }
+
+    @Test
+    fun gallerySelectionRequiresExplicitChoiceBetweenInstallations() {
+        val both = mapOf(GalleryInstall.APK to true, GalleryInstall.PLAY to false)
+        assertNull(chooseGalleryInstall(null, both))
+        assertEquals(GalleryInstall.PLAY, chooseGalleryInstall(GalleryInstall.PLAY, both))
+        assertEquals(GalleryInstall.APK, chooseGalleryInstall(GalleryInstall.PLAY, mapOf(GalleryInstall.APK to true)))
+        assertNull(chooseGalleryInstall(GalleryInstall.APK, emptyMap()))
     }
 
     @Test

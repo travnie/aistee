@@ -14,6 +14,11 @@ internal enum class GalleryInstall(val packageName: String, val label: String) {
     PLAY("com.google.ai.edge.gallery", "Google Play"),
 }
 
+internal fun chooseGalleryInstall(
+    selected: GalleryInstall?,
+    installs: Map<GalleryInstall, Boolean>,
+): GalleryInstall? = selected?.takeIf(installs::containsKey) ?: installs.keys.singleOrNull()
+
 internal object DeviceAiHandoff {
     const val GALLERY_SCHEME = "com.google.ai.edge.gallery"
     const val GEMINI_PACKAGE = "com.google.android.apps.bard"
@@ -70,6 +75,7 @@ internal object DeviceAiHandoff {
         prompt: String,
         canLaunch: () -> Boolean,
     ): Boolean {
+        if (!devicePromptAllowed(prompt)) return false
         val supported = withContext(Dispatchers.IO) {
             supportedGalleryPromptVersion(installedVersion(context, install.packageName))
         }
