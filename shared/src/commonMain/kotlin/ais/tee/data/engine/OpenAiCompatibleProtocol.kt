@@ -111,7 +111,11 @@ object OpenAiCompatibleProtocol {
         messages: JsonArray,
         stream: Boolean,
         reasoningEffort: String? = null,
+        toolDefinitions: JsonArray = JsonArray(emptyList()),
     ): JsonObject = buildJsonObject {
+        require(toolDefinitions.isEmpty() || provider == AiProvider.DEEPSEEK) {
+            "Client tool definitions are only verified for DeepSeek chat completions"
+        }
         if (provider == AiProvider.DEEPSEEK) {
             put("model", deepSeekCanonicalModel(model))
             val effort = if (reasoningEffort != null) reasoningEffort else deepSeekLegacyAliases[model]
@@ -129,6 +133,7 @@ object OpenAiCompatibleProtocol {
         }
         put("messages", messages)
         if (stream) put("stream", true)
+        if (toolDefinitions.isNotEmpty()) put("tools", toolDefinitions)
         if (provider == AiProvider.OPENROUTER) {
             putJsonObject("usage") {
                 put("include", true)

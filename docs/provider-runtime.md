@@ -90,6 +90,10 @@ Current canonical model ids are `deepseek-flash` and `deepseek-v4-pro`. Saved `d
 
 `deepSeekReasoningEffort` is nullable per conversation. Null omits `reasoning_effort` and preserves the provider default (`high`); explicit values are restricted to `none`/`low`/`high`/`max` and models in the maintained DeepSeek capability set. Foreground sends snapshot the effort with the rest of the route, so changing the picker before dispatch fails the route check instead of mutating the request; an already dispatched HTTP call retains its original value. Offline queues and Direct Reply read the same persisted conversation field. Buffered and streaming payloads share `OpenAiCompatibleProtocol`, and other providers never receive the field.
 
+Direct DeepSeek chat completions has a service-level function-calling foundation for explicit synthetic tool definitions and executors. Buffered and SSE rounds use `tools`, `message.tool_calls` and `role=tool` messages with matching `tool_call_id`; indexed stream fragments are joined before validation. `reasoning_content` is replayed only inside the current DeepSeek/model turn and is never rendered, exported, logged or persisted as replay state.
+
+The normal `NativeChatSendRuntime` keeps DeepSeek tools off by default. `enableDeepSeekToolCalling` is an internal single-direct-send opt-in for synthetic-tool verification and the later read-only DeepCode slice; this foundation enables no production Bench, skill, MCP, shell or Library-writing tools. Tool turns never use persona simulation. Shared round/call/result bounds apply, inconsistent terminal responses fail before execution, and a missing usage report makes aggregate usage unknown.
+
 ### Gateways
 
 OpenRouter and other OpenAI-compatible gateways may return the model actually used. Aistee captures that response metadata when present and falls back to the requested model/route otherwise, so aliases such as `openrouter/free` can show the actual responder. Vercel AI Gateway uses the same transport path and refreshes its `/v1/models` catalog, retaining text-capable language models ordered by listed input/output token price; Vercel account and API-key budgets remain the authoritative spend controls.
@@ -225,6 +229,7 @@ remain out of scope until an official third-party contract is available.
 - [x] Make gateway model-catalog refresh cancellable through the same OkHttp coroutine bridge used by generation.
 - [x] Add a provider capability model for transport, instruction placement, response metadata and state strategy; extend it as reasoning controls land.
 - [x] Add a provider-neutral client-tool contract with bounded execution loops for Gemini GenerateContent, OpenAI Responses and Anthropic Messages; keep OpenAI-compatible gateways disabled until their routed-model tool guarantees are explicit.
+- [x] Add a DeepSeek chat-completions function-calling protocol foundation with synthetic tools, buffered/SSE tests and explicit runtime opt-in; production DeepSeek tools and compatible gateways remain disabled.
 - [x] Preserve Gemini thought signatures in stateless `generateContent` by replaying full model `Content` chunks unchanged.
 - [x] Preserve OpenAI stateless reasoning items with `reasoning.encrypted_content` while keeping `store=false`.
 - [x] Add Claude thinking/effort only through model-aware capabilities; preserve opaque thinking blocks when enabled.
@@ -241,6 +246,8 @@ remain out of scope until an official third-party contract is available.
 - OpenAI Responses API: https://developers.openai.com/api/reference/resources/responses/methods/create
 - OpenAI Background mode: https://developers.openai.com/api/docs/guides/background
 - Anthropic Message Batches: https://platform.claude.com/docs/en/build-with-claude/batch-processing
+- DeepSeek function calling: https://api-docs.deepseek.com/guides/tool_calls
+- DeepSeek thinking mode and tool calls: https://api-docs.deepseek.com/guides/thinking_mode
 - OpenAI model guidance: https://developers.openai.com/api/docs/guides/latest-model
 - OpenAI Sign in with ChatGPT: https://developers.openai.com/siwc
 - OpenAI Sign in with ChatGPT OSS registration/sign-in: https://developers.openai.com/siwc/token-sharing-open-source/sign-in

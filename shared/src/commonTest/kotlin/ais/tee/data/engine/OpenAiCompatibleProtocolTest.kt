@@ -169,6 +169,31 @@ class OpenAiCompatibleProtocolTest {
     }
 
     @Test
+    fun deepSeekToolDefinitionsStayProviderScoped() {
+        val messages = buildJsonArray { }
+        val tools = buildJsonArray {
+            add(buildJsonObject { put("type", "function") })
+        }
+        val deepSeek = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.DEEPSEEK,
+            "deepseek-v4-pro",
+            messages,
+            stream = false,
+            toolDefinitions = tools,
+        )
+        assertEquals(tools, deepSeek.getValue("tools"))
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            OpenAiCompatibleProtocol.buildRequestPayload(
+                AiProvider.KIMI,
+                "kimi-k2.6",
+                messages,
+                stream = false,
+                toolDefinitions = tools,
+            )
+        }
+    }
+
+    @Test
     fun decodesCompatibleStreamingMetadata() {
         val event = buildJsonObject {
             put("model", "anthropic/claude-sonnet-5")

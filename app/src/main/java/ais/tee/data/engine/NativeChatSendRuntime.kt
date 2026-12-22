@@ -55,6 +55,7 @@ internal data class NativeChatSendRequest(
     val conversationHistory: List<ModelChatMessage>,
     val allowSingleProviderSimulationFallback: Boolean,
     val tools: List<NativeToolDefinition> = emptyList(),
+    val enableDeepSeekToolCalling: Boolean = false,
     val executeTool: (suspend (NativeToolCall) -> NativeToolExecution)? = null,
     /** Chat's ChatGPT plan binding; ChatGPT then runs only on that plan, never on the API key. */
     val chatGptPlanClientId: String? = null,
@@ -93,6 +94,10 @@ internal data class NativeChatSendRequest(
         require(tools.map { it.name }.distinct().size == tools.size) {
             "Native tool names must be unique"
         }
+        require(!enableDeepSeekToolCalling || (
+            targetProvider == AiProvider.DEEPSEEK && providersToRun == listOf(AiProvider.DEEPSEEK) &&
+                tools.isNotEmpty()
+            )) { "DeepSeek tool calling requires a single direct send with explicit tools" }
     }
 }
 
@@ -167,6 +172,8 @@ internal suspend fun executeNativeChatSend(
             ClientToolCallingStrategy.GEMINI_FUNCTIONS,
             ClientToolCallingStrategy.OPENAI_RESPONSES_FUNCTIONS,
             ClientToolCallingStrategy.ANTHROPIC_CLIENT_TOOLS -> request.tools
+            ClientToolCallingStrategy.DEEPSEEK_CHAT_COMPLETIONS_FUNCTIONS ->
+                request.tools.takeIf { request.enableDeepSeekToolCalling }.orEmpty()
             ClientToolCallingStrategy.NONE,
             ClientToolCallingStrategy.PER_PROVIDER -> emptyList()
         }

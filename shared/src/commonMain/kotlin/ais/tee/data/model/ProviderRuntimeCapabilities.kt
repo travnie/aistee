@@ -189,6 +189,7 @@ enum class ClientToolCallingStrategy {
     GEMINI_FUNCTIONS,
     OPENAI_RESPONSES_FUNCTIONS,
     ANTHROPIC_CLIENT_TOOLS,
+    DEEPSEEK_CHAT_COMPLETIONS_FUNCTIONS,
 }
 
 fun AiProvider.reasoningControlStrategy(): ReasoningControlStrategy = when (this) {
@@ -291,7 +292,14 @@ fun AiProvider.runtimeCapabilities(): ProviderRuntimeCapabilities = when (this) 
         streamsText = true,
         reportsResolvedModel = false
     )
-    AiProvider.DEEPSEEK,
+    AiProvider.DEEPSEEK -> ProviderRuntimeCapabilities(
+        transport = NativeChatTransport.OPENAI_COMPATIBLE_CHAT_COMPLETIONS,
+        systemInstructionPlacement = SystemInstructionPlacement.SYSTEM_MESSAGE,
+        conversationStateStrategy = ConversationStateStrategy.BOUNDED_PROVIDER_TEXT_REPLAY,
+        clientToolCallingStrategy = ClientToolCallingStrategy.DEEPSEEK_CHAT_COMPLETIONS_FUNCTIONS,
+        streamsText = true,
+        reportsResolvedModel = true
+    )
     AiProvider.KIMI,
     AiProvider.MISTRAL,
     AiProvider.OPENROUTER,

@@ -88,6 +88,10 @@ class ProviderRuntimeCapabilitiesTest {
             AiProvider.CLAUDE.runtimeCapabilities().clientToolCallingStrategy
         )
         assertEquals(
+            ClientToolCallingStrategy.DEEPSEEK_CHAT_COMPLETIONS_FUNCTIONS,
+            AiProvider.DEEPSEEK.runtimeCapabilities().clientToolCallingStrategy
+        )
+        assertEquals(
             ClientToolCallingStrategy.PER_PROVIDER,
             AiProvider.ALL.runtimeCapabilities().clientToolCallingStrategy
         )
@@ -112,7 +116,14 @@ class ProviderRuntimeCapabilitiesTest {
             assertEquals(SystemInstructionPlacement.SYSTEM_MESSAGE, capabilities.systemInstructionPlacement)
             assertTrue(capabilities.streamsText)
             assertTrue(capabilities.reportsResolvedModel)
-            assertEquals(ClientToolCallingStrategy.NONE, capabilities.clientToolCallingStrategy)
+            assertEquals(
+                if (provider == AiProvider.DEEPSEEK) {
+                    ClientToolCallingStrategy.DEEPSEEK_CHAT_COMPLETIONS_FUNCTIONS
+                } else {
+                    ClientToolCallingStrategy.NONE
+                },
+                capabilities.clientToolCallingStrategy,
+            )
         }
     }
 
