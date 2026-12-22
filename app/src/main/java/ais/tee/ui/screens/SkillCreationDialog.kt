@@ -116,7 +116,8 @@ internal fun SkillCreationDialog(
     var savedConnectors by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     var attachmentPath by rememberSaveable { mutableStateOf("assets/") }
     var supportSkill by remember { mutableStateOf<String?>(null) }
-    var pendingPath by remember { mutableStateOf<String?>(null) }
+    // Only the pending destination survives recreation; selected document bytes remain session-local.
+    var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
     var fileBusy by remember { mutableStateOf(false) }
     var compositionError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
