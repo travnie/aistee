@@ -99,8 +99,9 @@ class ChatModelsTest {
     fun notebookLmUsesBrowserOwnedSessionAndLocalDraftTools() {
         val service = WebAiService.NOTEBOOKLM
         assertTrue(service.browserOnly)
-        assertEquals("https://notebooklm.google.com/", service.url)
+        assertEquals("https://notebook.google.com/", service.url)
         assertEquals(service, WebAiService.fromId("google-notebooklm"))
+        assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "Gemini Notebook").all)
         assertEquals(listOf(service), filterWebChatSections(webChatSections(emptySet()), "NotebookLM").all)
         assertEquals(listOf(service), webChatSections(setOf(service)).favorites)
         assertFalse(service in webChatSections(setOf(service), includeBrowserChats = false).all)
