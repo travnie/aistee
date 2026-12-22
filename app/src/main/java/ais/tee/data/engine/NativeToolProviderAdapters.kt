@@ -236,6 +236,9 @@ internal fun validateDeepSeekToolRound(
         require(finishReason != "tool_calls") {
             "DeepSeek returned a tool_calls finish reason without tool calls"
         }
+        require(finishReason == "stop") {
+            "DeepSeek stopped before completing the tool round"
+        }
     }
 }
 

@@ -76,6 +76,8 @@ class DeepSeekToolCallingTest {
 
     private suspend fun Harness.send(
         tools: List<NativeToolDefinition> = listOf(tool),
+        provider: AiProvider = AiProvider.DEEPSEEK,
+        modelName: String = "deepseek-v4-pro",
         apiKeys: ApiKeyConfig = ApiKeyConfig(deepseekKey = "test-key"),
         allowSimulationFallback: Boolean = false,
         reasoningEffort: String? = null,
@@ -85,8 +87,8 @@ class DeepSeekToolCallingTest {
         },
     ) = service.generateResponse(
         prompt = "inspect this",
-        provider = AiProvider.DEEPSEEK,
-        modelName = "deepseek-v4-pro",
+        provider = provider,
+        modelName = modelName,
         apiKeys = apiKeys,
         systemInstruction = null,
         profile = null,
@@ -385,6 +387,87 @@ class DeepSeekToolCallingTest {
         assertTrue(reply.isError)
         assertEquals(0, executions)
         assertEquals(1, harness.requests.size)
+    }
+
+    @Test
+    fun compatibleProvidersRejectToolsBeforeSending() = runBlocking {
+        val apiKeys = ApiKeyConfig(
+            kimiKey = "test-key",
+            mistralKey = "test-key",
+            openRouterKey = "test-key",
+            aiHubMixKey = "test-key",
+            vercelAiGatewayKey = "test-key",
+        )
+        listOf(
+            AiProvider.KIMI,
+            AiProvider.MISTRAL,
+            AiProvider.OPENROUTER,
+            AiProvider.AIHUBMIX,
+            AiProvider.VERCEL,
+        ).forEach { provider ->
+            val harness = Harness(listOf(bufferedFinalResponse))
+            var executions = 0
+            val result = runCatching {
+                harness.send(
+                    provider = provider,
+                    modelName = "test-model",
+                    apiKeys = apiKeys,
+                    executeTool = {
+                        executions++
+                        NativeToolResult(it.callId, it.name, "should not run")
+                    },
+                )
+            }
+
+            assertTrue(provider.name, result.isFailure)
+            assertTrue(provider.name, harness.requests.isEmpty())
+            assertEquals(provider.name, 0, executions)
+        }
+    }
+
+    @Test
+    fun bufferedFinalRoundRequiresCleanStop() = runBlocking {
+        listOf(null, "aborted", "insufficient_system_resource", "length", "content_filter")
+            .forEach { finishReason ->
+                val response = if (finishReason == null) {
+                    bufferedFinalResponse.replace(",\"finish_reason\":\"stop\"", "")
+                } else {
+                    bufferedFinalResponse.replace(
+                        "\"finish_reason\":\"stop\"",
+                        "\"finish_reason\":\"$finishReason\"",
+                    )
+                }
+                val harness = Harness(listOf(response))
+                val reply = harness.send(allowSimulationFallback = true)
+
+                assertTrue("finish_reason=$finishReason", reply.isError)
+                assertFalse("finish_reason=$finishReason", reply.isSimulated)
+                assertEquals("finish_reason=$finishReason", 1, harness.requests.size)
+            }
+    }
+
+    @Test
+    fun streamingFinalRoundRequiresCleanStopBeforeEmittingText() = runBlocking {
+        listOf(null, "aborted", "insufficient_system_resource").forEach { finishReason ->
+            val response = if (finishReason == null) {
+                streamingFinalResponse.replace(",\"finish_reason\":\"stop\"", "")
+            } else {
+                streamingFinalResponse.replace(
+                    "\"finish_reason\":\"stop\"",
+                    "\"finish_reason\":\"$finishReason\"",
+                )
+            }
+            val harness = Harness(listOf(response), streaming = true)
+            val deltas = mutableListOf<String>()
+            val reply = harness.send(
+                allowSimulationFallback = true,
+                onTextDelta = { deltas += it },
+            )
+
+            assertTrue("finish_reason=$finishReason", reply.isError)
+            assertFalse("finish_reason=$finishReason", reply.isSimulated)
+            assertTrue("finish_reason=$finishReason", deltas.isEmpty())
+        }
     }
 
     @Test

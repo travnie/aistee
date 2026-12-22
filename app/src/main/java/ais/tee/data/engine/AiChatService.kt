@@ -1381,7 +1381,7 @@ class AiChatService(
                             conversationHistory
                         }
                         val result = when {
-                            tools.isNotEmpty() -> callDeepSeekToolApi(
+                            deepSeekToolTurn -> callDeepSeekToolApi(
                                 config = config,
                                 prompt = prompt,
                                 model = effectiveModel,
