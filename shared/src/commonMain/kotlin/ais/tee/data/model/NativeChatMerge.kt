@@ -26,6 +26,11 @@ fun mergeNativeChatChanges(
             },
             selectedProvider = if (edited.selectedProvider != original.selectedProvider) edited.selectedProvider else latest.selectedProvider,
             selectedModel = if (edited.selectedModel != original.selectedModel) edited.selectedModel else latest.selectedModel,
+            deepSeekReasoningEffort = if (edited.deepSeekReasoningEffort != original.deepSeekReasoningEffort) {
+                edited.deepSeekReasoningEffort
+            } else {
+                latest.deepSeekReasoningEffort
+            },
             includeSystemProfile = if (edited.includeSystemProfile != original.includeSystemProfile) edited.includeSystemProfile else latest.includeSystemProfile,
             projectId = if (edited.projectId != original.projectId) edited.projectId else latest.projectId,
             forkedFrom = if (edited.forkedFrom != original.forkedFrom) edited.forkedFrom else latest.forkedFrom,

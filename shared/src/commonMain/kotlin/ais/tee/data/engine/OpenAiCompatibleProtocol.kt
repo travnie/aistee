@@ -5,6 +5,10 @@ import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.buildBoundedProviderTextTurns
 import ais.tee.data.model.customEndpointBaseUrl
+import ais.tee.data.model.deepSeekCanonicalModel
+import ais.tee.data.model.deepSeekLegacyAliases
+import ais.tee.data.model.deepSeekReasoningEfforts
+import ais.tee.data.model.deepSeekSupportsReasoningEffort
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,27 +29,6 @@ data class OpenAiCompatibleProviderConfig(
 )
 
 object OpenAiCompatibleProtocol {
-    /**
-     * Legacy DeepSeek API model names, retired 2026-07-24: they route to V4 Flash,
-     * `deepseek-chat` in non-thinking mode and `deepseek-reasoner` in thinking mode.
-     * The implied [reasoning_effort] is applied unless the caller sets one explicitly.
-     */
-    val deepSeekLegacyAliases: Map<String, String> = mapOf(
-        "deepseek-chat" to "none",
-        "deepseek-reasoner" to "high",
-    )
-
-    val deepSeekReasoningEfforts: List<String> = listOf("none", "low", "high", "max")
-
-    /** Canonical V4 model id for a requested DeepSeek model; unknown ids pass through. */
-    fun deepSeekCanonicalModel(model: String): String =
-        if (model in deepSeekLegacyAliases) "deepseek-v4-flash" else model
-
-    /** Documented thinking effort is supported on the V4 family and the legacy aliases. */
-    fun deepSeekSupportsReasoningEffort(model: String): Boolean =
-        (model.startsWith("deepseek-v4-") && model.length > "deepseek-v4-".length) ||
-            model in deepSeekLegacyAliases
-
     private val providerConfigs = mapOf(
         AiProvider.DEEPSEEK to OpenAiCompatibleProviderConfig(
             endpointUrl = "https://api.deepseek.com/chat/completions"

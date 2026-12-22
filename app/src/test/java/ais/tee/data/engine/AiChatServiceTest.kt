@@ -1466,6 +1466,63 @@ class AiChatServiceTest {
     }
 
     @Test
+    fun deepSeekBufferedAndStreamingSendSelectedReasoningEffort() = runBlocking {
+        val bufferedRequests = mutableListOf<Request>()
+        val bufferedService = customEndpointService(
+            bufferedRequests,
+            """{"model":"deepseek-flash","choices":[{"message":{"content":"buffered answer"}}]}""",
+        )
+        val bufferedReply = bufferedService.generateResponse(
+            prompt = "ping",
+            provider = AiProvider.DEEPSEEK,
+            modelName = "deepseek-flash",
+            apiKeys = ApiKeyConfig(deepseekKey = "deepseek-test-key"),
+            systemInstruction = null,
+            profile = null,
+            allowSimulationFallback = false,
+            deepSeekReasoningEffort = "max",
+        )
+
+        assertFalse(bufferedReply.isError)
+        assertEquals("buffered answer", bufferedReply.text)
+        val bufferedBody = Buffer().also {
+            requireNotNull(bufferedRequests.single().body).writeTo(it)
+        }.readUtf8()
+        val bufferedPayload = Json.parseToJsonElement(bufferedBody).jsonObject
+        assertEquals("deepseek-flash", bufferedPayload.getValue("model").jsonPrimitive.content)
+        assertEquals("max", bufferedPayload.getValue("reasoning_effort").jsonPrimitive.content)
+        assertFalse("stream" in bufferedPayload)
+
+        val streamRequests = mutableListOf<Request>()
+        val streamService = customEndpointService(
+            streamRequests,
+            "data: {\"choices\":[{\"delta\":{\"content\":\"stream answer\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        )
+        val streamReply = streamService.generateResponse(
+            prompt = "ping",
+            provider = AiProvider.DEEPSEEK,
+            modelName = "deepseek-flash",
+            apiKeys = ApiKeyConfig(deepseekKey = "deepseek-test-key"),
+            systemInstruction = null,
+            profile = null,
+            allowSimulationFallback = false,
+            onTextDelta = {},
+            deepSeekReasoningEffort = "none",
+        )
+
+        assertFalse(streamReply.isError)
+        assertEquals("stream answer", streamReply.text)
+        val streamBody = Buffer().also {
+            requireNotNull(streamRequests.single().body).writeTo(it)
+        }.readUtf8()
+        val streamPayload = Json.parseToJsonElement(streamBody).jsonObject
+        assertEquals("deepseek-flash", streamPayload.getValue("model").jsonPrimitive.content)
+        assertEquals("none", streamPayload.getValue("reasoning_effort").jsonPrimitive.content)
+        assertEquals("true", streamPayload.getValue("stream").jsonPrimitive.content)
+    }
+
+    @Test
     fun mistralKeyUsesLiveCompatibleEndpoint() = runBlocking {
         val requests = mutableListOf<Request>()
         val service = customEndpointService(

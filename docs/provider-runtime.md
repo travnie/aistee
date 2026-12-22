@@ -84,6 +84,12 @@ When thinking is active, buffered responses retain the complete ordered assistan
 
 The native path now has a typed client-tool boundary for verified direct providers. Tool-enabled turns use a bounded buffered loop so provider tool-call blocks and results can be replayed exactly within the current turn; ordinary tool-free Claude chat keeps the existing streaming path. Provider-returned thinking/redacted-thinking blocks remain opaque and are never exposed as tool input or UI text.
 
+### DeepSeek
+
+Current canonical model ids are `deepseek-flash` and `deepseek-v4-pro`. Saved `deepseek-v4-flash`, `deepseek-chat` and `deepseek-reasoner` selections migrate locally to `deepseek-flash`; the two older chat aliases retain their implied `none`/`high` effort during migration. This is a saved-selection compatibility boundary, not a claim that retired provider ids remain callable.
+
+`deepSeekReasoningEffort` is nullable per conversation. Null omits `reasoning_effort` and preserves the provider default (`high`); explicit values are restricted to `none`/`low`/`high`/`max` and models in the maintained DeepSeek capability set. Foreground sends snapshot the effort with the rest of the route, so changing the picker before dispatch fails the route check instead of mutating the request; an already dispatched HTTP call retains its original value. Offline queues and Direct Reply read the same persisted conversation field. Buffered and streaming payloads share `OpenAiCompatibleProtocol`, and other providers never receive the field.
+
 ### Gateways
 
 OpenRouter and other OpenAI-compatible gateways may return the model actually used. Aistee captures that response metadata when present and falls back to the requested model/route otherwise, so aliases such as `openrouter/free` can show the actual responder. Vercel AI Gateway uses the same transport path and refreshes its `/v1/models` catalog, retaining text-capable language models ordered by listed input/output token price; Vercel account and API-key budgets remain the authoritative spend controls.

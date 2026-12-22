@@ -116,6 +116,58 @@ class NativeChatThreadsTest {
     }
 
     @Test
+    fun codecPersistsDeepSeekEffortAndCanonicalizesSavedModel() {
+        val conversation = NativeChatConversation(
+            id = "deepseek",
+            createdAtEpochMs = 1,
+            selectedProvider = AiProvider.DEEPSEEK,
+            selectedModel = "deepseek-v4-flash",
+            deepSeekReasoningEffort = "max",
+        )
+        val archive = NativeChatArchive(
+            activeConversationId = conversation.id,
+            conversations = listOf(conversation),
+        )
+
+        val decoded = assertNotNull(NativeChatArchiveCodec.decode(NativeChatArchiveCodec.encode(archive)))
+        val restored = assertNotNull(decoded.activeConversation)
+
+        assertEquals("deepseek-flash", restored.selectedModel)
+        assertEquals("max", restored.deepSeekReasoningEffort)
+    }
+
+    @Test
+    fun normalizationPreservesLegacyEffortAndDropsInvalidSelections() {
+        val legacy = NativeChatConversation(
+            id = "legacy",
+            createdAtEpochMs = 1,
+            selectedProvider = AiProvider.DEEPSEEK,
+            selectedModel = "deepseek-chat",
+        )
+        val normalizedLegacy = assertNotNull(
+            NativeChatArchive(activeConversationId = legacy.id, conversations = listOf(legacy)).normalized()
+        ).activeConversation
+        assertEquals("deepseek-flash", normalizedLegacy?.selectedModel)
+        assertEquals("none", normalizedLegacy?.deepSeekReasoningEffort)
+
+        val invalid = legacy.copy(selectedModel = "deepseek-flash", deepSeekReasoningEffort = "ultra")
+        val normalizedInvalid = assertNotNull(
+            NativeChatArchive(activeConversationId = invalid.id, conversations = listOf(invalid)).normalized()
+        ).activeConversation
+        assertNull(normalizedInvalid?.deepSeekReasoningEffort)
+
+        val otherProvider = legacy.copy(
+            selectedProvider = AiProvider.KIMI,
+            selectedModel = "kimi-k2.6",
+            deepSeekReasoningEffort = "high",
+        )
+        val normalizedOther = assertNotNull(
+            NativeChatArchive(activeConversationId = otherProvider.id, conversations = listOf(otherProvider)).normalized()
+        ).activeConversation
+        assertNull(normalizedOther?.deepSeekReasoningEffort)
+    }
+
+    @Test
     fun unsupportedArchiveVersionIsRejected() {
         val archive = NativeChatArchive(
             version = NATIVE_CHAT_ARCHIVE_VERSION + 1,

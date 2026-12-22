@@ -28,8 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
@@ -38,6 +40,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import org.junit.After
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,6 +116,19 @@ class AdaptiveNativeChatScreenshotTest {
     @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
     fun hubExpanded() = hub("native_hub_expanded")
 
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun deepSeekThinkingCompactWithLargeText() =
+        deepSeekThinkingPicker("native_deepseek_thinking_compact_font150", fontScale = 1.5f)
+
+    @Test
+    @Config(qualifiers = "w610dp-h500dp-xxhdpi")
+    fun deepSeekThinkingMedium() = deepSeekThinkingPicker("native_deepseek_thinking_medium")
+
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp-xxhdpi")
+    fun deepSeekThinkingExpanded() = deepSeekThinkingPicker("native_deepseek_thinking_expanded")
+
     private fun conversationsPane(name: String, fontScale: Float = 1f) {
         setThemedContent(fontScale) {
             NativeConversationsPane(
@@ -172,6 +188,29 @@ class AdaptiveNativeChatScreenshotTest {
         // Native chat restores on Dispatchers.IO; capture the ready hub, not the loading one.
         compose.waitUntil(5_000) { viewModel.uiState.value.isNativeConversationStoreReady }
         compose.waitForIdle()
+        captureRoot(name)
+    }
+
+    private fun deepSeekThinkingPicker(name: String, fontScale: Float = 1f) {
+        val app = RuntimeEnvironment.getApplication()
+        val viewModel = ViewModelProvider(
+            viewModelStore,
+            viewModelFactory { initializer { StudioViewModel(app) } },
+        )[StudioViewModel::class.java]
+        setThemedContent(fontScale) {
+            val state by viewModel.uiState.collectAsState()
+            ChatScreen(viewModel, state)
+        }
+        compose.waitUntil(5_000) { viewModel.uiState.value.isNativeConversationStoreReady }
+        viewModel.setChatProvider(AiProvider.DEEPSEEK)
+        viewModel.setDeepSeekReasoningEffort("max")
+        compose.waitForIdle()
+        compose.onNodeWithText("Thinking: max").assertIsDisplayed()
+        compose.onNodeWithTag("deepseek_thinking_menu").performClick()
+        compose.onNodeWithTag("deepseek_thinking_none").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals("none", viewModel.uiState.value.deepSeekReasoningEffort)
+        compose.onNodeWithText("Thinking: none").assertIsDisplayed()
         captureRoot(name)
     }
 

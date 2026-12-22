@@ -384,6 +384,7 @@ private suspend fun processDirectReply(
             providersToRun = missingProviders,
             selectedModel = reply.conversation.selectedModel,
             apiProcessingMode = reply.conversation.apiProcessingMode,
+            deepSeekReasoningEffort = reply.conversation.deepSeekReasoningEffort,
             apiKeys = apiKeys,
             systemInstruction = promptContext.systemInstruction,
             profile = promptContext.activeProfile,

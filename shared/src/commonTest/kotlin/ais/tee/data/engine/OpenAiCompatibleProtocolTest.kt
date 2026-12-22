@@ -5,6 +5,9 @@ import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.ModelChatMessage
+import ais.tee.data.model.deepSeekCanonicalModel
+import ais.tee.data.model.deepSeekReasoningEfforts
+import ais.tee.data.model.deepSeekSupportsReasoningEffort
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -105,43 +108,50 @@ class OpenAiCompatibleProtocolTest {
     }
 
     @Test
-    fun deepSeekLegacyAliasesMapToV4FlashWithImpliedEffort() {
+    fun deepSeekLegacyAliasesMapToCurrentFlashWithImpliedEffort() {
         val messages = buildJsonArray { }
         val chat = OpenAiCompatibleProtocol.buildRequestPayload(
             AiProvider.DEEPSEEK, "deepseek-chat", messages, stream = false
         )
-        assertEquals("deepseek-v4-flash", chat.getValue("model").jsonPrimitive.content)
+        assertEquals("deepseek-flash", chat.getValue("model").jsonPrimitive.content)
         assertEquals("none", chat.getValue("reasoning_effort").jsonPrimitive.content)
 
         val reasoner = OpenAiCompatibleProtocol.buildRequestPayload(
             AiProvider.DEEPSEEK, "deepseek-reasoner", messages, stream = true
         )
-        assertEquals("deepseek-v4-flash", reasoner.getValue("model").jsonPrimitive.content)
+        assertEquals("deepseek-flash", reasoner.getValue("model").jsonPrimitive.content)
         assertEquals("high", reasoner.getValue("reasoning_effort").jsonPrimitive.content)
 
-        assertEquals("deepseek-v4-flash", OpenAiCompatibleProtocol.deepSeekCanonicalModel("deepseek-chat"))
-        assertEquals("deepseek-v4-pro", OpenAiCompatibleProtocol.deepSeekCanonicalModel("deepseek-v4-pro"))
-        assertTrue(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("deepseek-reasoner"))
-        assertFalse(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("gpt-5"))
-        assertFalse(OpenAiCompatibleProtocol.deepSeekSupportsReasoningEffort("deepseek-v4-"))
+        assertEquals("deepseek-flash", deepSeekCanonicalModel("deepseek-chat"))
+        assertEquals("deepseek-flash", deepSeekCanonicalModel("deepseek-v4-flash"))
+        assertEquals("deepseek-v4-pro", deepSeekCanonicalModel("deepseek-v4-pro"))
+        assertTrue(deepSeekSupportsReasoningEffort("deepseek-reasoner"))
+        assertFalse(deepSeekSupportsReasoningEffort("gpt-5"))
+        assertFalse(deepSeekSupportsReasoningEffort("deepseek-v4-unknown"))
     }
 
     @Test
-    fun deepSeekV4ModelsAcceptExplicitReasoningEffortOnly() {
+    fun deepSeekCurrentModelsAcceptExplicitReasoningEffortOnly() {
         val messages = buildJsonArray { }
-        val low = OpenAiCompatibleProtocol.buildRequestPayload(
-            AiProvider.DEEPSEEK, "deepseek-v4-pro", messages, stream = false, reasoningEffort = "low"
-        )
-        assertEquals("low", low.getValue("reasoning_effort").jsonPrimitive.content)
+        deepSeekReasoningEfforts.forEach { effort ->
+            val payload = OpenAiCompatibleProtocol.buildRequestPayload(
+                AiProvider.DEEPSEEK,
+                "deepseek-flash",
+                messages,
+                stream = false,
+                reasoningEffort = effort,
+            )
+            assertEquals(effort, payload.getValue("reasoning_effort").jsonPrimitive.content)
+        }
 
-        val v4Flash = OpenAiCompatibleProtocol.buildRequestPayload(
-            AiProvider.DEEPSEEK, "deepseek-v4-flash", messages, stream = false
+        val providerDefault = OpenAiCompatibleProtocol.buildRequestPayload(
+            AiProvider.DEEPSEEK, "deepseek-flash", messages, stream = false
         )
-        assertFalse("reasoning_effort" in v4Flash)
+        assertFalse("reasoning_effort" in providerDefault)
 
         kotlin.test.assertFailsWith<IllegalArgumentException> {
             OpenAiCompatibleProtocol.buildRequestPayload(
-                AiProvider.DEEPSEEK, "deepseek-v4-flash", messages, stream = false, reasoningEffort = "ultra"
+                AiProvider.DEEPSEEK, "deepseek-flash", messages, stream = false, reasoningEffort = "ultra"
             )
         }
         // An explicit empty effort must not fall back to the legacy alias default.

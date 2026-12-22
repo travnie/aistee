@@ -24,6 +24,8 @@ import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.canStartNativeChatFork
 import ais.tee.data.model.clipNativeStarNote
 import ais.tee.data.model.customEndpointBaseUrlFromInput
+import ais.tee.data.model.deepSeekReasoningEfforts
+import ais.tee.data.model.deepSeekSupportsReasoningEffort
 import ais.tee.data.model.isCompletedAssistantResponse
 import ais.tee.data.model.nativeChatTimeline
 import ais.tee.data.model.quoteIntoNativeChatDraft
@@ -433,6 +435,7 @@ private fun NativeChatDetailPane(
     }
     var showModelMenu by remember { mutableStateOf(false) }
     var showApiModeMenu by remember { mutableStateOf(false) }
+    var showDeepSeekEffortMenu by remember { mutableStateOf(false) }
     var showChatActionsMenu by remember { mutableStateOf(false) }
     val notificationPreferencesStore = remember(context.applicationContext) {
         NativeChatNotificationPreferencesStore(context.applicationContext)
@@ -1367,6 +1370,79 @@ private fun NativeChatDetailPane(
                                             }
                                         },
                                     )
+                                }
+                            }
+                        }
+
+                        if (
+                            selectedProvider == AiProvider.DEEPSEEK &&
+                            deepSeekSupportsReasoningEffort(uiState.selectedChatModel)
+                        ) {
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { showDeepSeekEffortMenu = true }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("deepseek_thinking_menu"),
+                            ) {
+                                Text(
+                                    text = "Thinking: ${uiState.deepSeekReasoningEffort ?: "default"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = "Change thinking effort",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                DropdownMenu(
+                                    expanded = showDeepSeekEffortMenu,
+                                    onDismissRequest = { showDeepSeekEffortMenu = false },
+                                ) {
+                                    (listOf<String?>(null) + deepSeekReasoningEfforts).forEach { effort ->
+                                        val selected = uiState.deepSeekReasoningEffort == effort
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(
+                                                        text = effort?.replaceFirstChar { it.uppercase() }
+                                                            ?: "Provider default",
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                    )
+                                                    Text(
+                                                        text = when (effort) {
+                                                            null -> "Use the provider's default thinking behavior"
+                                                            "none" -> "Disable thinking"
+                                                            else -> "Enable thinking with $effort effort"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                viewModel.setDeepSeekReasoningEffort(effort)
+                                                showDeepSeekEffortMenu = false
+                                            },
+                                            leadingIcon = {
+                                                if (selected) {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = getProviderColor(selectedProvider),
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("deepseek_thinking_${effort ?: "default"}"),
+                                        )
+                                    }
                                 }
                             }
                         }
