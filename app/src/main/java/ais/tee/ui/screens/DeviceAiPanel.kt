@@ -1,0 +1,256 @@
+package ais.tee.ui.screens
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import ais.tee.data.engine.DEVICE_PROMPT_MAX_CHARS
+import ais.tee.data.engine.NanoAvailability
+import ais.tee.data.engine.NanoInputTooLarge
+import ais.tee.data.engine.OnDeviceNano
+import ais.tee.data.engine.devicePromptAllowed
+import ais.tee.share.copyPlainTextToClipboard
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var prompt by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf(NanoAvailability.UNCHECKED) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableStateOf<Long?>(null) }
+    var confirmGallery by remember { mutableStateOf(false) }
+    var confirmDownload by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+
+    fun runNano(action: suspend () -> Unit) {
+        if (job != null || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        notice = null
+        downloadProgress = null
+        val pending = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                status = NanoAvailability.UNCHECKED
+                notice = "Operation stopped. Check model status before retrying."
+                throw cancelled
+            } catch (_: NanoInputTooLarge) {
+                notice = "Input is too large for this device model. Shorten it and retry."
+            } catch (_: Exception) {
+                status = NanoAvailability.UNCHECKED
+                notice = "Gemini Nano could not complete the request. Check model status and retry."
+            } finally {
+                downloadProgress = null
+                job = null
+            }
+        }
+        job = pending
+        pending.start()
+    }
+
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                job?.cancel()
+                confirmGallery = false
+                confirmDownload = false
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            job?.cancel()
+        }
+    }
+
+    val busy = job != null
+    val valid = devicePromptAllowed(prompt)
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+            .testTag("device_ai_panel"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Device AI", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(
+            value = prompt,
+            onValueChange = { if (it.length <= DEVICE_PROMPT_MAX_CHARS) { prompt = it; result = null } },
+            enabled = !busy,
+            label = { Text("Prompt or text") },
+            supportingText = { Text("${prompt.length}/$DEVICE_PROMPT_MAX_CHARS · session only") },
+            minLines = 3,
+            maxLines = 6,
+            modifier = Modifier.fillMaxWidth().testTag("device_ai_prompt"),
+        )
+
+        Text("Gemini Nano", style = MaterialTheme.typography.titleMedium)
+        Text("Local draft generation via Android AICore. No API key or cloud fallback.")
+        Text(status.label, style = MaterialTheme.typography.bodyMedium)
+        downloadProgress?.let { Text("Downloaded ${it / (1024 * 1024)} MiB") }
+
+        OutlinedButton(
+            onClick = { runNano { status = OnDeviceNano.check() } },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Check model availability") }
+        if (status == NanoAvailability.DOWNLOADABLE) {
+            Button(
+                onClick = { confirmDownload = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Download model") }
+        }
+        Button(
+            onClick = {
+                val input = prompt
+                result = null
+                runNano { result = OnDeviceNano.draft(input) }
+            },
+            enabled = valid && !busy && status == NanoAvailability.AVAILABLE,
+            modifier = Modifier.fillMaxWidth().testTag("device_ai_generate"),
+        ) { Text("Generate local draft") }
+        if (busy) {
+            OutlinedButton(onClick = { job?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
+        }
+        result?.let { output ->
+            Text("Local draft", style = MaterialTheme.typography.titleSmall)
+            SelectionContainer { Text(output) }
+            OutlinedButton(
+                onClick = {
+                    notice = if (copyPlainTextToClipboard(context, "Local draft", output, sensitive = true)) {
+                        "Local draft copied."
+                    } else "Could not copy draft."
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Copy draft") }
+        }
+
+        HorizontalDivider()
+        Text("AI Edge Gallery", style = MaterialTheme.typography.titleMedium)
+        Text("Use the installed app's local models and agent skills. Review the prompt there before sending.")
+        Button(
+            onClick = { confirmGallery = true },
+            enabled = valid && !busy,
+            modifier = Modifier.fillMaxWidth().testTag("device_ai_gallery_prompt"),
+        ) { Text("Open prompt in Gallery") }
+        OutlinedButton(
+            onClick = {
+                notice = if (DeviceAiHandoff.openGalleryModels(context)) null
+                    else "Gallery unavailable. Install or update it from its releases."
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Open Gallery models") }
+        TextButton(onClick = {
+            if (!openExternalUri(context, Uri.parse(DeviceAiHandoff.GALLERY_RELEASES))) {
+                notice = "No browser available."
+            }
+        }, enabled = !busy) { Text("Gallery APK releases") }
+
+        HorizontalDivider()
+        Text("Gemini app", style = MaterialTheme.typography.titleMedium)
+        Text("Open the official Android app. Copy your prompt separately for manual paste; no account or session transfer.")
+        OutlinedButton(
+            onClick = {
+                notice = if (copyPlainTextToClipboard(context, "Prompt", prompt, sensitive = true)) {
+                    "Prompt copied."
+                } else "Could not copy prompt."
+            },
+            enabled = valid && !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Copy prompt") }
+        Button(
+            onClick = {
+                notice = if (DeviceAiHandoff.openGemini(context)) null
+                    else "Gemini app unavailable. Use the website if preferred."
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Open Gemini app") }
+        TextButton(onClick = {
+            if (!openExternalUri(context, Uri.parse(DeviceAiHandoff.GEMINI_WEB))) notice = "No browser available."
+        }, enabled = !busy) { Text("Open Gemini website") }
+
+        notice?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+
+    if (confirmGallery) {
+        AlertDialog(
+            onDismissRequest = { confirmGallery = false },
+            title = { Text("Open this prompt in AI Edge Gallery?") },
+            text = {
+                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                    Text("Only the following text is handed to the installed Gallery app. No browser fallback.")
+                    Text(prompt, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmGallery = false
+                    notice = if (DeviceAiHandoff.openGalleryPrompt(context, prompt)) null
+                        else "Gallery could not open this prompt. Install or update the app."
+                }) { Text("Open Gallery") }
+            },
+            dismissButton = { TextButton(onClick = { confirmGallery = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (confirmDownload) {
+        AlertDialog(
+            onDismissRequest = { confirmDownload = false },
+            title = { Text("Download Gemini Nano?") },
+            text = { Text("Android AICore manages the model download. It may use substantial network data and device storage.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDownload = false
+                    runNano {
+                        status = OnDeviceNano.download { bytes ->
+                            withContext(Dispatchers.Main.immediate) {
+                                status = NanoAvailability.DOWNLOADING
+                                downloadProgress = bytes
+                            }
+                        }
+                        downloadProgress = null
+                        notice = null
+                    }
+                }) { Text("Download") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDownload = false }) { Text("Cancel") } },
+        )
+    }
+}

@@ -24,6 +24,7 @@ internal enum class StudioToolsSection {
     JOBS,
     PRIVACY,
     TOKEN_ARENA,
+    DEVICE_AI,
 }
 
 /**
@@ -60,6 +61,7 @@ fun SkillsBrowserScreen(viewModel: StudioViewModel) {
                                 StudioToolsSection.JOBS -> "Jobs"
                                 StudioToolsSection.PRIVACY -> "Privacy"
                                 StudioToolsSection.TOKEN_ARENA -> "Token Arena"
+                                StudioToolsSection.DEVICE_AI -> "Device AI"
                             }
                         )
                     }
@@ -89,6 +91,7 @@ fun SkillsBrowserScreen(viewModel: StudioViewModel) {
             StudioToolsSection.PRIVACY -> PrivacySettingsPanel(
                 modifier = Modifier.weight(1f)
             )
+            StudioToolsSection.DEVICE_AI -> DeviceAiPanel(modifier = Modifier.weight(1f))
             StudioToolsSection.TOKEN_ARENA -> TokenArenaPanel(
                 viewModel = viewModel,
                 modifier = Modifier.weight(1f),

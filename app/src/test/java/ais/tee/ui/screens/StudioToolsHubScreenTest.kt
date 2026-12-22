@@ -9,6 +9,10 @@ class StudioToolsHubScreenTest {
         assertEquals(StudioToolsSection.SKILLS, StudioToolsSection.entries.first())
     }
     @Test
+    fun deviceAiIsAnOptionalSectionOfTheExistingToolsHub() {
+        assertEquals(StudioToolsSection.DEVICE_AI, StudioToolsSection.entries.last())
+    }
+    @Test
     fun agentsAreAnOptionalSectionOfTheExistingToolsHub() {
         assertEquals(StudioToolsSection.AGENTS, StudioToolsSection.entries[2])
     }
