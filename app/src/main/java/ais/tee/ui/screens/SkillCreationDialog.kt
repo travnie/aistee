@@ -346,7 +346,7 @@ internal fun SkillCreationDialog(
                         FilterChip(selected = pluginSection == 0, onClick = { pluginSection = 0 }, label = { Text("Details") })
                         FilterChip(selected = pluginSection == 1, onClick = { pluginSection = 1 }, label = { Text("Skills (${pickedSkills.size + (if (includeDraftSkill) 1 else 0)})") })
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = pluginSection == 2, onClick = { pluginSection = 2 }, label = { Text("MCP (${connectors.size + (if (mcpEndpoint.isBlank()) 0 else 1)})") })
                         FilterChip(selected = pluginSection == 3, onClick = { pluginSection = 3 }, label = { Text("Files (${supportFiles.size})") })
                     }
@@ -526,7 +526,7 @@ internal fun SkillCreationDialog(
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_add_connector")
                     ) { Text("Add connector") }
                     Text(
-                        "No connection or credentials. At least one skill or HTTPS MCP server is required.",
+                        "Only endpoints are exported, never stored OAuth grants. Check URLs for embedded secrets.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     }

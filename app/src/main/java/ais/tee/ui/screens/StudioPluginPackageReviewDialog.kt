@@ -9,6 +9,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -28,6 +32,7 @@ internal fun StudioPluginPackageReviewDialog(
     val exportDraft = remember(draft, host) {
         runCatching { StudioPackageAdapters.forHost(draft, host) }
     }
+    var inspectFiles by remember(draft, host) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Review plugin package") },
@@ -86,6 +91,19 @@ internal fun StudioPluginPackageReviewDialog(
                     derived.paths.sorted().forEach { path ->
                         val size = derived.attachments[path]?.size
                         Text(if (size == null) path else "$path · $size B", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                exportDraft.getOrNull()?.let { derived ->
+                    TextButton(onClick = { inspectFiles = !inspectFiles }) {
+                        Text(if (inspectFiles) "Hide generated configuration" else "Inspect generated configuration")
+                    }
+                    if (inspectFiles) {
+                        derived.files.filterKeys { it.endsWith(".json") }.toSortedMap().forEach { (path, contents) ->
+                            Text(path, style = MaterialTheme.typography.bodyMedium)
+                            SelectionContainer {
+                                Text(contents, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
                 exportDraft.exceptionOrNull()?.message?.let { message ->
