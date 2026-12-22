@@ -14,6 +14,29 @@ enum class StudioPackageHost { PORTABLE, CLAUDE_CODE, CODEX, GEMINI_CLI, ANTIGRA
 object StudioPackageAdapters {
     private val pluginName = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
+    fun manifestPath(host: StudioPackageHost): String = when (host) {
+        StudioPackageHost.PORTABLE -> "plugin.json"
+        StudioPackageHost.CLAUDE_CODE, StudioPackageHost.GROK_BUILD -> ".claude-plugin/plugin.json"
+        StudioPackageHost.CODEX -> ".codex-plugin/plugin.json"
+        StudioPackageHost.GEMINI_CLI -> "gemini-extension.json"
+        StudioPackageHost.ANTIGRAVITY -> ".antigravity-plugin/plugin.json"
+        StudioPackageHost.CURSOR -> ".cursor-plugin/plugin.json"
+    }
+
+    /** Gemini declares servers inline, all other hosts use a separate config. */
+    fun mcpPath(host: StudioPackageHost): String? = when (host) {
+        StudioPackageHost.PORTABLE, StudioPackageHost.CURSOR -> "mcp.json"
+        StudioPackageHost.ANTIGRAVITY -> "mcp_config.json"
+        StudioPackageHost.GEMINI_CLI -> null
+        else -> ".mcp.json"
+    }
+
+    fun endpointKey(host: StudioPackageHost): String = when (host) {
+        StudioPackageHost.ANTIGRAVITY -> "serverUrl"
+        StudioPackageHost.GEMINI_CLI -> "httpUrl"
+        else -> "url"
+    }
+
     fun forHost(source: StudioPackageFiles, host: StudioPackageHost): StudioPackageFiles {
         if (host == StudioPackageHost.PORTABLE) return source
         val root = Json.parseToJsonElement(source.files.getValue("plugin.json")).jsonObject
@@ -35,26 +58,20 @@ object StudioPackageAdapters {
             ?.jsonObject?.get("interface")?.jsonObject
         val displayName = interfaceMetadata?.get("displayName")?.jsonPrimitive?.content
         val hasIcon = STUDIO_ICON_PATH in source.attachments
-        val manifestPath = when (host) {
-            StudioPackageHost.PORTABLE -> error("Portable source already returned.")
-            StudioPackageHost.CLAUDE_CODE, StudioPackageHost.GROK_BUILD -> ".claude-plugin/plugin.json"
-            StudioPackageHost.CODEX -> ".codex-plugin/plugin.json"
-            // Gemini CLI reads the extension manifest from the package root.
-            StudioPackageHost.GEMINI_CLI -> "gemini-extension.json"
-            StudioPackageHost.ANTIGRAVITY -> ".antigravity-plugin/plugin.json"
-            StudioPackageHost.CURSOR -> ".cursor-plugin/plugin.json"
-        }
+        val manifestPath = manifestPath(host)
         val servers = source.files["mcp.json"]?.let { canonical ->
-            Json.parseToJsonElement(canonical).jsonObject
-                .getValue("mcpServers").jsonObject
-                .mapValues { (_, config) ->
-                    val remote = config as? JsonObject
-                        ?: throw IllegalArgumentException("MCP server entry is not an object.")
-                    require(remote.getValue("type").jsonPrimitive.content == "streamable-http") {
-                        "Host adapter only supports remote Streamable HTTP servers."
+            try {
+                Json.parseToJsonElement(canonical).jsonObject
+                    .getValue("mcpServers").jsonObject
+                    .mapValues { (_, config) ->
+                        val remote = config as? JsonObject
+                            ?: throw IllegalArgumentException("Invalid MCP configuration.")
+                        require(remote.getValue("type").jsonPrimitive.content == "streamable-http")
+                        remote.getValue("url").jsonPrimitive.content
                     }
-                    remote.getValue("url").jsonPrimitive.content
-                }
+            } catch (_: Exception) {
+                throw IllegalArgumentException("Host adapter requires valid remote Streamable HTTP MCP mappings.")
+            }
         }
         // Native-only targets use their own root MCP format; do not ship a conflicting portable manifest.
         if (host == StudioPackageHost.ANTIGRAVITY || host == StudioPackageHost.CURSOR) {
@@ -97,11 +114,7 @@ object StudioPackageAdapters {
         // Target-specific mapping from the single portable server list.
         if (host != StudioPackageHost.GEMINI_CLI) {
             servers?.let { parsed ->
-                val mcpPath = when (host) {
-                    StudioPackageHost.ANTIGRAVITY -> "mcp_config.json"
-                    StudioPackageHost.CURSOR -> "mcp.json"
-                    else -> ".mcp.json"
-                }
+                val mcpPath = requireNotNull(mcpPath(host))
                 files[mcpPath] = buildJsonObject {
                     putJsonObject("mcpServers") {
                         parsed.forEach { (alias, endpoint) ->
@@ -109,7 +122,7 @@ object StudioPackageAdapters {
                                 if (host == StudioPackageHost.CLAUDE_CODE || host == StudioPackageHost.GROK_BUILD) {
                                     put("type", "http")
                                 }
-                                put(if (host == StudioPackageHost.ANTIGRAVITY) "serverUrl" else "url", endpoint)
+                                put(endpointKey(host), endpoint)
                             }
                         }
                     }

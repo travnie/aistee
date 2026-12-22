@@ -27,14 +27,15 @@ const val STUDIO_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024
 const val STUDIO_ATTACHMENTS_MAX_BYTES = 6 * 1024 * 1024
 const val STUDIO_ATTACHMENT_MAX_COUNT = 64
 
-/** Only explicit skill support files or package assets, never generated manifests or credentials. */
+/** Only explicit skill support files, package assets or standard root docs; never generated manifests or credential configuration. */
 fun studioAttachmentPathAllowed(path: String): Boolean {
     val parts = path.split('/')
     if (path.length !in 1..240 || parts.size > 12 ||
         parts.any { it.length !in 1..100 || it.startsWith('.') ||
             !it.all { ch -> ch.isLetterOrDigit() || ch in "._- " } ||
             it.endsWith('.') || it.endsWith(' ') }) return false
-    return (parts.size >= 2 && parts[0] == "assets") ||
+    return (parts.size == 1 && path in setOf("README.md", "LICENSE", "LICENSE.md", "LICENSE.txt", "NOTICE", "NOTICE.md", "CHANGELOG.md")) ||
+        (parts.size >= 2 && parts[0] == "assets") ||
         (parts.size >= 4 && parts[0] == "skills" &&
             parts[2] in setOf("references", "scripts", "assets"))
 }
@@ -201,7 +202,7 @@ object StudioPackageBuilder {
         }) { "Support file path conflicts with a directory." }
         attachments.forEach { (path, bytes) ->
             require(studioAttachmentPathAllowed(path) && bytes.size in 1..STUDIO_ATTACHMENT_MAX_BYTES) {
-                "Invalid or oversized support file. Use assets/ or skills/<name>/references, scripts, assets."
+                "Invalid or oversized support file. Use package docs, assets/ or skills/<name>/references, scripts, assets."
             }
             if (path.startsWith("skills/")) require(path.split('/')[1] in sourcesByName) {
                 "Support files must belong to an included skill."

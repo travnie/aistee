@@ -3,6 +3,8 @@ package ais.tee.data.skills
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -82,4 +84,54 @@ class StudioPackageZipTest {
                 mapOf("assets/DIR/file" to byteArrayOf(1))))
         }
     }
+    @Test
+    fun importsExportedZipAcrossFormatsAndWrappedRepositoryFolder() {
+        val source = AgentSkillDraftFactory.create("helper", "When asked", "# Instructions\nExplain.")
+        val path = "skills/helper/references/data.bin"
+        val bytes = byteArrayOf(0, -1, 127, 32)
+        val draft = StudioPackageBuilder.createPlugin("sample", "Description", listOf(source),
+            listOf(StudioMcpServer("docs", "https://docs.example.org/mcp")),
+            attachments = mapOf(path to bytes))
+        for (host in StudioPackageHost.entries) {
+            val exported = StudioPackageAdapters.forHost(draft, host)
+            val out = ByteArrayOutputStream()
+            StudioPackageZip.write(out, exported)
+            val imported = StudioPackageZip.read(ByteArrayInputStream(out.toByteArray()))
+            assertEquals(source, imported.skills.getValue("helper"))
+            org.junit.Assert.assertArrayEquals(bytes, imported.attachments.getValue(path))
+            val wrapped = archive((exported.files.mapValues { it.value.encodeToByteArray() } + exported.attachments)
+                .mapKeys { "sample-main/" + it.key })
+            assertEquals(source, StudioPackageZip.read(ByteArrayInputStream(wrapped)).skills.getValue("helper"))
+        }
+    }
+
+    @Test
+    fun rejectsUnsafeDuplicateConflictingAndOversizedArchives() {
+        val source = AgentSkillDraftFactory.create("helper", "When asked", "# Instructions\nExplain.")
+        val draft = StudioPackageBuilder.createPlugin("sample", "Description", listOf(source))
+        val files = draft.files.mapValues { it.value.encodeToByteArray() }
+        for (extra in listOf(
+            mapOf("../outside" to byteArrayOf(1)),
+            mapOf("assets/File.bin" to byteArrayOf(1), "assets/file.bin" to byteArrayOf(2)),
+            mapOf("assets/dir" to byteArrayOf(1), "assets/DIR/file" to byteArrayOf(2)),
+            mapOf("assets/too-big.bin" to ByteArray(8_388_609))
+        )) {
+            assertThrows(StudioPackageImportException::class.java) {
+                StudioPackageZip.read(ByteArrayInputStream(archive(files + extra)))
+            }
+        }
+    }
+
+    private fun archive(files: Map<String, ByteArray>): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            files.forEach { (path, data) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
+
 }
