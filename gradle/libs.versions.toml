@@ -38,8 +38,10 @@ webkit = "1.18.0"
 browser = "1.10.0"
 ksp = "2.3.16"
 appfunctions = "1.0.0"
+mlkitGenaiPrompt = "1.0.0"
 
 [libraries]
+mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenaiPrompt" }
 androidx-appfunctions = { group = "androidx.appfunctions", name = "appfunctions", version.ref = "appfunctions" }
 androidx-appfunctions-compiler = { group = "androidx.appfunctions", name = "appfunctions-compiler", version.ref = "appfunctions" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }

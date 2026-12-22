@@ -44,7 +44,9 @@ Platform facts:
 
 - `checkStatus()` reports unavailable, downloadable, downloading or available; AICore downloads the model on demand. Right after device setup or an AICore reset the feature can be temporarily unavailable.
 - Supported only on specific recent devices (Pixel 9/10 series and a list of Samsung, Xiaomi, OnePlus, Honor, vivo, Motorola and other models). Best quality on Pixel 10 (nano-v3).
-- Current documented Prompt API dependency is `com.google.mlkit:genai-prompt:1.0.0-beta4`. Support is device/model-dependent. Check structured-output availability, close clients on teardown, and measure prefix caching rather than assuming it helps.
+- Current documented Prompt API dependency is `com.google.mlkit:genai-prompt:1.0.0`. Support is device/model-dependent. Check structured-output availability, close clients on teardown, and measure prefix caching rather than assuming it helps.
+
+First interactive slice: Studio Tools → Device AI. Session-only short text, explicit readiness check and confirmed model download with progress; 2,000 UTF-16 input cap, actual Nano token preflight, 256 output tokens, cancellable streaming collected into a local draft, client closed after each operation. Copy result explicitly; no automatic insert, background work, API billing or cloud fallback. Physical-device model download/inference and latency still require verification.
 
 Plan for Aistee:
 
