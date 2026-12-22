@@ -32,6 +32,35 @@ fun AiProvider.supportedApiProcessingModes(): List<ApiProcessingMode> = when (th
 fun AiProvider.normalizeApiProcessingMode(mode: ApiProcessingMode): ApiProcessingMode =
     mode.takeIf { it in supportedApiProcessingModes() } ?: ApiProcessingMode.AUTO
 
+val deepSeekLegacyAliases: Map<String, String> = mapOf(
+    "deepseek-chat" to "none",
+    "deepseek-reasoner" to "high",
+)
+
+val deepSeekReasoningEfforts: List<String> = listOf("none", "low", "high", "max")
+
+private val deepSeekModelAliases = mapOf(
+    "deepseek-chat" to "deepseek-flash",
+    "deepseek-reasoner" to "deepseek-flash",
+    "deepseek-v4-flash" to "deepseek-flash",
+)
+
+private val deepSeekReasoningModels = setOf("deepseek-flash", "deepseek-v4-pro") +
+    deepSeekModelAliases.keys
+
+fun deepSeekCanonicalModel(model: String): String = deepSeekModelAliases[model] ?: model
+
+fun deepSeekSupportsReasoningEffort(model: String): Boolean = model in deepSeekReasoningModels
+
+fun normalizeDeepSeekReasoningEffort(
+    provider: AiProvider,
+    model: String,
+    effort: String?,
+): String? {
+    if (provider != AiProvider.DEEPSEEK || !deepSeekSupportsReasoningEffort(model)) return null
+    return effort?.trim()?.lowercase()?.takeIf { it in deepSeekReasoningEfforts }
+}
+
 @Serializable
 enum class ProviderExecutionSource {
     API_KEY,
@@ -163,7 +192,8 @@ enum class ClientToolCallingStrategy {
 }
 
 fun AiProvider.reasoningControlStrategy(): ReasoningControlStrategy = when (this) {
-    AiProvider.ALL -> ReasoningControlStrategy.PER_PROVIDER
+    AiProvider.ALL,
+    AiProvider.DEEPSEEK -> ReasoningControlStrategy.PER_PROVIDER
     AiProvider.CLAUDE -> ReasoningControlStrategy.MODEL_CAPABILITY_METADATA
     else -> ReasoningControlStrategy.PROVIDER_DEFAULT
 }

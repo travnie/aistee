@@ -62,7 +62,7 @@ class ProviderUsageMetadataTest {
             AiProvider.OPENROUTER, "openrouter/free", buildJsonArray {}, stream = true
         )
         val deepSeek = service.buildOpenAiCompatibleRequestPayload(
-            AiProvider.DEEPSEEK, "deepseek-v4-flash", buildJsonArray {}, stream = true
+            AiProvider.DEEPSEEK, "deepseek-flash", buildJsonArray {}, stream = true
         )
         assertEquals("true", openRouter.getValue("usage").jsonObject.getValue("include").jsonPrimitive.content)
         assertFalse("usage" in deepSeek)

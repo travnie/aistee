@@ -76,6 +76,26 @@ class NativeChatMergeTest {
     }
 
     @Test
+    fun foregroundReasoningEditPreservesBackgroundAnswer() {
+        val deepSeek = chat.copy(
+            selectedProvider = AiProvider.DEEPSEEK,
+            selectedModel = AiProvider.DEEPSEEK.defaultModel,
+        )
+        val original = base.copy(conversations = listOf(deepSeek))
+        val foreground = original.copy(
+            conversations = listOf(deepSeek.copy(deepSeekReasoningEffort = "max")),
+        )
+        val background = original.copy(
+            conversations = listOf(deepSeek.copy(messages = listOf(user, reply))),
+        )
+
+        val merged = requireNotNull(mergeNativeChatChanges(original, foreground, background).activeConversation)
+
+        assertEquals("max", merged.deepSeekReasoningEffort)
+        assertEquals(listOf(user, reply), merged.messages)
+    }
+
+    @Test
     fun repeatedStaleSnapshotsDoNotErasePreviouslyMergedBackgroundTurn() {
         val edited = base.copy(conversations = listOf(chat.copy(draft = "a")))
         val current = base.copy(conversations = listOf(chat.copy(messages = listOf(user, reply))))

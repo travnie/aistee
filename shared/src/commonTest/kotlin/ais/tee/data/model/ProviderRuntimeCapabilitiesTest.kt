@@ -133,6 +133,28 @@ class ProviderRuntimeCapabilitiesTest {
     }
 
     @Test
+    fun deepSeekUsesPerProviderReasoningControls() {
+        assertEquals(
+            ReasoningControlStrategy.PER_PROVIDER,
+            AiProvider.DEEPSEEK.reasoningControlStrategy(),
+        )
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), AiProvider.DEEPSEEK.availableModels)
+        assertEquals("deepseek-flash", AiProvider.DEEPSEEK.defaultModel)
+        assertTrue(deepSeekSupportsReasoningEffort("deepseek-flash"))
+        assertTrue(deepSeekSupportsReasoningEffort("deepseek-v4-pro"))
+        assertTrue(deepSeekSupportsReasoningEffort("deepseek-v4-flash"))
+        assertFalse(deepSeekSupportsReasoningEffort("deepseek-v4-unknown"))
+        assertEquals(
+            "low",
+            normalizeDeepSeekReasoningEffort(AiProvider.DEEPSEEK, "deepseek-flash", " LOW "),
+        )
+        assertEquals(
+            null,
+            normalizeDeepSeekReasoningEffort(AiProvider.KIMI, "kimi-k2.6", "high"),
+        )
+    }
+
+    @Test
     fun claudeUsesModelCapabilityMetadataAndOpaqueContentReplay() {
         assertEquals(
             ReasoningControlStrategy.MODEL_CAPABILITY_METADATA,

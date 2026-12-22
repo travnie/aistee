@@ -48,6 +48,7 @@ internal data class NativeChatSendRequest(
     val providersToRun: List<AiProvider>,
     val selectedModel: String,
     val apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
+    val deepSeekReasoningEffort: String? = null,
     val apiKeys: ApiKeyConfig,
     val systemInstruction: String?,
     val profile: Profile?,
@@ -78,6 +79,9 @@ internal data class NativeChatSendRequest(
             )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
     }
     init {
+        require(deepSeekReasoningEffort == null || targetProvider == AiProvider.DEEPSEEK) {
+            "DeepSeek reasoning effort applies only to a direct DeepSeek send"
+        }
         require(openAiToolRequestScope == null || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
                 chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
@@ -183,6 +187,7 @@ internal suspend fun executeNativeChatSend(
             provider = provider,
             modelName = model,
             apiProcessingMode = processingMode,
+            deepSeekReasoningEffort = request.deepSeekReasoningEffort?.takeIf { provider == AiProvider.DEEPSEEK },
             apiKeys = request.apiKeys,
             systemInstruction = request.systemInstruction,
             profile = request.profile,

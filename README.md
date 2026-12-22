@@ -36,7 +36,7 @@ Minimum Android version: **8.0 (API 26)**.
 | | Already implemented |
 | --- | --- |
 | :globe_with_meridians: **Web chats** | Provider-owned WebView sessions, uploads, favorites, encrypted bookmarks with reviewed browser import, Prompt Vault transfers and an optional reading bar |
-| :speech_balloon: **Native + API** | Gemini, OpenAI, Claude, compatible gateways and eligible ChatGPT-plan sign-in; compare, streaming and provider-scoped history |
+| :speech_balloon: **Native + API** | Gemini, OpenAI, Claude, DeepSeek, compatible gateways and eligible ChatGPT-plan sign-in; compare, streaming and provider-scoped history |
 | :card_file_box: **Local workspace** | Projects, editable Library assets, optional side-by-side chat and Library, Markdown/Docbench previews |
 | :toolbox: **Tools & skills** | Token counting, Bench actions, QR generation, explicit skill trust, sandbox execution and [scoped MCP tools](docs/mcp-verification.md) |
 | :iphone: **Android** | Adaptive Material 3 UI, conversation widgets, notifications and native Direct Reply |
@@ -75,6 +75,7 @@ Android also accepts shared text, images and application files. Web content is s
 | Google AI Studio | Browser tab preview | Google account in browser, first sign-in unverified | Via AI Studio | Browser-owned | Web chat picker → AI Studio. Encrypted Draft Vault, saved prompts and Studio instruction copy |
 | Google Antigravity | Browser tab preview | Google account in browser; remote session unverified | Provider-owned | Browser-owned | [Remote Control dashboard](https://antigravity.google.com/) ([docs](https://antigravity.google/docs/remote-control/)); local Draft Vault, Prompt Vault and Studio instruction copy |
 | DeepSeek Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
+| DeepSeek API | Direct provider | API key | N/A | Native request state | `deepseek-flash` / `deepseek-v4-pro`; per-chat thinking effort and cache-hit usage |
 | Kimi Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Mistral Vibe Web | Full | Provider WebView | Yes | Generating + unread | Provider-scoped activity tracking |
 | Qwen Web | Partial | Provider sign-in surface; embedded flow unverified | Documented; embedded unverified | Not yet | Needs device verification |
@@ -91,7 +92,7 @@ Android also accepts shared text, images and application files. Web content is s
 | Vercel AI Gateway | Native gateway | API key | N/A | Native request state | Live compatible text-model catalog; account/key budgets remain the spend boundary |
 | Custom endpoint | Native gateway | Your HTTPS base URL, optional key | N/A | Native request state | Any OpenAI-compatible server; live `/models` catalog; excluded from default All Models compare |
 
-Direct Gemini, OpenAI and Claude chats use provider-scoped history and cancellable streaming. Gateway catalogs refresh live; All Models uses direct providers only, avoiding duplicate aggregator routes.
+Direct Gemini, OpenAI, Claude and DeepSeek chats use provider-scoped history and cancellable streaming. DeepSeek also offers per-chat thinking effort and current canonical model ids. Gateway catalogs refresh live; All Models uses direct providers only, avoiding duplicate aggregator routes.
 
 Provider-specific verification and API research live in [docs/provider-capability-research.md](docs/provider-capability-research.md). Native transport details and account-plan work live in [docs/provider-runtime.md](docs/provider-runtime.md).
 

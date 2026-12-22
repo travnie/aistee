@@ -292,12 +292,12 @@ enum class AiProvider(
         id = "deepseek",
         displayName = "DeepSeek AI",
         shortName = "DeepSeek",
-        defaultModel = "deepseek-v4-flash",
+        defaultModel = "deepseek-flash",
         availableModels = listOf(
-            "deepseek-v4-flash",
+            "deepseek-flash",
             "deepseek-v4-pro",
         ),
-        description = "DeepSeek V4 models with long context, reasoning, coding, and agent capabilities",
+        description = "DeepSeek Flash and V4 Pro with long context, reasoning, coding, and agent capabilities",
     ),
     KIMI(
         id = "kimi",

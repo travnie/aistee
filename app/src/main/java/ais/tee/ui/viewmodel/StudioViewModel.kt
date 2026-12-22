@@ -168,6 +168,7 @@ data class PendingChatContextWarning(
     val conversationId: String,
     val provider: AiProvider,
     val model: String,
+    val deepSeekReasoningEffort: String? = null,
     val mcpSelectionId: Long? = null,
 ) {
     override fun toString(): String = "PendingChatContextWarning(warning=$warning, prompt=<redacted>)"
@@ -305,6 +306,8 @@ data class StudioUiState(
         get() = nativeChat.activeConversation?.selectedModel ?: "all"
     val apiProcessingMode: ApiProcessingMode
         get() = nativeChat.activeConversation?.apiProcessingMode ?: ApiProcessingMode.AUTO
+    val deepSeekReasoningEffort: String?
+        get() = nativeChat.activeConversation?.deepSeekReasoningEffort
     val includeSystemProfileInChat: Boolean
         get() = nativeChat.activeConversation?.includeSystemProfile ?: true
     val chatGptPlanClientId: String?
@@ -526,6 +529,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         messages = welcomeChatMessages(),
         selectedProvider = template?.selectedProvider ?: AiProvider.ALL,
         selectedModel = template?.selectedModel ?: "all",
+        deepSeekReasoningEffort = template?.deepSeekReasoningEffort,
         // Keep the funding route: dropping it would silently move ChatGPT to the API key.
         chatGptPlanClientId = template?.chatGptPlanClientId,
         includeSystemProfile = template?.includeSystemProfile ?: true,
@@ -1596,6 +1600,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             messages = messages,
             selectedProvider = template?.selectedProvider ?: AiProvider.ALL,
             selectedModel = template?.selectedModel ?: "all",
+            deepSeekReasoningEffort = template?.deepSeekReasoningEffort,
             chatGptPlanClientId = template?.chatGptPlanClientId,
             includeSystemProfile = template?.includeSystemProfile ?: true,
             projectId = template?.projectId ?: DEFAULT_PROJECT_ID,
@@ -1833,6 +1838,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 selectedProvider = provider,
                 selectedModel = newModel,
                 apiProcessingMode = provider.normalizeApiProcessingMode(conversation.apiProcessingMode),
+                deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(
+                    provider, newModel, conversation.deepSeekReasoningEffort,
+                ),
             )
         }
         if (provider.usesLiveGatewayModelCatalog()) refreshGatewayModelCatalog(provider)
@@ -1901,9 +1909,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setChatModel(modelName: String) {
-        if (!_uiState.value.isNativeConversationStoreReady) return
-        if (modelName != _uiState.value.selectedChatModel) revokeNativeMcpSession()
-        updateActiveNativeConversation { it.copy(selectedModel = modelName) }
+        val state = _uiState.value
+        if (!state.isNativeConversationStoreReady) return
+        val provider = state.selectedChatProvider
+        val normalizedModel = if (provider == AiProvider.DEEPSEEK) {
+            deepSeekCanonicalModel(modelName)
+        } else {
+            modelName
+        }
+        if (normalizedModel != state.selectedChatModel) revokeNativeMcpSession()
+        updateActiveNativeConversation { conversation ->
+            conversation.copy(
+                selectedModel = normalizedModel,
+                deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(
+                    provider,
+                    normalizedModel,
+                    conversation.deepSeekReasoningEffort ?: deepSeekLegacyAliases[modelName],
+                ),
+            )
+        }
     }
 
     fun setApiProcessingMode(mode: ApiProcessingMode) {
@@ -1912,6 +1936,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val normalized = state.selectedChatProvider.normalizeApiProcessingMode(mode)
         if (normalized != state.apiProcessingMode) revokeNativeMcpSession()
         updateActiveNativeConversation { it.copy(apiProcessingMode = normalized) }
+    }
+
+    fun setDeepSeekReasoningEffort(effort: String?) {
+        val state = _uiState.value
+        if (!state.isNativeConversationStoreReady) return
+        require(effort == null || effort in deepSeekReasoningEfforts) {
+            "Unsupported DeepSeek reasoning effort"
+        }
+        val normalized = normalizeDeepSeekReasoningEffort(
+            state.selectedChatProvider, state.selectedChatModel, effort,
+        )
+        if (normalized == state.deepSeekReasoningEffort) return
+        updateActiveNativeConversation { it.copy(deepSeekReasoningEffort = normalized) }
     }
 
     fun refreshGatewayModelCatalog(provider: AiProvider) {
@@ -2362,6 +2399,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     conversationId = conversationId,
                     provider = state.selectedChatProvider,
                     model = state.selectedChatModel,
+                    deepSeekReasoningEffort = state.deepSeekReasoningEffort,
                     mcpSelectionId = mcpSelectionId,
                 ),
             )
@@ -2372,7 +2410,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun isSameChatTarget(a: StudioUiState, b: StudioUiState): Boolean =
         a.nativeChat.activeConversationId == b.nativeChat.activeConversationId &&
             a.selectedChatProvider == b.selectedChatProvider &&
-            a.selectedChatModel == b.selectedChatModel
+            a.selectedChatModel == b.selectedChatModel &&
+            a.deepSeekReasoningEffort == b.deepSeekReasoningEffort
 
     private suspend fun prepareNativeChatPromptContext(state: StudioUiState): NativeChatPromptContext? {
         val profileSystemPrompt = if (state.includeSystemProfileInChat) {
@@ -2576,10 +2615,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (
             pending.conversationId != state.nativeChat.activeConversationId ||
             pending.provider != state.selectedChatProvider ||
-            pending.model != state.selectedChatModel
+            pending.model != state.selectedChatModel ||
+            pending.deepSeekReasoningEffort != state.deepSeekReasoningEffort
         ) {
             _uiState.update { it.copy(pendingChatContextWarning = null) }
-            showSnackbar("The chat or model changed. Send the message again to recheck its size.")
+            showSnackbar("The chat, model or thinking effort changed. Send the message again to recheck its size.")
             return false
         }
         return sendChatMessage(pending.prompt, ignoreContextBudget = true)
@@ -2879,6 +2919,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         providersToRun = providersToRun,
                         selectedModel = _uiState.value.selectedChatModel,
                         apiProcessingMode = _uiState.value.apiProcessingMode,
+                        deepSeekReasoningEffort = initialState.deepSeekReasoningEffort,
                         apiKeys = apiKeys,
                         systemInstruction = promptContext.systemPrompt,
                         profile = promptContext.activeProfile,

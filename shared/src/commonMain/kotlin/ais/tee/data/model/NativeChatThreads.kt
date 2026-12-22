@@ -36,6 +36,7 @@ data class NativeChatConversation(
     val selectedProvider: AiProvider = AiProvider.ALL,
     val selectedModel: String = "all",
     val apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
+    val deepSeekReasoningEffort: String? = null,
     /**
      * Issued client ID of the ChatGPT account whose plan funds ChatGPT replies in this chat.
      * Null: ChatGPT uses the API key. Set only by the user; never switched to make a send work.
@@ -155,6 +156,9 @@ fun NativeChatConversation.forkAt(
         selectedProvider = provider,
         selectedModel = model,
         apiProcessingMode = provider.normalizeApiProcessingMode(apiProcessingMode),
+        deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(
+            provider, model, deepSeekReasoningEffort,
+        ),
         replyEpoch = 0L,
         forkedFrom = NativeChatForkOrigin(
             sourceConversationId = id,
@@ -239,15 +243,25 @@ fun NativeChatArchive.normalized(): NativeChatArchive? {
         val id = conversation.id.trim()
         if (id.isEmpty() || !seenIds.add(id)) return@mapNotNull null
         val provider = conversation.selectedProvider
+        val selectedModel = when {
+            provider == AiProvider.ALL -> "all"
+            conversation.selectedModel.isNotBlank() -> {
+                val model = conversation.selectedModel
+                if (provider == AiProvider.DEEPSEEK) deepSeekCanonicalModel(model) else model
+            }
+            else -> provider.defaultModel
+        }
+        val deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(
+            provider,
+            selectedModel,
+            conversation.deepSeekReasoningEffort ?: deepSeekLegacyAliases[conversation.selectedModel],
+        )
         conversation.copy(
             id = id,
             title = conversation.title.trim().ifEmpty { DEFAULT_NATIVE_CONVERSATION_TITLE },
-            selectedModel = when {
-                provider == AiProvider.ALL -> "all"
-                conversation.selectedModel.isNotBlank() -> conversation.selectedModel
-                else -> provider.defaultModel
-            },
+            selectedModel = selectedModel,
             apiProcessingMode = provider.normalizeApiProcessingMode(conversation.apiProcessingMode),
+            deepSeekReasoningEffort = deepSeekReasoningEffort,
             projectId = conversation.projectId.trim().ifEmpty { DEFAULT_PROJECT_ID },
             draftSourceAssetIds = conversation.draftSourceAssetIds
                 .map(String::trim)

@@ -1172,6 +1172,7 @@ class AiChatService(
         tools: List<NativeToolDefinition> = emptyList(),
         executeTool: (suspend (NativeToolCall) -> NativeToolResult)? = null,
         apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
+        deepSeekReasoningEffort: String? = null,
         chatGptPlan: ChatGptPlanAuth? = null,
         openAiToolRequestScope: NativeToolRequestScope? = null,
         useOpenAiWebSearch: Boolean = false,
@@ -1180,6 +1181,9 @@ class AiChatService(
         // Configured model fallback for the custom endpoint.
         val effectiveModel = resolveEffectiveModel(provider, modelName)
             .ifEmpty { if (provider == AiProvider.CUSTOM) apiKeys.customEndpointModel.trim() else "" }
+        require(deepSeekReasoningEffort == null || provider == AiProvider.DEEPSEEK) {
+            "DeepSeek reasoning effort applies only to DeepSeek"
+        }
         require(claudeCitedDocument == null || (
             provider == AiProvider.CLAUDE && supportsClaudeDocumentCitations(effectiveModel) &&
                 apiKeys.claudeKey.isNotBlank() && prompt.isNotBlank() && prompt.length <= MAX_CLAUDE_CITED_QUESTION_CHARS &&
@@ -1365,12 +1369,14 @@ class AiChatService(
                             callOpenAiCompatibleStreamApi(
                                 config, prompt, effectiveModel, key, systemInstruction,
                                 history, provider, onTextDelta,
+                                reasoningEffort = deepSeekReasoningEffort,
                                 onResolvedModel = { resolvedModel = it }
                             )
                         } else {
                             callOpenAiCompatibleApi(
                                 config, prompt, effectiveModel, key, systemInstruction,
                                 history, provider,
+                                reasoningEffort = deepSeekReasoningEffort,
                                 onResolvedModel = { resolvedModel = it }
                             )
                         }
@@ -1790,8 +1796,11 @@ class AiChatService(
         provider: AiProvider,
         model: String,
         messages: JsonArray,
-        stream: Boolean
-    ): JsonObject = OpenAiCompatibleProtocol.buildRequestPayload(provider, model, messages, stream)
+        stream: Boolean,
+        reasoningEffort: String? = null,
+    ): JsonObject = OpenAiCompatibleProtocol.buildRequestPayload(
+        provider, model, messages, stream, reasoningEffort,
+    )
 
     // --- Google Gemini REST API ---
     internal fun buildGeminiModelUrl(
@@ -3488,6 +3497,7 @@ class AiChatService(
         config: OpenAiCompatibleProviderConfig, prompt: String, model: String, apiKey: String,
         systemInstruction: String?, conversationHistory: List<ModelChatMessage>,
         provider: AiProvider, onTextDelta: (String) -> Unit,
+        reasoningEffort: String? = null,
         onResolvedModel: (String) -> Unit = {}
     ): OpenAiCompatibleGenerationResult {
         val requestPayload = buildOpenAiCompatibleRequestPayload(
@@ -3496,7 +3506,8 @@ class AiChatService(
             messages = buildOpenAiCompatibleMessages(
                 prompt, systemInstruction, conversationHistory, provider
             ),
-            stream = true
+            stream = true,
+            reasoningEffort = reasoningEffort,
         )
         val requestBuilder = Request.Builder().url(config.endpointUrl)
             .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
@@ -3536,6 +3547,7 @@ class AiChatService(
         systemInstruction: String?,
         conversationHistory: List<ModelChatMessage>,
         provider: AiProvider,
+        reasoningEffort: String? = null,
         onResolvedModel: (String) -> Unit = {}
     ): OpenAiCompatibleGenerationResult {
         val messagesArray = buildOpenAiCompatibleMessages(
@@ -3549,7 +3561,8 @@ class AiChatService(
             provider = provider,
             model = model,
             messages = messagesArray,
-            stream = false
+            stream = false,
+            reasoningEffort = reasoningEffort,
         )
 
         val body = requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
