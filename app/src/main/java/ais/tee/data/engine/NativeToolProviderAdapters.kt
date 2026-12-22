@@ -6,6 +6,8 @@ import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.validateNativeToolResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -48,6 +50,7 @@ internal suspend fun executeNativeToolBatch(
     }
     val allowedNames = definitions.mapTo(hashSetOf()) { it.name }
     return parsedCalls.map { parsed ->
+        currentCoroutineContext().ensureActive()
         val call = parsed.call
         if (call.name !in allowedNames) {
             NativeToolResult(
@@ -359,9 +362,8 @@ internal class DeepSeekToolStreamAccumulator {
         }
         if (calls.isNotEmpty()) {
             put("tool_calls", buildJsonArray {
-                calls.forEach { (index, call) ->
+                calls.forEach { (_, call) ->
                     add(buildJsonObject {
-                        put("index", index)
                         put("id", call.id)
                         put("type", call.type
                             ?: throw IllegalArgumentException("DeepSeek stream tool call is missing type"))

@@ -9,6 +9,9 @@ import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -246,6 +249,7 @@ class DeepSeekToolCallingTest {
         }.jsonObject
         assertEquals("think", assistant["reasoning_content"]?.jsonPrimitive?.content)
         val replayedCall = assistant["tool_calls"]!!.jsonArray.single().jsonObject
+        assertEquals(setOf("id", "type", "function"), replayedCall.keys)
         assertEquals(
             "{\"text\":\"hello\"}",
             replayedCall["function"]?.jsonObject?.get("arguments")?.jsonPrimitive?.content,
@@ -468,6 +472,27 @@ class DeepSeekToolCallingTest {
             assertFalse("finish_reason=$finishReason", reply.isSimulated)
             assertTrue("finish_reason=$finishReason", deltas.isEmpty())
         }
+    }
+
+    @Test
+    fun cancellationBetweenToolCallsPreventsNextExecution() = runBlocking {
+        val calls = listOf("call_1", "call_2").map { callId ->
+            ParsedProviderToolCall(NativeToolCall(callId, tool.name, buildJsonObject {}))
+        }
+        val executions = mutableListOf<String>()
+        val batch = async {
+            executeNativeToolBatch(calls, listOf(tool)) { call ->
+                executions += call.callId
+                if (call.callId == "call_1") {
+                    currentCoroutineContext().cancel()
+                }
+                NativeToolResult(call.callId, call.name, "tool ok")
+            }
+        }
+        batch.join()
+
+        assertTrue(batch.isCancelled)
+        assertEquals(listOf("call_1"), executions)
     }
 
     @Test
