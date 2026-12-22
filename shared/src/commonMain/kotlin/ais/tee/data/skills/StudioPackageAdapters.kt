@@ -9,7 +9,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /** Host packaging variants are generated from the same portable source and never persisted. */
-enum class StudioPackageHost { PORTABLE, CLAUDE_CODE, CODEX, GEMINI_CLI }
+enum class StudioPackageHost { PORTABLE, CLAUDE_CODE, CODEX, GEMINI_CLI, ANTIGRAVITY, GROK_BUILD, CURSOR }
 
 object StudioPackageAdapters {
     private val pluginName = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -24,19 +24,25 @@ object StudioPackageAdapters {
             "Invalid canonical plugin name."
         }
         // Claude Code reserves the claude-* prefix. Do not silently invent a second identity.
-        if (host == StudioPackageHost.CLAUDE_CODE) {
+        if (host == StudioPackageHost.CLAUDE_CODE || host == StudioPackageHost.GROK_BUILD) {
             require(!name.startsWith("claude-")) {
                 "Claude Code reserves names starting with claude-. Rename the plugin before export."
             }
         }
 
         val files = LinkedHashMap(source.files)
+        val interfaceMetadata = root["extensions"]?.jsonObject?.get("com.openai")
+            ?.jsonObject?.get("interface")?.jsonObject
+        val displayName = interfaceMetadata?.get("displayName")?.jsonPrimitive?.content
+        val hasIcon = STUDIO_ICON_PATH in source.attachments
         val manifestPath = when (host) {
             StudioPackageHost.PORTABLE -> error("Portable source already returned.")
-            StudioPackageHost.CLAUDE_CODE -> ".claude-plugin/plugin.json"
+            StudioPackageHost.CLAUDE_CODE, StudioPackageHost.GROK_BUILD -> ".claude-plugin/plugin.json"
             StudioPackageHost.CODEX -> ".codex-plugin/plugin.json"
             // Gemini CLI reads the extension manifest from the package root.
             StudioPackageHost.GEMINI_CLI -> "gemini-extension.json"
+            StudioPackageHost.ANTIGRAVITY -> ".antigravity-plugin/plugin.json"
+            StudioPackageHost.CURSOR -> ".cursor-plugin/plugin.json"
         }
         val servers = source.files["mcp.json"]?.let { canonical ->
             Json.parseToJsonElement(canonical).jsonObject
@@ -50,12 +56,27 @@ object StudioPackageAdapters {
                     remote.getValue("url").jsonPrimitive.content
                 }
         }
-        // Root plugin.json remains authoritative; host manifests are derived overlays.
+        // Native-only targets use their own root MCP format; do not ship a conflicting portable manifest.
+        if (host == StudioPackageHost.ANTIGRAVITY || host == StudioPackageHost.CURSOR) {
+            files.remove("plugin.json")
+            files.remove("mcp.json")
+        }
         files[manifestPath] = buildJsonObject {
+            if (host == StudioPackageHost.ANTIGRAVITY) {
+                put("\$schema", "https://antigravity.google/schemas/v1/plugin.json")
+            }
             put("name", name)
             put("version", version)
             put("description", description)
+            if (host != StudioPackageHost.GEMINI_CLI) {
+                listOf("author", "license", "homepage").forEach { key -> root[key]?.let { put(key, it) } }
+            }
+            if (host == StudioPackageHost.CURSOR || host == StudioPackageHost.ANTIGRAVITY) {
+                displayName?.let { put("displayName", it) }
+                if (hasIcon) put("logo", STUDIO_ICON_PATH)
+            }
             if (host == StudioPackageHost.CODEX) {
+                interfaceMetadata?.let { put("interface", it) }
                 if (source.files.keys.any { it.startsWith("skills/") && it.endsWith("/SKILL.md") }) {
                     put("skills", "./skills/")
                 }
@@ -73,21 +94,28 @@ object StudioPackageAdapters {
             }
         }.toString()
 
-        // Codex and Claude Code consume the shared .mcp.json overlay; Gemini CLI does not.
+        // Target-specific mapping from the single portable server list.
         if (host != StudioPackageHost.GEMINI_CLI) {
             servers?.let { parsed ->
-                files[".mcp.json"] = buildJsonObject {
+                val mcpPath = when (host) {
+                    StudioPackageHost.ANTIGRAVITY -> "mcp_config.json"
+                    StudioPackageHost.CURSOR -> "mcp.json"
+                    else -> ".mcp.json"
+                }
+                files[mcpPath] = buildJsonObject {
                     putJsonObject("mcpServers") {
                         parsed.forEach { (alias, endpoint) ->
                             putJsonObject(alias) {
-                                if (host == StudioPackageHost.CLAUDE_CODE) put("type", "http")
-                                put("url", endpoint)
+                                if (host == StudioPackageHost.CLAUDE_CODE || host == StudioPackageHost.GROK_BUILD) {
+                                    put("type", "http")
+                                }
+                                put(if (host == StudioPackageHost.ANTIGRAVITY) "serverUrl" else "url", endpoint)
                             }
                         }
                     }
                 }.toString()
             }
         }
-        return StudioPackageFiles(source.name, files)
+        return StudioPackageFiles(source.name, files, source.attachments)
     }
 }

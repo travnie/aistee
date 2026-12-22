@@ -128,4 +128,52 @@ class StudioPackageBuilderTest {
             )
         }
     }
+    @Test
+    fun preservesMetadataAndSupportFiles() {
+        val reference = byteArrayOf(1, 2, 3)
+        val pack = StudioPackageBuilder.createPlugin(
+            "example", "Description", listOf(skill("first"), skill("second")),
+            metadata = StudioPackageMetadata("1.2.3-beta.1", "Example Kit", "Team", "MIT", "https://example.org/"),
+            attachments = mapOf("skills/first/references/guide.md" to reference,
+                "skills/second/scripts/run.sh" to byteArrayOf(42), "assets/data.bin" to byteArrayOf(0, -1))
+        )
+        val root = Json.parseToJsonElement(pack.files.getValue("plugin.json")).jsonObject
+        assertEquals("1.2.3-beta.1", root.getValue("version").jsonPrimitive.content)
+        assertEquals("Team", root.getValue("author").jsonObject.getValue("name").jsonPrimitive.content)
+        assertEquals("MIT", root.getValue("license").jsonPrimitive.content)
+        assertEquals("https://example.org/", root.getValue("homepage").jsonPrimitive.content)
+        assertEquals("Example Kit", root.getValue("extensions").jsonObject
+            .getValue("com.openai").jsonObject.getValue("interface").jsonObject
+            .getValue("displayName").jsonPrimitive.content)
+        assertEquals(6, pack.paths.size)
+        reference[0] = 9
+        assertTrue(byteArrayOf(1, 2, 3).contentEquals(pack.attachments.getValue("skills/first/references/guide.md")))
+    }
+
+    @Test
+    fun rejectsUnsafeOrOrphanFilesAndInvalidMetadata() {
+        val bytes = byteArrayOf(1)
+        for (path in listOf("assets/../escape", ".mcp.json", "skills/first/SKILL.md",
+            "skills/absent/references/guide.md", "assets/.env", "assets/icon.png")) {
+            assertFailsWith<IllegalArgumentException>(path) {
+                StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                    attachments = mapOf(path to bytes))
+            }
+        }
+        for (paths in listOf(listOf("assets/Guide.md", "assets/guide.md"),
+            listOf("assets/guide", "assets/GUIDE/file.md"))) {
+            assertFailsWith<IllegalArgumentException> {
+                StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                    attachments = paths.associateWith { bytes })
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                metadata = StudioPackageMetadata(version = "1.0"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                attachments = mapOf("assets/big.bin" to ByteArray(STUDIO_ATTACHMENT_MAX_BYTES + 1)))
+        }
+    }
 }

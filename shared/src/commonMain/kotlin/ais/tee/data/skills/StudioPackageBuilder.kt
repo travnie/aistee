@@ -8,8 +8,46 @@ import kotlinx.serialization.json.put
 data class StudioPackageFiles(
     val name: String,
     val files: Map<String, String>,
+    val attachments: Map<String, ByteArray> = emptyMap(),
 ) {
-    override fun toString(): String = "StudioPackageFiles(files=" + files.size + ")"
+    val paths: Set<String> get() = files.keys + attachments.keys
+    override fun toString(): String = "StudioPackageFiles(files=" + paths.size + ")"
+}
+
+data class StudioPackageMetadata(
+    val version: String = "0.1.0",
+    val displayName: String = "",
+    val author: String = "",
+    val license: String = "",
+    val homepage: String = "",
+)
+
+const val STUDIO_ICON_PATH = "assets/icon.png"
+const val STUDIO_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024
+const val STUDIO_ATTACHMENTS_MAX_BYTES = 6 * 1024 * 1024
+const val STUDIO_ATTACHMENT_MAX_COUNT = 64
+
+/** Only explicit skill support files or package assets, never generated manifests or credentials. */
+fun studioAttachmentPathAllowed(path: String): Boolean {
+    val parts = path.split('/')
+    if (path.length !in 1..240 || parts.size > 12 ||
+        parts.any { it.length !in 1..100 || it.startsWith('.') ||
+            !it.all { ch -> ch.isLetterOrDigit() || ch in "._- " } ||
+            it.endsWith('.') || it.endsWith(' ') }) return false
+    return (parts.size >= 2 && parts[0] == "assets") ||
+        (parts.size >= 4 && parts[0] == "skills" &&
+            parts[2] in setOf("references", "scripts", "assets"))
+}
+
+private fun validStudioIcon(bytes: ByteArray): Boolean {
+    if (bytes.size < 33 || !bytes.take(8).map { it.toInt() and 255 }
+            .equals(listOf(137, 80, 78, 71, 13, 10, 26, 10))) return false
+    if (bytes.sliceArray(8..15).map { it.toInt() and 255 } != listOf(0, 0, 0, 13, 73, 72, 68, 82)) return false
+    fun dimension(offset: Int): Long = (offset..offset + 3).fold(0L) { acc, i ->
+        (acc shl 8) or (bytes[i].toLong() and 255L)
+    }
+    val width = dimension(16)
+    return width in 128L..2048L && dimension(20) == width
 }
 
 /** Only an exported MCP mapping: no connection, credentials or execution. */
@@ -18,7 +56,7 @@ data class StudioMcpServer(val name: String, val url: String)
 /**
  * Portable Agent Plugins 1.0 package builder for the existing Studio.
  * Standalone SKILL.md creation continues through AgentSkillDraftFactory and the local library.
- * A list of skill sources is used so a later multi-select UI will not require a second builder.
+ * Compose selected skill sources and support files without installing or enabling them.
  */
 object StudioPackageBuilder {
     private val packageName = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -34,6 +72,8 @@ object StudioPackageBuilder {
         description: String,
         skillSources: List<String>,
         mcpServers: List<StudioMcpServer> = emptyList(),
+        metadata: StudioPackageMetadata = StudioPackageMetadata(),
+        attachments: Map<String, ByteArray> = emptyMap(),
     ): StudioPackageFiles {
         val id = name.trim()
         require(id.length in 1..64 && packageName.matches(id)) {
@@ -98,11 +138,67 @@ object StudioPackageBuilder {
             }
             validatedServers[server.name] = endpoint
         }
+        val version = metadata.version.trim()
+        require(version.length <= 64 &&
+            Regex("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$").matches(version)) {
+            "Enter a semantic version such as 1.0.0."
+        }
+        require(metadata.displayName.length <= 80 && metadata.author.length <= 120 &&
+            metadata.license.length <= 80 && metadata.homepage.length <= 2048 &&
+            listOf(metadata.displayName, metadata.author, metadata.license, metadata.homepage)
+                .all { value -> value.none { it.code < 32 || it.code == 127 } }) {
+            "Plugin metadata is too long or contains control characters."
+        }
+        val homepage = metadata.homepage.trim()
+        require(homepage.isEmpty() || (mcpUrl.matches(homepage) && homepage.none(Char::isWhitespace))) {
+            "Homepage must be an HTTPS URL without credentials, query or fragment."
+        }
+        require(attachments.size <= STUDIO_ATTACHMENT_MAX_COUNT &&
+            attachments.values.sumOf { it.size.toLong() } <= STUDIO_ATTACHMENTS_MAX_BYTES) {
+            "Too many or oversized support files (64 files, 6 MiB total)."
+        }
+        val attachmentPaths = attachments.keys
+        require(attachmentPaths.size == attachmentPaths.map { it.lowercase() }.distinct().size) {
+            "Duplicate support file paths."
+        }
+        val foldedPaths = attachmentPaths.map { it.lowercase() }.toSet()
+        require(foldedPaths.none { path ->
+            path.split('/').dropLast(1).runningReduce { parent, part -> "$parent/$part" }.any { it in foldedPaths }
+        }) { "Support file path conflicts with a directory." }
+        attachments.forEach { (path, bytes) ->
+            require(studioAttachmentPathAllowed(path) && bytes.size in 1..STUDIO_ATTACHMENT_MAX_BYTES) {
+                "Invalid or oversized support file. Use assets/ or skills/<name>/references, scripts, assets."
+            }
+            if (path.startsWith("skills/")) require(path.split('/')[1] in sourcesByName) {
+                "Support files must belong to an included skill."
+            }
+            if (path.equals(STUDIO_ICON_PATH, ignoreCase = true)) require(path == STUDIO_ICON_PATH && validStudioIcon(bytes)) {
+                "Plugin icon must be a square PNG, 128–2048 pixels."
+            }
+        }
         val manifest = buildJsonObject {
             put("\$schema", "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
             put("name", id)
-            put("version", "0.1.0")
+            put("version", version)
             put("description", description.trim())
+            metadata.author.trim().takeIf(String::isNotEmpty)?.let { author ->
+                putJsonObject("author") { put("name", author) }
+            }
+            metadata.license.trim().takeIf(String::isNotEmpty)?.let { put("license", it) }
+            homepage.takeIf(String::isNotEmpty)?.let { put("homepage", it) }
+            if (metadata.displayName.isNotBlank() || STUDIO_ICON_PATH in attachments) {
+                putJsonObject("extensions") {
+                    putJsonObject("com.openai") {
+                        putJsonObject("interface") {
+                            metadata.displayName.trim().takeIf(String::isNotEmpty)?.let { put("displayName", it) }
+                            if (STUDIO_ICON_PATH in attachments) {
+                                put("logo", "./$STUDIO_ICON_PATH")
+                                put("composerIcon", "./$STUDIO_ICON_PATH")
+                            }
+                        }
+                    }
+                }
+            }
         }.toString()
         val files = linkedMapOf("plugin.json" to manifest)
         sourcesByName.forEach { (skillName, source) ->
@@ -121,6 +217,6 @@ object StudioPackageBuilder {
                 }
             }.toString()
         }
-        return StudioPackageFiles(id, files)
+        return StudioPackageFiles(id, files, attachments.mapValues { it.value.copyOf() })
     }
 }

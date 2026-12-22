@@ -62,10 +62,31 @@ internal fun StudioPluginPackageReviewDialog(
                         label = { Text("Gemini CLI") },
                         modifier = Modifier.testTag("studio_export_gemini")
                     )
+                    FilterChip(
+                        selected = host == StudioPackageHost.ANTIGRAVITY,
+                        onClick = { onHostChanged(StudioPackageHost.ANTIGRAVITY) },
+                        label = { Text("Antigravity") },
+                        modifier = Modifier.testTag("studio_export_antigravity")
+                    )
+                    FilterChip(
+                        selected = host == StudioPackageHost.GROK_BUILD,
+                        onClick = { onHostChanged(StudioPackageHost.GROK_BUILD) },
+                        label = { Text("Grok Build") },
+                        modifier = Modifier.testTag("studio_export_grok")
+                    )
+                    FilterChip(
+                        selected = host == StudioPackageHost.CURSOR,
+                        onClick = { onHostChanged(StudioPackageHost.CURSOR) },
+                        label = { Text("Cursor") },
+                        modifier = Modifier.testTag("studio_export_cursor")
+                    )
                 }
                 Text("This ZIP will contain:", style = MaterialTheme.typography.bodyMedium)
-                exportDraft.getOrNull()?.files?.keys?.forEach { path ->
-                    Text(path, style = MaterialTheme.typography.bodySmall)
+                exportDraft.getOrNull()?.let { derived ->
+                    derived.paths.sorted().forEach { path ->
+                        val size = derived.attachments[path]?.size
+                        Text(if (size == null) path else "$path · $size B", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 exportDraft.exceptionOrNull()?.message?.let { message ->
                     Text(message, color = MaterialTheme.colorScheme.error,
@@ -83,13 +104,19 @@ internal fun StudioPluginPackageReviewDialog(
                         StudioPackageHost.GEMINI_CLI ->
                             "gemini-extension.json at the package root with inline MCP servers " +
                                 "(httpUrl); skills load from the conventional skills/ directory."
+                        StudioPackageHost.ANTIGRAVITY ->
+                            "Native Antigravity manifest and mcp_config.json. Marketplace requires publisher metadata and a logo; validate with agy plugin validate --strict."
+                        StudioPackageHost.GROK_BUILD ->
+                            "Grok Build reads Claude-compatible plugin and MCP configuration; validate with grok plugin validate."
+                        StudioPackageHost.CURSOR ->
+                            "Native Cursor manifest and mcp.json. Local package, not a marketplace submission."
                         StudioPackageHost.PORTABLE -> "Portable Agent Plugins 1.0 draft."
                     },
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
                     "Export does not connect MCP, register an app, grant permissions, " +
-                        "or install or publish anything.",
+                        "or install or publish anything. Review included scripts and assets before installation on another host.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
