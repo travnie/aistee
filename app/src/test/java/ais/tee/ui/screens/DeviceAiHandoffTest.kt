@@ -11,7 +11,10 @@ import ais.tee.data.engine.devicePromptAllowed
 import ais.tee.data.engine.nanoAvailability
 import ais.tee.data.engine.nanoInputFits
 import com.google.mlkit.genai.common.FeatureStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,6 +89,19 @@ class DeviceAiHandoffTest {
         assertEquals(GalleryInstall.PLAY, chooseGalleryInstall(GalleryInstall.PLAY, both))
         assertEquals(GalleryInstall.APK, chooseGalleryInstall(GalleryInstall.PLAY, mapOf(GalleryInstall.APK to true)))
         assertNull(chooseGalleryInstall(GalleryInstall.APK, emptyMap()))
+    }
+
+    @Test
+    fun deviceOperationCompletionRunsEvenWhenCancelledBeforeStart() {
+        runBlocking {
+            val finished = CompletableDeferred<Throwable?>()
+            val operation = launchDeviceOperation(
+                onStarted = { it.cancel() },
+                onFinished = { _, cause -> finished.complete(cause) },
+            ) { error("Cancelled operation must not execute") }
+            assertTrue(withTimeout(5_000) { finished.await() } is CancellationException)
+            assertTrue(operation.isCancelled)
+        }
     }
 
     @Test

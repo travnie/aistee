@@ -43,12 +43,28 @@ import ais.tee.data.engine.OnDeviceNano
 import ais.tee.data.engine.devicePromptAllowed
 import ais.tee.share.copyPlainTextToClipboard
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
+
+// Track the job before start; dispatch cleanup through the owning UI scope, even on pre-start cancellation.
+internal fun CoroutineScope.launchDeviceOperation(
+    onStarted: (Job) -> Unit,
+    onFinished: (Job, Throwable?) -> Unit,
+    action: suspend () -> Unit,
+): Job {
+    val pending = launch(start = CoroutineStart.LAZY) { action() }
+    onStarted(pending)
+    pending.invokeOnCompletion { cause ->
+        launch { onFinished(pending, cause) }
+    }
+    pending.start()
+    return pending
+}
 
 @Composable
 internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
@@ -63,22 +79,32 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
     var downloadProgress by remember { mutableStateOf<Long?>(null) }
     var installedGalleries by remember { mutableStateOf<Map<GalleryInstall, Boolean>?>(null) }
     var selectedGallery by remember { mutableStateOf<GalleryInstall?>(null) }
-    var galleryLaunching by remember { mutableStateOf(false) }
     var galleryLaunchJob by remember { mutableStateOf<Job?>(null) }
+    val galleryLaunching = galleryLaunchJob != null
     var confirmGallery by remember { mutableStateOf<GalleryInstall?>(null) }
     var confirmDownload by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
 
     fun runNano(action: suspend () -> Unit) {
-        if (job != null || galleryLaunching || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (job != null || galleryLaunchJob != null || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         nanoNotice = null
         downloadProgress = null
-        val pending = scope.launch(start = CoroutineStart.LAZY) {
+        scope.launchDeviceOperation(
+            onStarted = { job = it },
+            onFinished = { pending, cause ->
+                if (job === pending) {
+                    if (cause is CancellationException) {
+                        status = NanoAvailability.UNCHECKED
+                        nanoNotice = "Operation stopped. Check model status before retrying."
+                    }
+                    downloadProgress = null
+                    job = null
+                }
+            },
+        ) {
             try {
                 action()
             } catch (cancelled: CancellationException) {
-                status = NanoAvailability.UNCHECKED
-                nanoNotice = "Operation stopped. Check model status before retrying."
                 throw cancelled
             } catch (_: NanoInputTooLarge) {
                 nanoNotice = "Input is too large for this device model. Shorten it and retry."
@@ -88,13 +114,8 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
             } catch (_: Exception) {
                 status = NanoAvailability.UNCHECKED
                 nanoNotice = "Gemini Nano could not complete the request. Check model status and retry."
-            } finally {
-                downloadProgress = null
-                job = null
             }
         }
-        job = pending
-        pending.start()
     }
 
     DisposableEffect(owner) {
@@ -267,15 +288,15 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
                 TextButton(onClick = {
                     confirmGallery = null
                     val input = prompt
-                    galleryLaunching = true
-                    galleryLaunchJob = scope.launch {
-                        try {
-                            notice = if (DeviceAiHandoff.openGalleryPrompt(context, gallery, input) {
-                                    owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                                }) null else "Gallery could not open this prompt. Install or update the app."
-                        } finally {
-                            galleryLaunching = false
-                        }
+                    scope.launchDeviceOperation(
+                        onStarted = { galleryLaunchJob = it },
+                        onFinished = { pending, _ ->
+                            if (galleryLaunchJob === pending) galleryLaunchJob = null
+                        },
+                    ) {
+                        notice = if (DeviceAiHandoff.openGalleryPrompt(context, gallery, input) {
+                                owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                            }) null else "Gallery could not open this prompt. Install or update the app."
                     }
                 }) { Text("Open Gallery") }
             },
