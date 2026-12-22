@@ -100,8 +100,9 @@ internal fun SkillCreationDialog(
     var pluginSection by rememberSaveable { mutableStateOf(0) }
     var pluginName by rememberSaveable { mutableStateOf("") }
     var includeDraftSkill by rememberSaveable { mutableStateOf(true) }
-    var mcpAlias by rememberSaveable { mutableStateOf("") }
-    var mcpEndpoint by rememberSaveable { mutableStateOf("") }
+    var mcpAlias by remember { mutableStateOf("") }
+    // Saved endpoint paths can contain secrets; never put connector input into Android saved state.
+    var mcpEndpoint by remember { mutableStateOf("") }
     var pluginDescription by rememberSaveable { mutableStateOf("") }
     var pluginVersion by rememberSaveable { mutableStateOf("0.1.0") }
     var pluginDisplayName by rememberSaveable { mutableStateOf("") }

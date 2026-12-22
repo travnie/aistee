@@ -51,7 +51,9 @@ private fun validStudioIcon(bytes: ByteArray): Boolean {
 }
 
 /** Only an exported MCP mapping: no connection, credentials or execution. */
-data class StudioMcpServer(val name: String, val url: String)
+data class StudioMcpServer(val name: String, val url: String) {
+    override fun toString(): String = "StudioMcpServer([redacted])"
+}
 
 /**
  * Portable Agent Plugins 1.0 package builder for the existing Studio.

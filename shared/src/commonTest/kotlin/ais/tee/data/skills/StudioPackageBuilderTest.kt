@@ -79,6 +79,7 @@ class StudioPackageBuilderTest {
             .jsonObject.getValue("mcpServers").jsonObject.getValue("docsApi").jsonObject
         assertEquals("streamable-http", server.getValue("type").jsonPrimitive.content)
         assertEquals(mcp.url, server.getValue("url").jsonPrimitive.content)
+        assertFalse(mcp.toString().contains(mcp.url))
         val combined = StudioPackageBuilder.createPlugin(
             "doc-suite", "Docs + skill", listOf(skill("reader")), listOf(mcp)
         )
