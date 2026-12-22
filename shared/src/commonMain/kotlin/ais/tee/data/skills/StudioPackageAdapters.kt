@@ -24,7 +24,7 @@ object StudioPackageAdapters {
             "Invalid canonical plugin name."
         }
         // Claude Code reserves the claude-* prefix. Do not silently invent a second identity.
-        if (host == StudioPackageHost.CLAUDE_CODE || host == StudioPackageHost.GROK_BUILD) {
+        if (host == StudioPackageHost.CLAUDE_CODE) {
             require(!name.startsWith("claude-")) {
                 "Claude Code reserves names starting with claude-. Rename the plugin before export."
             }

@@ -52,6 +52,7 @@ import ais.tee.data.skills.STUDIO_ATTACHMENT_MAX_BYTES
 import ais.tee.data.skills.STUDIO_ATTACHMENTS_MAX_BYTES
 import ais.tee.data.skills.STUDIO_ATTACHMENT_MAX_COUNT
 import ais.tee.data.skills.studioAttachmentPathAllowed
+import ais.tee.data.skills.studioIconStructureValid
 import ais.tee.data.skills.skillAssistPrompt
 import ais.tee.data.skills.checkedSkillAssistText
 import ais.tee.data.engine.McpServerStore
@@ -131,8 +132,10 @@ internal fun SkillCreationDialog(
         val parsed = AgentSkillManifestParser.parse(source)
         val manifest = requireNotNull(parsed.manifest) { "Selected SKILL.md has invalid frontmatter." }
         require(parsed.isValid && manifest.instructions.isNotBlank()) { "Selected SKILL.md is invalid." }
-        require(manifest.name !in pickedSkills && pickedSkills.size < 16) { "Duplicate skill or skill limit reached." }
-        require(source.length <= 128_000 && pickedSkills.values.sumOf { it.source.length } + source.length <= 512_000) {
+        val draftCount = if (includeDraftSkill) 1 else 0
+        val draftChars = if (includeDraftSkill) AgentSkillDraftFactory.create(name, description, instructions).length else 0
+        require(manifest.name !in pickedSkills && pickedSkills.size + draftCount < 16) { "Duplicate skill or skill limit reached." }
+        require(source.length <= 128_000 && pickedSkills.values.sumOf { it.source.length.toLong() } + source.length + draftChars <= 512_000) {
             "Selected skill sources exceed the package limit."
         }
         val attachments = files.filterKeys { it != "SKILL.md" }.mapKeys { "skills/${manifest.name}/${it.key}" }
@@ -197,9 +200,16 @@ internal fun SkillCreationDialog(
                             require('/' !in fileName && '\\' !in fileName)
                             path + fileName
                         } else path
-                        destination to (context.contentResolver.openInputStream(uri)
+                        val data = context.contentResolver.openInputStream(uri)
                             ?.use { readStudioDocument(it, STUDIO_ATTACHMENT_MAX_BYTES) }
-                            ?: error("Could not read the selected file."))
+                            ?: error("Could not read the selected file.")
+                        if (destination == STUDIO_ICON_PATH) {
+                            require(studioIconStructureValid(data)) { "Invalid PNG icon." }
+                            val bitmap = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size)
+                                ?: error("Could not decode the PNG icon.")
+                            bitmap.recycle()
+                        }
+                        destination to data
                     }
                     require(bytes.isNotEmpty() && studioAttachmentPathAllowed(destination)) { "Invalid support file." }
                     require(destination !in supportFiles || destination == STUDIO_ICON_PATH && destination in attachedFiles) {
@@ -235,7 +245,7 @@ internal fun SkillCreationDialog(
                 "Enter an MCP URL for the configured server alias."
             }
             StudioPackageBuilder.createPlugin(
-                name = if (includeDraftSkill) pluginName.ifBlank { name.trim() + "-plugin" }
+                name = if (includeDraftSkill) pluginName.ifBlank { (validation.manifest?.name ?: name.trim()) + "-plugin" }
                     else pluginName,
                 description = pluginDescription.ifBlank { description },
                 skillSources = (if (includeDraftSkill) listOf(source) else emptyList()) +
@@ -424,6 +434,7 @@ internal fun SkillCreationDialog(
                     FilterChip(
                         selected = includeDraftSkill,
                         onClick = { includeDraftSkill = !includeDraftSkill },
+                        enabled = includeDraftSkill || pickedSkills.size < 16,
                         label = { Text("Include drafted skill") },
                         modifier = Modifier.testTag("studio_plugin_include_skill")
                     )
@@ -453,7 +464,8 @@ internal fun SkillCreationDialog(
                                     }
                                 }
                             },
-                            enabled = !fileBusy,
+                            enabled = !fileBusy && (skill.name in pickedSkills ||
+                                pickedSkills.size + (if (includeDraftSkill) 1 else 0) < 16),
                             label = { Text(skill.name) }
                         )
                     }
@@ -464,7 +476,7 @@ internal fun SkillCreationDialog(
                     }
                     OutlinedButton(
                         onClick = { skillPicker.launch(arrayOf("text/*", "application/octet-stream")) },
-                        enabled = !fileBusy && pickedSkills.size < 16,
+                        enabled = !fileBusy && pickedSkills.size + (if (includeDraftSkill) 1 else 0) < 16,
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_add_skill")
                     ) { Text("Include SKILL.md file") }
 
@@ -533,7 +545,8 @@ internal fun SkillCreationDialog(
                     )
                     }
                     if (pluginSection == 3) {
-                    val targetSkills = (pickedSkills.keys + (if (includeDraftSkill && validation.isValid) setOf(name.trim()) else emptySet())).sorted()
+                    val draftSkillName = validation.manifest?.name?.takeIf { includeDraftSkill && validation.isValid }
+                    val targetSkills = (pickedSkills.keys + listOfNotNull(draftSkillName)).sorted()
                     FilterChip(
                         selected = supportSkill == null,
                         onClick = { supportSkill = null; attachmentPath = "assets/" },
@@ -586,7 +599,7 @@ internal fun SkillCreationDialog(
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (!asPlugin || pluginSection == 1 && includeDraftSkill) {
+                if (!asPlugin || (pluginSection == 1 && includeDraftSkill)) {
                     OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },

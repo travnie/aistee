@@ -177,4 +177,46 @@ class StudioPackageBuilderTest {
                 attachments = mapOf("assets/big.bin" to ByteArray(STUDIO_ATTACHMENT_MAX_BYTES + 1)))
         }
     }
+    @Test
+    fun rejectsInvalidSemverPrereleaseAndHomepagePort() {
+        for (version in listOf("1.0.0-01", "1.0.0-beta.01")) {
+            assertFailsWith<IllegalArgumentException>(version) {
+                StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                    metadata = StudioPackageMetadata(version = version))
+            }
+        }
+        for (version in listOf("1.0.0-0", "1.0.0-beta.1", "1.0.0+01")) {
+            val pack = StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                metadata = StudioPackageMetadata(version = version))
+            assertEquals(version, Json.parseToJsonElement(pack.files.getValue("plugin.json")).jsonObject
+                .getValue("version").jsonPrimitive.content)
+        }
+        for (homepage in listOf("https://example.org:0/", "https://example.org:99999/")) {
+            assertFailsWith<IllegalArgumentException>(homepage) {
+                StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                    metadata = StudioPackageMetadata(homepage = homepage))
+            }
+        }
+    }
+
+    @Test
+    fun pngIconRequiresCompleteChunksAndTheirIntegrity() {
+        // 128x128 grayscale PNG.
+        val icon = kotlin.io.encoding.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAAAAADmVT4XAAAAJklEQVR4nO3BAQEAAACCIP+vbkhAAQAAAAAAAAAAAAAAAAAAAO8GQIAAAfnHrWYAAAAASUVORK5CYII=")
+        assertTrue(studioIconStructureValid(icon))
+        assertFalse(studioIconStructureValid(icon.copyOf(33)))
+        val corrupted = icon.copyOf().apply { this[45] = (this[45].toInt() xor 1).toByte() }
+        assertFalse(studioIconStructureValid(corrupted))
+        val pack = StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+            attachments = mapOf(STUDIO_ICON_PATH to icon))
+        assertTrue(icon.contentEquals(pack.attachments.getValue(STUDIO_ICON_PATH)))
+        val presentation = Json.parseToJsonElement(pack.files.getValue("plugin.json")).jsonObject
+            .getValue("extensions").jsonObject.getValue("com.openai").jsonObject.getValue("interface").jsonObject
+        assertEquals("./assets/icon.png", presentation.getValue("logo").jsonPrimitive.content)
+        assertFailsWith<IllegalArgumentException> {
+            StudioPackageBuilder.createPlugin("example", "Description", listOf(skill("first")),
+                attachments = mapOf(STUDIO_ICON_PATH to icon.copyOf(33)))
+        }
+    }
+
 }

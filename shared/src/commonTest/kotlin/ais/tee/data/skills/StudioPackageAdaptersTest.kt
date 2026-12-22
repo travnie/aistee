@@ -161,7 +161,9 @@ class StudioPackageAdaptersTest {
         assertFailsWith<IllegalArgumentException> {
             StudioPackageAdapters.forHost(invalid, StudioPackageHost.CODEX)
         }
-        // The Claude namespace restriction is host-specific.
+        // The Claude namespace restriction is host-specific (not inherited by Grok Build).
+        assertTrue(".claude-plugin/plugin.json" in
+            StudioPackageAdapters.forHost(reserved, StudioPackageHost.GROK_BUILD).files)
         assertTrue(".codex-plugin/plugin.json" in
             StudioPackageAdapters.forHost(reserved, StudioPackageHost.CODEX).files)
     }

@@ -39,15 +39,42 @@ fun studioAttachmentPathAllowed(path: String): Boolean {
             parts[2] in setOf("references", "scripts", "assets"))
 }
 
-private fun validStudioIcon(bytes: ByteArray): Boolean {
-    if (bytes.size < 33 || !bytes.take(8).map { it.toInt() and 255 }
-            .equals(listOf(137, 80, 78, 71, 13, 10, 26, 10))) return false
-    if (bytes.sliceArray(8..15).map { it.toInt() and 255 } != listOf(0, 0, 0, 13, 73, 72, 68, 82)) return false
-    fun dimension(offset: Int): Long = (offset..offset + 3).fold(0L) { acc, i ->
+private val pngCrcTable = IntArray(256) { value ->
+    var crc = value
+    repeat(8) { crc = if ((crc and 1) != 0) (crc ushr 1) xor 0xEDB88320.toInt() else crc ushr 1 }
+    crc
+}
+
+/** Bounded PNG structure and chunk-integrity check; Android also decodes the chosen image. */
+fun studioIconStructureValid(bytes: ByteArray): Boolean {
+    if (bytes.size !in 45..STUDIO_ATTACHMENT_MAX_BYTES ||
+        bytes.take(8).map { it.toInt() and 255 } != listOf(137, 80, 78, 71, 13, 10, 26, 10)) return false
+    fun uint(offset: Int): Long = (offset..offset + 3).fold(0L) { acc, i ->
         (acc shl 8) or (bytes[i].toLong() and 255L)
     }
-    val width = dimension(16)
-    return width in 128L..2048L && dimension(20) == width
+    var offset = 8
+    var imageData = false
+    while (offset <= bytes.size - 12) {
+        val length = uint(offset)
+        if (length > bytes.size - offset - 12L) return false
+        val dataStart = offset + 8
+        val dataEnd = dataStart + length.toInt()
+        val type = bytes.decodeToString(offset + 4, dataStart)
+        var crc = -1
+        for (i in offset + 4 until dataEnd) {
+            crc = (crc ushr 8) xor pngCrcTable[(crc xor bytes[i].toInt()) and 255]
+        }
+        if ((crc.inv().toLong() and 0xFFFFFFFFL) != uint(dataEnd)) return false
+        if (offset == 8) {
+            if (type != "IHDR" || length != 13L) return false
+            val width = uint(dataStart)
+            if (width !in 128L..2048L || uint(dataStart + 4) != width) return false
+        } else if (type == "IHDR") return false
+        if (type == "IDAT" && length > 0) imageData = true
+        if (type == "IEND") return length == 0L && imageData && dataEnd + 4 == bytes.size
+        offset = dataEnd + 4
+    }
+    return false
 }
 
 /** Only an exported MCP mapping: no connection, credentials or execution. */
@@ -141,7 +168,10 @@ object StudioPackageBuilder {
             validatedServers[server.name] = endpoint
         }
         val version = metadata.version.trim()
-        require(version.length <= 64 &&
+        val prerelease = version.substringBefore('+').substringAfter('-', "")
+        require(prerelease.split('.').none { part ->
+            part.length > 1 && part.startsWith('0') && part.all { it in '0'..'9' }
+        } && version.length <= 64 &&
             Regex("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$").matches(version)) {
             "Enter a semantic version such as 1.0.0."
         }
@@ -152,7 +182,9 @@ object StudioPackageBuilder {
             "Plugin metadata is too long or contains control characters."
         }
         val homepage = metadata.homepage.trim()
-        require(homepage.isEmpty() || (mcpUrl.matches(homepage) && homepage.none(Char::isWhitespace))) {
+        val homepageMatch = mcpUrl.matchEntire(homepage)
+        require(homepage.isEmpty() || (homepageMatch != null && homepage.none(Char::isWhitespace) &&
+            homepageMatch.groupValues[2].let { it.isEmpty() || it.toIntOrNull() in 1..65535 })) {
             "Homepage must be an HTTPS URL without credentials, query or fragment."
         }
         require(attachments.size <= STUDIO_ATTACHMENT_MAX_COUNT &&
@@ -174,8 +206,9 @@ object StudioPackageBuilder {
             if (path.startsWith("skills/")) require(path.split('/')[1] in sourcesByName) {
                 "Support files must belong to an included skill."
             }
-            if (path.equals(STUDIO_ICON_PATH, ignoreCase = true)) require(path == STUDIO_ICON_PATH && validStudioIcon(bytes)) {
-                "Plugin icon must be a square PNG, 128–2048 pixels."
+            if (path.equals(STUDIO_ICON_PATH, ignoreCase = true)) {
+                require(path == STUDIO_ICON_PATH) { "Plugin icon path must be exactly $STUDIO_ICON_PATH." }
+                require(studioIconStructureValid(bytes)) { "Plugin icon must be an intact square PNG, 128–2048 pixels." }
             }
         }
         val manifest = buildJsonObject {
