@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ais.tee.data.engine.DEVICE_PROMPT_MAX_CHARS
 import ais.tee.data.engine.NanoAvailability
@@ -45,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitCancellation
 
 @Composable
 internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
@@ -56,15 +59,16 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
     var status by remember { mutableStateOf(NanoAvailability.UNCHECKED) }
     var notice by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf<Long?>(null) }
-    var galleryScanRevision by remember { mutableStateOf(0) }
-    var installedGalleries by remember { mutableStateOf(DeviceAiHandoff.installedGalleries(context)) }
-    var selectedGallery by remember { mutableStateOf(installedGalleries.singleOrNull()) }
+    var installedGalleries by remember { mutableStateOf<Map<GalleryInstall, Boolean>?>(null) }
+    var selectedGallery by remember { mutableStateOf<GalleryInstall?>(null) }
+    var galleryLaunching by remember { mutableStateOf(false) }
+    var galleryLaunchJob by remember { mutableStateOf<Job?>(null) }
     var confirmGallery by remember { mutableStateOf<GalleryInstall?>(null) }
     var confirmDownload by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
 
     fun runNano(action: suspend () -> Unit) {
-        if (job != null || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (job != null || galleryLaunching || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         notice = null
         downloadProgress = null
         val pending = scope.launch(start = CoroutineStart.LAZY) {
@@ -92,24 +96,29 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 job?.cancel()
+                galleryLaunchJob?.cancel()
                 confirmGallery = null
                 confirmDownload = false
-            }
-            if (event == Lifecycle.Event.ON_RESUME) {
-                galleryScanRevision++
-                installedGalleries = DeviceAiHandoff.installedGalleries(context)
-                selectedGallery = selectedGallery?.takeIf { it in installedGalleries }
-                    ?: installedGalleries.singleOrNull()
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose {
             owner.lifecycle.removeObserver(observer)
             job?.cancel()
+            galleryLaunchJob?.cancel()
         }
     }
 
-    val busy = job != null
+    LaunchedEffect(owner, context) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val installs = DeviceAiHandoff.installedGalleries(context.applicationContext)
+            installedGalleries = installs
+            selectedGallery = selectedGallery?.takeIf(installs::containsKey) ?: installs.keys.singleOrNull()
+            awaitCancellation()
+        }
+    }
+
+    val busy = job != null || galleryLaunching
     val valid = devicePromptAllowed(prompt)
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -154,7 +163,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
             enabled = valid && !busy && status == NanoAvailability.AVAILABLE,
             modifier = Modifier.fillMaxWidth().testTag("device_ai_generate"),
         ) { Text("Generate local draft") }
-        if (busy) {
+        if (job != null) {
             OutlinedButton(onClick = { job?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
         }
         result?.let { output ->
@@ -173,10 +182,13 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
         HorizontalDivider()
         Text("AI Edge Gallery", style = MaterialTheme.typography.titleMedium)
         Text("Use the installed app's local models and agent skills. Review the prompt there before sending.")
-        if (installedGalleries.isEmpty()) {
+        val installs = installedGalleries
+        if (installs == null) {
+            Text("Checking installed Gallery apps…")
+        } else if (installs.isEmpty()) {
             Text("No supported Gallery package found. Install the APK or Google Play version.")
         } else {
-            installedGalleries.forEach { install ->
+            installs.keys.forEach { install ->
                 FilterChip(
                     selected = selectedGallery == install,
                     onClick = { selectedGallery = install },
@@ -186,9 +198,7 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
             }
         }
         val gallery = selectedGallery
-        val galleryPromptReady = remember(gallery, galleryScanRevision) {
-            gallery != null && DeviceAiHandoff.galleryPromptSupported(context, gallery)
-        }
+        val galleryPromptReady = gallery != null && installs?.get(gallery) == true
         if (gallery != null && !galleryPromptReady) Text("Update Gallery to 1.0.25 or newer to hand off a reviewed prompt.")
         Button(
             onClick = { confirmGallery = gallery },
@@ -249,8 +259,17 @@ internal fun DeviceAiPanel(modifier: Modifier = Modifier) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmGallery = null
-                    notice = if (DeviceAiHandoff.openGalleryPrompt(context, gallery, prompt)) null
-                        else "Gallery could not open this prompt. Install or update the app."
+                    val input = prompt
+                    galleryLaunching = true
+                    galleryLaunchJob = scope.launch {
+                        try {
+                            notice = if (DeviceAiHandoff.openGalleryPrompt(context, gallery, input) {
+                                    owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                }) null else "Gallery could not open this prompt. Install or update the app."
+                        } finally {
+                            galleryLaunching = false
+                        }
+                    }
                 }) { Text("Open Gallery") }
             },
             dismissButton = { TextButton(onClick = { confirmGallery = null }) { Text("Cancel") } },

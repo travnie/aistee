@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import ais.tee.data.engine.devicePromptAllowed
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class GalleryInstall(val packageName: String, val label: String) {
     APK("com.google.aiedge.gallery", "GitHub APK"),
@@ -43,8 +45,12 @@ internal object DeviceAiHandoff {
             null
         }
 
-    fun installedGalleries(context: Context): List<GalleryInstall> =
-        GalleryInstall.entries.filter { installedVersion(context, it.packageName) != null }
+    suspend fun installedGalleries(context: Context): Map<GalleryInstall, Boolean> =
+        withContext(Dispatchers.IO) {
+            GalleryInstall.entries.mapNotNull { install ->
+                installedVersion(context, install.packageName)?.let { install to supportedGalleryPromptVersion(it) }
+            }.toMap()
+        }
 
     // Only pass a prompt to a verified release family with downstream agent confirmation.
     // No implicit browser fallback, downgrade or switch to another install.
@@ -58,11 +64,18 @@ internal object DeviceAiHandoff {
         return a > 1 || (a == 1 && (b > 0 || (b == 0 && c >= 25)))
     }
 
-    fun galleryPromptSupported(context: Context, install: GalleryInstall): Boolean =
-        supportedGalleryPromptVersion(installedVersion(context, install.packageName))
-
-    fun openGalleryPrompt(context: Context, install: GalleryInstall, prompt: String): Boolean =
-        galleryPromptSupported(context, install) && launch(context, galleryPromptIntent(install, prompt))
+    suspend fun openGalleryPrompt(
+        context: Context,
+        install: GalleryInstall,
+        prompt: String,
+        canLaunch: () -> Boolean,
+    ): Boolean {
+        val supported = withContext(Dispatchers.IO) {
+            supportedGalleryPromptVersion(installedVersion(context, install.packageName))
+        }
+        // Re-check the installed version and foreground after the asynchronous package lookup.
+        return supported && canLaunch() && launch(context, galleryPromptIntent(install, prompt))
+    }
 
     fun openGalleryModels(context: Context, install: GalleryInstall): Boolean =
         launch(context, galleryModelsIntent(install))
