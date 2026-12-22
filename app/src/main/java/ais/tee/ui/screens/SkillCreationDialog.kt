@@ -460,7 +460,7 @@ internal fun SkillCreationDialog(
                             proposal = ""
                             assistanceError = null
                             applyImportedPlugin(imported)
-                        }, modifier = Modifier.testTag("studio_plugin_import_apply")) { Text("Open package") }
+                        }, enabled = !fileBusy, modifier = Modifier.testTag("studio_plugin_import_apply")) { Text("Open package") }
                         TextButton(onClick = { pendingImport = null }) { Text("Cancel import") }
                     }
                     OutlinedTextField(
@@ -524,7 +524,7 @@ internal fun SkillCreationDialog(
                             pendingPath = STUDIO_ICON_PATH
                             attachmentPicker.launch(arrayOf("image/png"))
                         },
-                        enabled = !fileBusy,
+                        enabled = !fileBusy && pendingImport == null,
                         modifier = Modifier.fillMaxWidth().testTag("studio_plugin_icon")
                     ) { Text(if (STUDIO_ICON_PATH in attachedFiles) "Replace icon (PNG)" else "Choose icon (square PNG)") }
                     }

@@ -129,13 +129,38 @@ class StudioPackageZipTest {
         val files = draft.files.mapValues { it.value.encodeToByteArray() }
         val path = "assets/" + "a".repeat(100) + "/" + "b".repeat(100) + "/" + "c".repeat(31)
         assertEquals(STUDIO_PACKAGE_MAX_PATH_CHARS, path.length)
-        val wrapped = (files + (path to byteArrayOf(1))).mapKeys { "sample-main/" + it.key }
+        val root = "r".repeat(120)
+        val wrapped = (files + (path to byteArrayOf(1))).mapKeys { "$root/" + it.key }
         assertEquals(1, StudioPackageZip.read(ByteArrayInputStream(archive(wrapped))).attachments.getValue(path).size)
-        val oversized = (files + ((path + "d") to byteArrayOf(1))).mapKeys { "sample-main/" + it.key }
+        val oversized = (files + ((path + "d") to byteArrayOf(1))).mapKeys { "$root/" + it.key }
         val error = assertThrows(StudioPackageImportException::class.java) {
             StudioPackageZip.read(ByteArrayInputStream(archive(oversized)))
         }
         assertEquals("Plugin package path exceeds the $STUDIO_PACKAGE_MAX_PATH_CHARS-character limit.", error.message)
+    }
+
+    @Test
+    fun rejectsTruncatedLocalHeaderAndMissingCentralDirectory() {
+        val source = AgentSkillDraftFactory.create("helper", "When asked", "# Instructions\nExplain.")
+        val draft = StudioPackageBuilder.createPlugin("sample", "Description", listOf(source))
+        val files = draft.files.mapValues { it.value.encodeToByteArray() } +
+            ("assets/example.bin" to byteArrayOf(1, 2, 3))
+        val full = archive(files)
+        assertEquals(3, StudioPackageZip.read(ByteArrayInputStream(full)).attachments.getValue("assets/example.bin").size)
+        val headers = (0..full.size - 4).filter { i ->
+            full[i] == 0x50.toByte() && full[i + 1] == 0x4b.toByte() &&
+                full[i + 2] == 3.toByte() && full[i + 3] == 4.toByte()
+        }
+        assertEquals(3, headers.size)
+        val central = (0..full.size - 4).first { i ->
+            full[i] == 0x50.toByte() && full[i + 1] == 0x4b.toByte() &&
+                full[i + 2] == 1.toByte() && full[i + 3] == 2.toByte()
+        }
+        for (invalid in listOf(full.copyOf(headers.last() + 10), full.copyOf(central), full.copyOf(full.size - 1))) {
+            assertThrows(StudioPackageImportException::class.java) {
+                StudioPackageZip.read(ByteArrayInputStream(invalid))
+            }
+        }
     }
 
     private fun archive(files: Map<String, ByteArray>): ByteArray {
