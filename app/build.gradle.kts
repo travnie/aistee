@@ -98,6 +98,10 @@ android {
 
 baselineProfile {
     saveInSrc = true
+    // App rules only: AndroidX/Compose ship their own profiles, committing them again is noise.
+    filter {
+        include("ais.tee.**")
+    }
 }
 
 dependencies {

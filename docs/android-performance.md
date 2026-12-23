@@ -9,11 +9,15 @@ Aistee keeps Android performance tests in the `:benchmark` module.
 - GitHub CI runs Macrobenchmark in dry-run mode only to verify that release/profileable journeys stay executable.
 - Treat performance numbers from CI emulators as non-authoritative; compare real metrics on a physical device using the benchmark release variant.
 
-## Before opening an Android PR
+## Baseline Profiles
 
-Regenerate Baseline Profiles when changing startup, covered Web provider switching, native chat list/detail/scroll journeys, the profile generator, or release/R8 configuration. Documentation-only and unrelated changes do not need this step.
+Methods ART precompiles at install (faster cold start, less first-scroll jank); `startup-prof.txt` also guides dex layout.
 
-With a connected API 33+ device or emulator (CI uses API 36 with external WebView requests blocked for deterministic performance measurements), run from the repository root:
+- Committed rules are `ais.tee.**` only (`baselineProfile.filter` in `app/build.gradle.kts`); AndroidX/Compose ship their own.
+- Stale profile = some speed lost, never a failure: CI warns, does not block.
+- Refresh occasionally, or when startup or a covered journey changes materially: commit the files from the CI artifact `aistee-baseline-profile`, or generate locally.
+
+Local generation, connected API 33+ device or emulator (CI: API 36 with external WebView requests blocked), from the repository root:
 
 ```bash
 ./gradlew :app:generateBaselineProfile \
@@ -23,15 +27,11 @@ With a connected API 33+ device or emulator (CI uses API 36 with external WebVie
   --stacktrace
 ```
 
-Inspect `git diff -- app/src/release/generated/baselineProfiles/`. Commit generated `baseline-prof.txt` and/or `startup-prof.txt` with the feature when stable Aistee-owned rule coverage expands. Do not blindly replace committed profiles with every emulator-specific difference: CI checks newly missing stable `Lais/tee/` method rules, ignoring hotness prefixes and unstable generated lambdas.
+Release source of truth: `app/src/**/generated/baselineProfiles/`. `assembleRelease` and unit tests do not regenerate it.
 
-If benchmark journeys themselves changed, also run the Macrobenchmark dry-run command maintained in `.github/workflows/performance-ci.yml` before opening the PR.
+CI drift report compares stable `Lais/tee/` method rules; ignores H/S/P hotness prefixes, compiler-numbered lambdas, Compose singleton lambdas and R8 synthetic type switches.
 
-Without an emulator, mark profile regeneration as unverified in the PR. Use the CI-uploaded `aistee-baseline-profile` artifact to investigate mismatches, commit any required profiles, and do not merge while profile coverage is failing. `assembleRelease` and unit tests do not regenerate these files.
-
-Generate the shipping profile with `:app:generateBaselineProfile`. The generated profile under `app/src/**/generated/baselineProfiles/` is the release source of truth and should be regenerated when startup or covered critical journeys materially change.
-
-CI regenerates the profiles and compares stable Aistee-owned (Lais/tee/) method rules. Ignores H/S/P hotness prefixes, framework rules, compiler-numbered lambdas, Compose singleton lambdas and R8 synthetic type switches.
+Changed benchmark journeys -> run the Macrobenchmark dry-run command from `.github/workflows/performance-ci.yml` before the PR.
 
 ## Adaptive UI verification
 
