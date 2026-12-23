@@ -1184,6 +1184,8 @@ class AiChatService(
         require(deepSeekReasoningEffort == null || provider == AiProvider.DEEPSEEK) {
             "DeepSeek reasoning effort applies only to DeepSeek"
         }
+        val deepSeekToolTurn = provider == AiProvider.DEEPSEEK && tools.isNotEmpty()
+        val simulationFallbackAllowed = allowSimulationFallback && !deepSeekToolTurn
         require(claudeCitedDocument == null || (
             provider == AiProvider.CLAUDE && supportsClaudeDocumentCitations(effectiveModel) &&
                 apiKeys.claudeKey.isNotBlank() && prompt.isNotBlank() && prompt.length <= MAX_CLAUDE_CITED_QUESTION_CHARS &&
@@ -1246,6 +1248,19 @@ class AiChatService(
             AiProvider.ALL -> Pair("", false)
         }
         val customEndpointTag = apiKeys.customEndpointTag().takeIf { provider == AiProvider.CUSTOM }
+        if (deepSeekToolTurn && !isKeyProvided) {
+            return@withContext ModelChatMessage(
+                id = "msg_${System.currentTimeMillis()}_${provider.id}",
+                sender = "assistant",
+                provider = provider,
+                modelName = effectiveModel,
+                text = "⚠️ DeepSeek tool calling requires a direct API key; simulation is disabled.",
+                isError = true,
+                isSimulated = false,
+                latencyMs = System.currentTimeMillis() - startTime,
+                activeProfileNotes = listOf("API Request Failed - Simulation disabled"),
+            )
+        }
 
         // If key is available, attempt real live REST call
         if (isKeyProvided) {
@@ -1365,15 +1380,27 @@ class AiChatService(
                         } else {
                             conversationHistory
                         }
-                        val result = if (onTextDelta != null) {
-                            callOpenAiCompatibleStreamApi(
+                        val result = when {
+                            deepSeekToolTurn -> callDeepSeekToolApi(
+                                config = config,
+                                prompt = prompt,
+                                model = effectiveModel,
+                                apiKey = key,
+                                systemInstruction = systemInstruction,
+                                conversationHistory = history,
+                                tools = tools,
+                                executeTool = checkNotNull(executeTool),
+                                reasoningEffort = deepSeekReasoningEffort,
+                                onTextDelta = onTextDelta,
+                                onResolvedModel = { resolvedModel = it },
+                            )
+                            onTextDelta != null -> callOpenAiCompatibleStreamApi(
                                 config, prompt, effectiveModel, key, systemInstruction,
                                 history, provider, onTextDelta,
                                 reasoningEffort = deepSeekReasoningEffort,
                                 onResolvedModel = { resolvedModel = it }
                             )
-                        } else {
-                            callOpenAiCompatibleApi(
+                            else -> callOpenAiCompatibleApi(
                                 config, prompt, effectiveModel, key, systemInstruction,
                                 history, provider,
                                 reasoningEffort = deepSeekReasoningEffort,
@@ -1414,7 +1441,7 @@ class AiChatService(
                 currentCoroutineContext().ensureActive()
                 val latency = System.currentTimeMillis() - startTime
                 val errorDetails = e.localizedMessage ?: e.message ?: "Unknown error"
-                if (!allowSimulationFallback) {
+                if (!simulationFallbackAllowed) {
                     return@withContext ModelChatMessage(
                         id = "msg_${System.currentTimeMillis()}_${provider.id}",
                         sender = "assistant",
@@ -1798,8 +1825,14 @@ class AiChatService(
         messages: JsonArray,
         stream: Boolean,
         reasoningEffort: String? = null,
+        toolDefinitions: JsonArray = JsonArray(emptyList()),
     ): JsonObject = OpenAiCompatibleProtocol.buildRequestPayload(
-        provider, model, messages, stream, reasoningEffort,
+        provider = provider,
+        model = model,
+        messages = messages,
+        stream = stream,
+        reasoningEffort = reasoningEffort,
+        toolDefinitions = toolDefinitions,
     )
 
     // --- Google Gemini REST API ---
@@ -3493,6 +3526,129 @@ class AiChatService(
     }
 
     // --- OpenAI-compatible provider/gateway boundary ---
+    private suspend fun callDeepSeekToolApi(
+        config: OpenAiCompatibleProviderConfig,
+        prompt: String,
+        model: String,
+        apiKey: String,
+        systemInstruction: String?,
+        conversationHistory: List<ModelChatMessage>,
+        tools: List<NativeToolDefinition>,
+        executeTool: suspend (NativeToolCall) -> NativeToolResult,
+        onTextDelta: ((String) -> Unit)?,
+        reasoningEffort: String? = null,
+        onResolvedModel: (String) -> Unit = {},
+    ): OpenAiCompatibleGenerationResult {
+        val messages = buildOpenAiCompatibleMessages(
+            prompt = prompt,
+            systemInstruction = systemInstruction,
+            conversationHistory = conversationHistory,
+            provider = AiProvider.DEEPSEEK,
+        ).toMutableList()
+        val toolDefinitions = buildDeepSeekToolDefinitions(tools)
+        val textDelta = onTextDelta
+        var usage: ProviderUsage? = null
+        var allRoundsReportedUsage = true
+
+        fun accumulateRoundUsage(roundUsage: ProviderUsage?) {
+            if (roundUsage == null) {
+                allRoundsReportedUsage = false
+            } else if (allRoundsReportedUsage) {
+                usage = usage?.let { sumCompletedToolUsage(it, roundUsage) } ?: roundUsage
+            }
+        }
+
+        repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
+            currentCoroutineContext().ensureActive()
+            val requestPayload = buildOpenAiCompatibleRequestPayload(
+                provider = AiProvider.DEEPSEEK,
+                model = model,
+                messages = JsonArray(messages),
+                stream = textDelta != null,
+                reasoningEffort = reasoningEffort,
+                toolDefinitions = toolDefinitions,
+            )
+            val requestBuilder = Request.Builder()
+                .url(config.endpointUrl)
+                .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
+                .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
+            config.extraHeaders.forEach { (name, value) -> requestBuilder.addHeader(name, value) }
+            val request = requestBuilder.post(
+                requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
+            ).build()
+
+            if (textDelta == null) {
+                val responseBody = executeCancellableJson(
+                    request,
+                    "Empty response from DeepSeek server",
+                )
+                val parsed = json.parseToJsonElement(responseBody).jsonObject
+                extractOpenAiCompatibleModel(parsed)?.let(onResolvedModel)
+                accumulateRoundUsage(extractOpenAiCompatibleUsage(parsed))
+                val message = extractDeepSeekAssistantMessage(parsed)
+                val calls = parseDeepSeekToolCallsFromMessage(message, json)
+                validateDeepSeekToolRound(calls, extractDeepSeekFinishReason(parsed))
+                if (calls.isEmpty()) {
+                    val text = (message["content"] as? JsonPrimitive)?.contentOrNull
+                        ?.takeIf(String::isNotEmpty)
+                        ?: "Received empty message content from DeepSeek."
+                    return OpenAiCompatibleGenerationResult(
+                        text = text,
+                        usage = usage.takeIf { allRoundsReportedUsage },
+                    )
+                }
+                if (round == MAX_NATIVE_TOOL_ROUNDS - 1) {
+                    throw IOException("DeepSeek exceeded the local tool-call round limit")
+                }
+                messages += buildDeepSeekAssistantReplayMessage(message)
+                val results = executeNativeToolBatch(calls, tools, executeTool)
+                messages.addAll(buildDeepSeekToolResultMessages(results))
+            } else {
+                val accumulator = DeepSeekToolStreamAccumulator()
+                val roundDeltas = mutableListOf<String>()
+                var roundUsage: ProviderUsage? = null
+                executeSse(
+                    request = request,
+                    extractText = { _ -> null },
+                    isComplete = ::isOpenAiCompatibleStreamComplete,
+                    onTextDelta = {},
+                    completeOnDoneSentinel = true,
+                    onEvent = { event ->
+                        accumulator.accept(event)
+                        extractOpenAiCompatibleStreamText(event)
+                            ?.takeIf(String::isNotEmpty)
+                            ?.let(roundDeltas::add)
+                        extractOpenAiCompatibleModel(event)?.let(onResolvedModel)
+                        roundUsage = mergeProviderUsage(
+                            roundUsage,
+                            extractOpenAiCompatibleUsage(event),
+                        )
+                    },
+                )
+                accumulateRoundUsage(roundUsage)
+                val message = accumulator.assistantMessage()
+                val calls = parseDeepSeekToolCallsFromMessage(message, json)
+                validateDeepSeekToolRound(calls, accumulator.finishReason())
+                if (calls.isEmpty()) {
+                    roundDeltas.forEach { delta -> textDelta(delta) }
+                    return OpenAiCompatibleGenerationResult(
+                        text = accumulator.text().ifEmpty {
+                            "Received empty message content from DeepSeek."
+                        },
+                        usage = usage.takeIf { allRoundsReportedUsage },
+                    )
+                }
+                if (round == MAX_NATIVE_TOOL_ROUNDS - 1) {
+                    throw IOException("DeepSeek exceeded the local tool-call round limit")
+                }
+                messages += buildDeepSeekAssistantReplayMessage(message)
+                val results = executeNativeToolBatch(calls, tools, executeTool)
+                messages.addAll(buildDeepSeekToolResultMessages(results))
+            }
+        }
+        throw IOException("DeepSeek tool-call loop ended unexpectedly")
+    }
+
     private suspend fun callOpenAiCompatibleStreamApi(
         config: OpenAiCompatibleProviderConfig, prompt: String, model: String, apiKey: String,
         systemInstruction: String?, conversationHistory: List<ModelChatMessage>,
