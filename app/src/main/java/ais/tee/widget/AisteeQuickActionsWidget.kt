@@ -3,15 +3,18 @@ package ais.tee.widget
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -19,6 +22,7 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Row
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
@@ -36,12 +40,16 @@ internal val QUICK_ACTIONS_WIDGET_BUTTONS = listOf(
 )
 
 class AisteeQuickActionsWidget : GlanceAppWidget() {
+    override val sizeMode: SizeMode = SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent { QuickActionsRow(context) }
     }
 
     @Composable
     private fun QuickActionsRow(context: Context) {
+        // A 2x1 slot can be narrower than four 40 dp circles, so they shrink with the widget.
+        val diameter = min(40.dp, (LocalSize.current.width - 8.dp) / 4 - 2.dp)
         Row(
             modifier = GlanceModifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -49,22 +57,27 @@ class AisteeQuickActionsWidget : GlanceAppWidget() {
         ) {
             // Icons with equal shares: four text buttons do not fit the 2x1 target size.
             QUICK_ACTIONS_WIDGET_BUTTONS.forEach { button ->
-                Box(modifier = GlanceModifier.defaultWeight(), contentAlignment = Alignment.Center) {
+                // The whole share is the touch target, not only the circle.
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .fillMaxHeight()
+                        .clickable(
+                            actionStartActivity(
+                                AisteeQuickActionNavigation.launchIntent(context, button.destination)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Image(
                         provider = ImageProvider(button.icon),
                         contentDescription = button.label,
                         colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimary),
                         modifier = GlanceModifier
-                            .size(40.dp)
+                            .size(diameter)
                             .background(GlanceTheme.colors.primary)
-                            .cornerRadius(20.dp)
-                            // Before the padding, so the whole circle is the touch target.
-                            .clickable(
-                                actionStartActivity(
-                                    AisteeQuickActionNavigation.launchIntent(context, button.destination)
-                                )
-                            )
-                            .padding(9.dp),
+                            .cornerRadius(diameter / 2)
+                            .padding(diameter * 0.22f),
                     )
                 }
             }
