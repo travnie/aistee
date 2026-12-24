@@ -10,6 +10,7 @@ import ais.tee.data.model.BuiltInBenchTool
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.preferences.BuiltInBenchPreferencesStore
 import ais.tee.data.preferences.ProjectLibraryStore
+import ais.tee.notifications.NativeChatNotificationVisibility
 import ais.tee.security.QuickPrivacyModeStore
 import android.app.Application
 import java.io.File
@@ -79,6 +80,31 @@ class NativeDeepCodeLibraryToolsTest {
         val blocked = tools().executeWithReceipt(call(LIBRARY_LIST_TOOL))
         assertTrue(blocked.result.isError)
         assertEquals(CapabilityDecision.ASK, blocked.receipt.decision)
+    }
+
+    @Test
+    fun scopeRevocationSurvivesPrivilegeRoundTrips() {
+        val privacyTools = tools()
+        assertTrue(privacyTools.isScopeActive())
+        QuickPrivacyModeStore.get(context).setEnabled(true)
+        QuickPrivacyModeStore.get(context).setEnabled(false)
+        assertFalse(privacyTools.isScopeActive())
+
+        val visibilityTools = tools()
+        val originalVisibility = NativeChatNotificationVisibility.isAppVisible()
+        try {
+            NativeChatNotificationVisibility.setAppVisible(!originalVisibility)
+            NativeChatNotificationVisibility.setAppVisible(originalVisibility)
+            assertFalse(visibilityTools.isScopeActive())
+        } finally {
+            NativeChatNotificationVisibility.setAppVisible(originalVisibility)
+        }
+
+        val benchTools = tools()
+        assertTrue(benchTools.isScopeActive())
+        preferences.saveEnabledTools(emptySet())
+        preferences.saveEnabledTools(setOf(BuiltInBenchTool.DEEPCODE_LIBRARY))
+        assertFalse(benchTools.isScopeActive())
     }
 
     @Test

@@ -3600,8 +3600,9 @@ class AiChatService(
                 .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
                 .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
             config.extraHeaders.forEach { (name, value) -> requestBuilder.addHeader(name, value) }
+            val requestBody = requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
             val request = requestBuilder.post(
-                requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
+                if (requestScope == null) requestBody else oneShotProviderBody(requestBody)
             ).build()
 
             if (textDelta == null) {

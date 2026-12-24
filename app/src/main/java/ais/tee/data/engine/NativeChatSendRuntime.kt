@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class NativeToolScopeRevokedException : CancellationException("Tool scope revoked")
 
@@ -28,12 +29,23 @@ class NativeToolRequestScope internal constructor(
     internal val preferDeferred: Boolean = true,
     private val allowed: () -> Boolean,
 ) {
-    internal fun isAllowed(): Boolean = allowed()
+    private val revoked = AtomicBoolean(false)
+
+    internal fun isAllowed(): Boolean = synchronized(gate) { isAllowedLocked() }
+
+    internal fun revoke() {
+        synchronized(gate) { revoked.set(true) }
+    }
 
     internal fun tryEnqueue(enqueue: () -> Unit): Boolean = synchronized(gate) {
-        if (!allowed()) return@synchronized false
+        if (!isAllowedLocked()) return@synchronized false
         enqueue()
         true
+    }
+
+    private fun isAllowedLocked(): Boolean {
+        if (revoked.get()) return false
+        return allowed().also { current -> if (!current) revoked.set(true) }
     }
 }
 

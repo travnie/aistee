@@ -31,6 +31,7 @@ import ais.tee.data.model.appendToNativeChatDraft
 import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.hasKeyFor
 import ais.tee.data.preferences.AsyncProviderJobStore
+import ais.tee.data.preferences.BuiltInBenchPreferencesStore
 import ais.tee.data.preferences.NativeChatStore
 import ais.tee.data.preferences.NativeChatWriter
 import ais.tee.data.preferences.ProjectLibraryStore
@@ -392,6 +393,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
     private val pendingGatewayCatalogRefreshes = mutableSetOf<AiProvider>()
     private var chatGenerationJob: Job? = null
+    private var activeDeepCodeRequestScope: NativeToolRequestScope? = null
+    private var deepCodeScopeWatcher: Job? = null
     private var activeSkillAnswer: CompletableDeferred<ActiveSkillChatAnswer>? = null
     private val streamingTextBatcher = StreamingTextBatcher()
     private var streamingUiFlushJob: Job? = null
@@ -616,8 +619,44 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         applyPendingNativeChatShare()
     }
 
+    private fun clearDeepCodeRequestScope(scope: NativeToolRequestScope?) {
+        if (scope == null || activeDeepCodeRequestScope !== scope) return
+        activeDeepCodeRequestScope = null
+        deepCodeScopeWatcher?.cancel()
+        deepCodeScopeWatcher = null
+    }
+
+    internal fun revokeDeepCodeLibraryGeneration() {
+        val scope = activeDeepCodeRequestScope ?: return
+        scope.revoke()
+        if (_uiState.value.isChatGenerating) cancelChatGeneration()
+    }
+
+    private fun watchDeepCodeRequestScope(
+        scope: NativeToolRequestScope,
+        tools: NativeDeepCodeLibraryTools,
+        privacy: QuickPrivacyModeStore,
+    ) {
+        activeDeepCodeRequestScope?.revoke()
+        deepCodeScopeWatcher?.cancel()
+        activeDeepCodeRequestScope = scope
+        deepCodeScopeWatcher = viewModelScope.launch {
+            combine(
+                uiState,
+                privacy.revision,
+                NativeChatNotificationVisibility.revision,
+                BuiltInBenchPreferencesStore.revision,
+            ) { _, _, _, _ -> tools.isScopeActive() }
+                .distinctUntilChanged()
+                .collect { valid -> if (!valid) revokeDeepCodeLibraryGeneration() }
+        }
+    }
+
     fun selectTab(tab: NavigationTab) {
-        if (tab != NavigationTab.COMPARE_HUB) revokeNativeMcpSession()
+        if (tab != NavigationTab.COMPARE_HUB) {
+            revokeNativeMcpSession()
+            revokeDeepCodeLibraryGeneration()
+        }
         _uiState.update { it.copy(currentTab = tab) }
     }
 
@@ -1210,7 +1249,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (!state.isNativeConversationStoreReady) return false
         if (state.projectLibrary.projects.none { it.id == projectId }) return false
-        if (state.nativeChat.activeConversation?.projectId != projectId) revokeNativeMcpSession()
+        if (state.nativeChat.activeConversation?.projectId != projectId) {
+            revokeNativeMcpSession()
+            revokeDeepCodeLibraryGeneration()
+        }
         updateActiveNativeConversation { conversation ->
             conversation.copy(projectId = projectId, updatedAtEpochMs = System.currentTimeMillis())
         }
@@ -2148,6 +2190,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelChatGeneration() {
+        activeDeepCodeRequestScope?.revoke()
         if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         if (!_uiState.value.isChatGenerating) return
         val now = System.currentTimeMillis()
@@ -2783,6 +2826,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         chatGenerationJob = viewModelScope.launch {
+            var deepCodeRequestScope: NativeToolRequestScope? = null
             try {
                 val citedDocument = claudeDocumentAsset?.let { asset ->
                     val loaded = loadProjectLibraryAssetWithMetadata(asset.id)
@@ -2933,10 +2977,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val mcpRequestScope = mcpSelection?.let { selection ->
                     nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
                 }
-                val toolRequestScope = mcpRequestScope ?: deepCodeTools?.takeIf { deepSeekToolCalling }?.let { tools ->
+                deepCodeRequestScope = deepCodeTools?.takeIf { deepSeekToolCalling }?.let { tools ->
                     val privacy = QuickPrivacyModeStore.get(getApplication<Application>())
-                    NativeToolRequestScope(privacy) { tools.isScopeActive() }
+                    NativeToolRequestScope(privacy) { tools.isScopeActive() }.also { scope ->
+                        watchDeepCodeRequestScope(scope, tools, privacy)
+                    }
                 }
+                val toolRequestScope = mcpRequestScope ?: deepCodeRequestScope
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
                 _uiState.update { current ->
                     val conversation = current.nativeChat.activeConversation
@@ -3062,6 +3109,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 throw revoked
             } finally {
+                clearDeepCodeRequestScope(deepCodeRequestScope)
                 if (mcpSelection != null) nativeMcpChatSession.finish(mcpSelection)
                 streamingTextBatcher.withExclusiveAccess {
                     if (generationId == activeChatGenerationId.get()) {
@@ -3373,6 +3421,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        activeDeepCodeRequestScope?.revoke()
+        clearDeepCodeRequestScope(activeDeepCodeRequestScope)
         if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         val latestState = streamingTextBatcher.withExclusiveAccess {
             val generationId = activeChatGenerationId.get()

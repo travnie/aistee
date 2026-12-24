@@ -8,7 +8,11 @@ import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -57,9 +61,10 @@ class DeepSeekToolCallingTest {
         responses: List<String>,
         private val streaming: Boolean = false,
         private val statusCode: Int = 200,
+        client: OkHttpClient? = null,
     ) {
         val requests = mutableListOf<RecordedRequest>()
-        val service = AiChatService(OkHttpClient.Builder().addInterceptor { chain ->
+        val service = AiChatService(client ?: OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
             requests += RecordedRequest(request, Json.parseToJsonElement(body).jsonObject)
@@ -298,6 +303,107 @@ class DeepSeekToolCallingTest {
         assertEquals(0, executions)
         assertEquals(1, harness.requests.size)
         assertFalse("tools" in harness.requests.single().payload)
+    }
+
+    @Test
+    fun scopedBufferedAndStreamingBodiesAreOneShot() = runBlocking {
+        val buffered = Harness(listOf(bufferedToolResponse, bufferedFinalResponse))
+        val bufferedReply = buffered.send(
+            requestScope = NativeToolRequestScope(Any(), allowed = { true }),
+        )
+
+        assertFalse(bufferedReply.isError)
+        assertEquals(2, buffered.requests.size)
+        assertTrue(buffered.requests.all { it.request.body?.isOneShot() == true })
+
+        val streaming = Harness(listOf(streamingToolResponse, streamingFinalResponse), streaming = true)
+        val streamingReply = streaming.send(
+            onTextDelta = {},
+            requestScope = NativeToolRequestScope(Any(), allowed = { true }),
+        )
+
+        assertFalse(streamingReply.isError)
+        assertEquals(2, streaming.requests.size)
+        assertTrue(streaming.requests.all { it.request.body?.isOneShot() == true })
+    }
+
+    @Test
+    fun scoped503RetryAfterZeroCannotReplayRequest() = runBlocking {
+        val requests = AtomicInteger()
+        val oneShotRequests = AtomicInteger()
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 1_500
+            val worker = Thread {
+                repeat(2) {
+                    val socket = try {
+                        server.accept()
+                    } catch (_: SocketTimeoutException) {
+                        return@Thread
+                    }
+                    socket.use {
+                        requests.incrementAndGet()
+                        val reader = it.getInputStream().bufferedReader()
+                        var length = 0
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                length = line.substringAfter(':').trim().toInt()
+                            }
+                        }
+                        repeat(length) { reader.read() }
+                        it.getOutputStream().write((
+                            "HTTP/1.1 503 Unavailable\r\n" +
+                                "Retry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            ).toByteArray()
+                        )
+                    }
+                }
+            }.apply { start() }
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                if (request.body?.isOneShot() == true) oneShotRequests.incrementAndGet()
+                chain.proceed(
+                    request.newBuilder()
+                        .url("http://127.0.0.1:${server.localPort}/v1/chat/completions")
+                        .build()
+                )
+            }.build()
+            val harness = Harness(emptyList(), client = client)
+
+            val reply = harness.send(
+                requestScope = NativeToolRequestScope(Any(), allowed = { true }),
+            )
+
+            assertTrue(reply.isError)
+            worker.join(3_000)
+            assertFalse(worker.isAlive)
+            assertEquals(1, requests.get())
+            assertEquals(1, oneShotRequests.get())
+        }
+    }
+
+    @Test
+    fun unscopedBodyRemainsReplayable() = runBlocking {
+        val harness = Harness(listOf(bufferedFinalResponse))
+        val reply = harness.send()
+
+        assertFalse(reply.isError)
+        assertTrue(harness.requests.all { it.request.body?.isOneShot() == false })
+    }
+
+    @Test
+    fun requestScopeRevocationIsIrreversible() {
+        val allowed = AtomicBoolean(true)
+        val scope = NativeToolRequestScope(Any(), allowed = allowed::get)
+        assertTrue(scope.isAllowed())
+
+        allowed.set(false)
+        assertFalse(scope.isAllowed())
+        allowed.set(true)
+
+        assertFalse(scope.isAllowed())
+        assertFalse(scope.tryEnqueue { throw AssertionError("Revoked request") })
     }
 
     @Test
