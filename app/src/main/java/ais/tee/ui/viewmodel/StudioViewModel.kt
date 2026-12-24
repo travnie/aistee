@@ -3054,7 +3054,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     val message = when {
                         mcpSelection != null ->
                             "MCP selection expired or was revoked. Select tools again; no automatic retry."
-                        deepCodeTools != null ->
+                        targetProvider == AiProvider.DEEPSEEK ->
                             "DeepCode Library access was revoked. Return to the visible chat, check the project, Bench switch and Quick privacy, then resend."
                         else -> "Tool scope expired or was revoked; no automatic retry."
                     }

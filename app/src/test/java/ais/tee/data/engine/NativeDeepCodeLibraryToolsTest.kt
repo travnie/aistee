@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,7 +92,7 @@ class NativeDeepCodeLibraryToolsTest {
         val listed = tools.executeWithReceipt(call(LIBRARY_LIST_TOOL))
         assertFalse(listed.result.isError)
         val listPayload = payload(listed.result.output)
-        assertEquals(1, listPayload["total"]?.jsonPrimitive?.intValue)
+        assertEquals(1, listPayload["total"]?.jsonPrimitive?.intOrNull)
         assertEquals(
             "inbox",
             listPayload["assets"]?.jsonArray?.single()?.jsonObject?.get("assetId")?.jsonPrimitive?.content,
@@ -130,7 +131,7 @@ class NativeDeepCodeLibraryToolsTest {
             put("limit", 1)
         }))
         assertEquals("a", payload(first.result.output)["text"]?.jsonPrimitive?.content)
-        assertEquals(1, payload(first.result.output)["nextOffset"]?.jsonPrimitive?.intValue)
+        assertEquals(1, payload(first.result.output)["nextOffset"]?.jsonPrimitive?.intOrNull)
 
         val emoji = tools.executeWithReceipt(call(LIBRARY_READ_TOOL, buildJsonObject {
             put("assetId", "emoji")
@@ -138,7 +139,7 @@ class NativeDeepCodeLibraryToolsTest {
             put("limit", 1)
         }))
         assertEquals("😀", payload(emoji.result.output)["text"]?.jsonPrimitive?.content)
-        assertEquals(3, payload(emoji.result.output)["nextOffset"]?.jsonPrimitive?.intValue)
+        assertEquals(3, payload(emoji.result.output)["nextOffset"]?.jsonPrimitive?.intOrNull)
 
         val last = tools.executeWithReceipt(call(LIBRARY_READ_TOOL, buildJsonObject {
             put("assetId", "emoji")
@@ -183,7 +184,7 @@ class NativeDeepCodeLibraryToolsTest {
         }))
         assertFalse(found.result.isError)
         val result = payload(found.result.output)
-        assertEquals(2, result["matchedAssets"]?.jsonPrimitive?.intValue)
+        assertEquals(2, result["matchedAssets"]?.jsonPrimitive?.intOrNull)
         assertEquals(2, result["results"]?.jsonArray?.size)
         assertFalse(found.result.output.contains("other needle secret"))
         assertFalse(found.result.output.contains("Needle other"))
@@ -214,21 +215,21 @@ class NativeDeepCodeLibraryToolsTest {
         val tools = tools()
 
         val listed = payload(tools.executeWithReceipt(call(LIBRARY_LIST_TOOL)).result.output)
-        assertEquals(55, listed["total"]?.jsonPrimitive?.intValue)
+        assertEquals(55, listed["total"]?.jsonPrimitive?.intOrNull)
         assertEquals(MAX_LIBRARY_LIST_ASSETS, listed["assets"]?.jsonArray?.size)
         assertEquals(true, listed["truncated"]?.jsonPrimitive?.content?.toBoolean())
 
         val matched = payload(tools.executeWithReceipt(call(LIBRARY_SEARCH_TOOL, buildJsonObject {
             put("query", "needle")
         })).result.output)
-        assertEquals(MAX_LIBRARY_SEARCH_RESULTS, matched["matchedAssets"]?.jsonPrimitive?.intValue)
+        assertEquals(MAX_LIBRARY_SEARCH_RESULTS, matched["matchedAssets"]?.jsonPrimitive?.intOrNull)
         assertEquals(true, matched["truncated"]?.jsonPrimitive?.content?.toBoolean())
 
         val scanned = payload(tools.executeWithReceipt(call(LIBRARY_SEARCH_TOOL, buildJsonObject {
             put("query", "unique")
         })).result.output)
-        assertEquals(MAX_LIBRARY_SEARCH_SCAN_ASSETS, scanned["scannedAssets"]?.jsonPrimitive?.intValue)
-        assertEquals(0, scanned["matchedAssets"]?.jsonPrimitive?.intValue)
+        assertEquals(MAX_LIBRARY_SEARCH_SCAN_ASSETS, scanned["scannedAssets"]?.jsonPrimitive?.intOrNull)
+        assertEquals(0, scanned["matchedAssets"]?.jsonPrimitive?.intOrNull)
         assertEquals(true, scanned["truncated"]?.jsonPrimitive?.content?.toBoolean())
     }
 
