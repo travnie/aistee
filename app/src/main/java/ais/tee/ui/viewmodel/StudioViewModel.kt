@@ -17,6 +17,7 @@ import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.NativeBenchChatTools
 import ais.tee.data.engine.NativeDeepCodeLibraryTools
 import ais.tee.data.engine.NativeChatSendRequest
+import ais.tee.data.engine.NativeToolRequestScope
 import ais.tee.data.engine.NativeToolScopeRevokedException
 import ais.tee.data.engine.NetworkAvailability
 import ais.tee.data.engine.ProfileMerger
@@ -2919,8 +2920,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
                 if (mcpSelection != null && mcpDefinitions.isEmpty()) return@launch
                 val toolDefinitions = localDefinitions + mcpDefinitions
+                val deepSeekToolCalling = targetProvider == AiProvider.DEEPSEEK && localDefinitions.isNotEmpty()
                 val mcpRequestScope = mcpSelection?.let { selection ->
                     nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
+                }
+                val toolRequestScope = mcpRequestScope ?: deepCodeTools?.takeIf { deepSeekToolCalling }?.let { tools ->
+                    val privacy = QuickPrivacyModeStore.get(getApplication<Application>())
+                    NativeToolRequestScope(privacy) { tools.isScopeActive() }
                 }
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
                 _uiState.update { current ->
@@ -2970,9 +2976,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         useOpenAiWebSearch = useOpenAiWebSearch,
                         claudeCitedDocument = citedDocument,
                         tools = toolDefinitions,
-                        enableDeepSeekToolCalling = targetProvider == AiProvider.DEEPSEEK && localDefinitions.isNotEmpty(),
+                        enableDeepSeekToolCalling = deepSeekToolCalling,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
-                        openAiToolRequestScope = mcpRequestScope,
+                        toolRequestScope = toolRequestScope,
                         executeTool = { call ->
                             if (deepCodeTools?.handles(call.name) == true) {
                                 deepCodeTools.executeWithReceipt(call)

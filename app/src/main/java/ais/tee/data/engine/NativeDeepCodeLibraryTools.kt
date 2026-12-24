@@ -56,6 +56,8 @@ internal class NativeDeepCodeLibraryTools(
 
     fun handles(toolName: String): Boolean = toolName in LIBRARY_TOOL_NAMES
 
+    fun isScopeActive(): Boolean = availability().decision == CapabilityDecision.ALLOW
+
     suspend fun definitions(): List<NativeToolDefinition> = withContext(Dispatchers.IO) {
         if (availability().decision == CapabilityDecision.ALLOW) DEFINITIONS else emptyList()
     }
@@ -116,7 +118,7 @@ internal class NativeDeepCodeLibraryTools(
     private fun quickPrivacyOn(): Boolean = QuickPrivacyModeStore.get(appContext).enabled.value
 
     private fun ensureScopeActive() {
-        if (availability().decision != CapabilityDecision.ALLOW) throw NativeToolScopeRevokedException()
+        if (!isScopeActive()) throw NativeToolScopeRevokedException()
     }
 
     private fun blocked(
@@ -196,7 +198,7 @@ internal class NativeDeepCodeLibraryTools(
         return successResult(
             call,
             buildJsonObject {
-                putAll(assetMetadata(loaded.metadata))
+                assetMetadata(loaded.metadata).forEach { (key, value) -> put(key, value) }
                 put("offset", offset)
                 put("limit", limit)
                 put("text", text.substring(offset, end))
@@ -206,7 +208,7 @@ internal class NativeDeepCodeLibraryTools(
         )
     }
 
-    private fun search(call: NativeToolCall): NativeToolResult {
+    private suspend fun search(call: NativeToolCall): NativeToolResult {
         if (!call.hasOnlyKeys("query")) {
             return errorResult(call, "library_search accepts only query.")
         }
@@ -242,7 +244,7 @@ internal class NativeDeepCodeLibraryTools(
             val textIndex = loaded.text.indexOf(query, ignoreCase = true)
             if (!titleMatch && textIndex < 0) continue
             matches += buildJsonObject {
-                putAll(assetMetadata(loaded.metadata))
+                assetMetadata(loaded.metadata).forEach { (key, value) -> put(key, value) }
                 put("match", if (titleMatch) "title" else "text")
                 put(
                     "excerpt",
