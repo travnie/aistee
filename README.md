@@ -23,7 +23,7 @@ Kotlin Multiplatform · Android first · Local-first tools
 </div>
 
 > [!NOTE]
-> **Early prototype.** Android is the first client; shared provider/domain logic lives in Kotlin Multiplatform. Desktop and iOS are planned, not released.
+> **Early prototype.** Android is the first client; shared provider/domain logic lives in Kotlin Multiplatform; desktop and iOS are planned, not released.
 
 ## :package: Install
 
@@ -46,13 +46,8 @@ See [implemented features](docs/implemented.md) for the delivered inventory and 
 
 ## What it is
 
-Aistee combines:
-
-- **account-backed WebViews** with persistent provider sessions,
-- **native/API chat and compare** for direct providers and OpenAI-compatible gateways,
-- **local tooling** such as profiles, prompts, skills, Project Library and Bench integrations.
-
-Android also accepts shared text, images and application files. Web content is staged for the selected provider and file delivery requires explicit confirmation.
+- Account-backed WebViews with persistent provider sessions; native/API chat and compare for direct providers and OpenAI-compatible gateways; local tooling: profiles, prompts, skills, Project Library, Bench integrations. Inventory: [Highlights](#sparkles-highlights).
+- Android also accepts shared text, images and application files. Web content is staged for the selected provider; file delivery requires explicit confirmation.
 
 ## :electric_plug: Providers
 
@@ -92,9 +87,9 @@ Android also accepts shared text, images and application files. Web content is s
 | Vercel AI Gateway | Native gateway | API key | N/A | Native request state | Live compatible text-model catalog; account/key budgets remain the spend boundary |
 | Custom endpoint | Native gateway | Your HTTPS base URL, optional key | N/A | Native request state | Any OpenAI-compatible server; live `/models` catalog; excluded from default All Models compare |
 
-Direct Gemini, OpenAI, Claude and DeepSeek chats use provider-scoped history and cancellable streaming. DeepSeek also offers per-chat thinking effort and current canonical model ids. Gateway catalogs refresh live; All Models uses direct providers only, avoiding duplicate aggregator routes.
+Direct Gemini, OpenAI, Claude and DeepSeek chats: provider-scoped history and cancellable streaming; DeepSeek adds per-chat thinking effort and current canonical model ids. Gateway catalogs refresh live; All Models uses direct providers only, avoiding duplicate aggregator routes.
 
-Provider-specific verification and API research live in [docs/provider-capability-research.md](docs/provider-capability-research.md). Native transport details and account-plan work live in [docs/provider-runtime.md](docs/provider-runtime.md).
+Provider verification and API research: [docs/provider-capability-research.md](docs/provider-capability-research.md). Native transport and account-plan work: [docs/provider-runtime.md](docs/provider-runtime.md).
 
 </details>
 
@@ -136,18 +131,11 @@ Backends are optional. Add one only when a feature requires server-side state or
 
 ## :books: Docs
 
-- [Documentation index](docs/README.md)
-- [Delivered features](docs/implemented.md)
-- [Provider runtime](docs/provider-runtime.md)
-- [Provider capability research](docs/provider-capability-research.md)
-- [Product ideas](docs/product-ideas.md)
-- [Active skills runtime](docs/skills-runtime.md)
-- [Android performance](docs/android-performance.md)
-- [Design](docs/DESIGN.md)
+[Documentation index](docs/README.md): delivered features, provider runtime, provider capability research, product ideas, skills runtime, MCP verification, Android performance, design, third-party notices.
 
 ## :hammer_and_wrench: Development
 
-Android keeps minSdk 26; current compile/target SDK levels live in `app/build.gradle.kts`. Portable logic belongs in `shared`; platform APIs stay in platform modules/source sets. Long-chat responsiveness, reliable uploads and provider isolation are product constraints, not optional polish.
+Android keeps minSdk 26; compile/target SDK levels live in `app/build.gradle.kts`; portable logic in `shared`, platform APIs in platform modules/source sets (full rules: [AGENTS.md](AGENTS.md)). Long-chat responsiveness, reliable uploads and provider isolation are product constraints, not optional polish.
 
 ## :scroll: [License](LICENSE) <picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/github/github-mcp-server/blob/main/pkg/octicons/icons/law-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://github.com/github/github-mcp-server/blob/main/pkg/octicons/icons/law-light.png"><img src="https://github.com/github/github-mcp-server/blob/main/pkg/octicons/icons/law-light.png" width="20" height="20" alt="law"></picture>
 

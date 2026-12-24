@@ -5,13 +5,13 @@ Aistee: Kotlin Multiplatform AI workbench; Android is the first shipping client.
 ## Product boundaries
 
 - Improve account-backed WebView chats first unless the task explicitly targets native/API, tools, jobs or another runtime.
-- Keep Aistee local-first and useful without an Aistee account. Cloud sync/hosted identity may be additive, never a prerequisite for local chats, projects, files, settings, import/export or backup.
+- Keep Aistee local-first and useful without an Aistee account; cloud sync/hosted identity may be additive, never a prerequisite for local chats, projects, files, settings, import/export or backup.
 - If Aistee consumes `.ai`, use an explicit adapter/import boundary; keep `.ai` canonical upstream.
-- Extend the existing module/runtime/tool registries rather than creating competing registries.
+- Extend the existing module/runtime/tool registries, not competing registries.
 
 ## Runtime and data boundaries
 
-- Treat execution source separately from provider. Account-plan, API-key, gateway, Web handoff and local execution must remain explicit funding/auth routes.
+- Treat execution source separately from provider; account-plan, API-key, gateway, Web handoff and local execution must remain explicit funding/auth routes.
 - Never silently switch from a subscription/account allowance to metered API billing, or from one provider/runtime to another, to make a request succeed.
 - Keep provider-owned replay/reasoning state opaque, provider/model-scoped and out of normal UI, logs, exports and cross-provider history.
 - Provider diagnostics stay metadata-only. Do not collect page text, form values, credentials, full URLs or provider-owned identifiers merely for diagnostics.
