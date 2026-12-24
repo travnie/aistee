@@ -141,10 +141,6 @@ class DeepSeekToolCallingTest {
         {"model":"deepseek-v4-pro","choices":[{"message":{"role":"assistant","content":"","reasoning_content":"private reasoning","tool_calls":[{"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{\"text\":\"hello\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
     """.trimIndent()
 
-    private val bufferedTwoToolResponse = """
-        {"model":"deepseek-v4-pro","choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{}"}},{"id":"call_2","type":"function","function":{"name":"inspect_text","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
-    """.trimIndent()
-
     private val bufferedFinalResponse = """
         {"model":"deepseek-v4-pro","choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}
     """.trimIndent()
@@ -160,6 +156,12 @@ class DeepSeekToolCallingTest {
         """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{\"text\":"}}]}}]}""",
         """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"hello\"}"}}]}}]}""",
         """{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}""",
+    )
+
+    private val streamingTwoToolResponse = sse(
+        """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{}"}}]}}]}""",
+        """{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"inspect_text","arguments":"{}"}}]}}]}""",
+        """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
     )
 
     private val streamingFinalResponse = sse(
@@ -300,7 +302,7 @@ class DeepSeekToolCallingTest {
 
     @Test
     fun revokedRuntimeScopeCancelsWholeBatchAndFollowUp() = runBlocking {
-        val harness = Harness(listOf(bufferedTwoToolResponse, bufferedFinalResponse))
+        val harness = Harness(listOf(streamingTwoToolResponse, streamingFinalResponse), streaming = true)
         val allowed = AtomicBoolean(true)
         val executions = mutableListOf<String>()
         val request = runtimeRequest(
