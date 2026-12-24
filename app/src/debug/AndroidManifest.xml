@@ -13,6 +13,10 @@
                 <action android:name="android.app.appfunctions.AppFunctionService" />
             </intent-filter>
         </service>
+        <service
+            android:name=".data.device.DeviceShellProbeService"
+            android:exported="false"
+            android:isolatedProcess="true" />
         <property
             android:name="android.app.appfunctions.app_metadata"
             android:resource="@xml/app_function_metadata" />

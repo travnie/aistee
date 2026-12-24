@@ -66,9 +66,21 @@ Two complementary hosts, not two more account-backed Web providers:
 ### Practical next implementation gates
 
 1. **Protocol/UI proof without execution:** ACP v1 framing, text/tool updates, permission cancellation and terminal outcomes covered by shared fixtures. Session/turn state, plan, permission UI and reconnect still pending. Agent Lab and the unified trace explorer are planned in [product ideas](product-ideas.md#agent-lab--runtime-interoperability), not shipped - render only to a debug/fixture view or test snapshots until a real destination exists. Test out-of-order, duplicate, unknown and oversized events. No processes, downloads, cloud sync or shell permissions.
-2. **Local process proof:** existing small terminal/PTY slice below, including real-device same-UID access audit and reliable Stop. ACP stdio transport only after processes can be safely owned and closed; don't spawn a CLI just because a JSON model validates.
+2. **Local process proof:** debug isolated-process slice below, including real-device UID/app-private access audit and reliable Stop. ACP stdio transport only after processes can be safely owned and closed; don't spawn a CLI just because a JSON model validates.
 3. **Optional remote handoff:** pair one trusted host/runtime, reconnect without duplicate side effects, show tool/permission receipts and protect encrypted local state. Session collaboration and multi-agent steering come after single-user correctness.
 4. **Linux and browser expansion:** opt-in rootfs/runtime provisioning, update/reset/export workflow, verified agent CLI compatibility, background behavior, separately isolated project browser controls. Before model-driven CLI execution, require verified OS-enforced isolation from Aistee-private credentials, cookies and files; informed consent alone cannot replace that boundary. Only harmless user-initiated process/PTY proofs may run without it, with no models or secrets. A working directory or PRoot mapping is not isolation. Do not copy TermFold's target-SDK or shared-UID assumptions without measuring Aistee's supported devices.
+
+### Debug isolated-process proof
+
+Status: **debug sources and tests only; device verification pending. Not a terminal, agent runtime or shipped capability.**
+
+- `DeviceShellProbeService` exists only in the debug source set and debug manifest with `android:isolatedProcess="true"` and `android:exported="false"`. Release manifests and release source sets contain no probe service or client.
+- IPC accepts only a fixed `ECHO` or `SLEEP` enum. Command paths, arguments, working directory, stdin, workspace and model content never cross the boundary. The service maps the enum to a closed argument array.
+- The app-private canary path is derived from the service's own `filesDir`; clients cannot supply paths. Results never include canary content. `canaryReadable = null` means not checked, not denied.
+- JVM tests cover closed argv, invalid modes and bounded output. Instrumentation tests require a different service UID/PID, the expected canary path with no readable content, bounded fixed output and confirmed process termination after Stop.
+- Android documents `isolatedProcess` as isolated from the system with no permissions of its own. Native executable launch, SELinux behavior, filesystem denial and lifecycle still require the instrumentation proof on supported devices; a manifest flag alone is not evidence.
+- If launch fails or the canary is readable, the proof fails and model-driven shell remains disabled. Next gate after a passing device proof: user-initiated exact-argv review through the existing `CapabilityDecision` boundary and an explicit file-descriptor workspace bridge. No automatic execution, camera, microphone or accessibility in this slice.
+- Platform reference: [Android `<service>` element, `android:isolatedProcess`](https://developer.android.com/guide/topics/manifest/service-element#isolatedProcess).
 
 ## Authority and data boundary
 
