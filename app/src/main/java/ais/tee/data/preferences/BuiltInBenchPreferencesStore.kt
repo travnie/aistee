@@ -2,6 +2,9 @@ package ais.tee.data.preferences
 
 import android.content.Context
 import ais.tee.data.model.BuiltInBenchTool
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Resolve persisted tool ids into the canonical registry order, ignoring unknown values safely. */
 internal fun resolveEnabledBuiltInBenchTools(ids: Set<String>?): Set<BuiltInBenchTool> =
@@ -27,10 +30,13 @@ internal class BuiltInBenchPreferencesStore(context: Context) {
         preferences.edit()
             .putStringSet(ENABLED_TOOLS_KEY, enabledTools.mapTo(linkedSetOf()) { it.id })
             .apply()
+        mutableRevision.value += 1
     }
 
-    private companion object {
-        const val PREFERENCES_NAME = "built_in_bench_preferences"
-        const val ENABLED_TOOLS_KEY = "enabled_tools"
+    companion object {
+        private const val PREFERENCES_NAME = "built_in_bench_preferences"
+        private const val ENABLED_TOOLS_KEY = "enabled_tools"
+        private val mutableRevision = MutableStateFlow(0L)
+        val revision: StateFlow<Long> = mutableRevision.asStateFlow()
     }
 }

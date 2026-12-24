@@ -263,6 +263,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        viewModel.revokeDeepCodeLibraryGeneration()
         NativeChatNotificationVisibility.setAppVisible(false)
         super.onStop()
     }

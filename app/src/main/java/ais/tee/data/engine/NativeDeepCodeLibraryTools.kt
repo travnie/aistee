@@ -16,6 +16,7 @@ import ais.tee.data.model.ProjectLibraryAsset
 import ais.tee.data.model.availability
 import ais.tee.data.preferences.BuiltInBenchPreferencesStore
 import ais.tee.data.preferences.ProjectLibraryStore
+import ais.tee.notifications.NativeChatNotificationVisibility
 import ais.tee.security.QuickPrivacyModeStore
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,10 @@ internal class NativeDeepCodeLibraryTools(
     private val preferences: BuiltInBenchPreferencesStore = BuiltInBenchPreferencesStore(context.applicationContext),
 ) {
     private val appContext = context.applicationContext
+    private val privacy = QuickPrivacyModeStore.get(appContext)
+    private val initialPrivacyRevision = privacy.revision.value
+    private val initialVisibilityRevision = NativeChatNotificationVisibility.revision.value
+    private val initialBenchRevision = BuiltInBenchPreferencesStore.revision.value
 
     fun handles(toolName: String): Boolean = toolName in LIBRARY_TOOL_NAMES
 
@@ -101,7 +106,10 @@ internal class NativeDeepCodeLibraryTools(
     }
 
     private fun availability(): BuiltInBenchToolAvailability {
-        val scopeGranted = scopeActive() && !quickPrivacyOn()
+        val revisionsCurrent = privacy.revision.value == initialPrivacyRevision &&
+            NativeChatNotificationVisibility.revision.value == initialVisibilityRevision &&
+            BuiltInBenchPreferencesStore.revision.value == initialBenchRevision
+        val scopeGranted = revisionsCurrent && scopeActive() && !quickPrivacyOn()
         return BuiltInBenchTool.DEEPCODE_LIBRARY.availability(
             surface = BenchToolSurface.NATIVE_CHAT,
             invocationMode = BenchToolInvocationMode.MODEL_TOOL_CALL,
@@ -116,7 +124,7 @@ internal class NativeDeepCodeLibraryTools(
         )
     }
 
-    private fun quickPrivacyOn(): Boolean = QuickPrivacyModeStore.get(appContext).enabled.value
+    private fun quickPrivacyOn(): Boolean = privacy.enabled.value
 
     private fun ensureScopeActive() {
         if (!isScopeActive()) throw NativeToolScopeRevokedException()
