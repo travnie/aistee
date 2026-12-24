@@ -8,22 +8,33 @@ import org.junit.Test
 class DeepCodeLibraryRouteTest {
     @Test
     fun onlyForegroundDirectDeepSeekWithoutMcpIsEligible() {
-        assertTrue(
-            deepCodeLibraryToolsEligible(
-                explicitProviderSend = false,
-                targetProvider = AiProvider.DEEPSEEK,
-                hasMcpSelection = false,
-                isIncognito = false,
-            ),
-        )
+        assertTrue(eligible())
     }
 
     @Test
     fun everyOtherRouteStaysOptOut() {
-        assertFalse(deepCodeLibraryToolsEligible(true, AiProvider.DEEPSEEK, false, false))
-        assertFalse(deepCodeLibraryToolsEligible(false, AiProvider.ALL, false, false))
-        assertFalse(deepCodeLibraryToolsEligible(false, AiProvider.CHATGPT, false, false))
-        assertFalse(deepCodeLibraryToolsEligible(false, AiProvider.DEEPSEEK, true, false))
-        assertFalse(deepCodeLibraryToolsEligible(false, AiProvider.DEEPSEEK, false, true))
+        assertFalse(eligible(explicitProviderSend = true))
+        assertFalse(eligible(targetProvider = AiProvider.ALL))
+        assertFalse(eligible(targetProvider = AiProvider.CHATGPT))
+        assertFalse(eligible(hasMcpSelection = true))
+        assertFalse(eligible(isIncognito = true))
+        assertFalse(eligible(currentTab = NavigationTab.STUDIO))
+        assertFalse(eligible(isAppVisible = false))
     }
+
+    private fun eligible(
+        explicitProviderSend: Boolean = false,
+        targetProvider: AiProvider = AiProvider.DEEPSEEK,
+        hasMcpSelection: Boolean = false,
+        isIncognito: Boolean = false,
+        currentTab: NavigationTab = NavigationTab.COMPARE_HUB,
+        isAppVisible: Boolean = true,
+    ): Boolean = deepCodeLibraryToolsEligible(
+        explicitProviderSend = explicitProviderSend,
+        targetProvider = targetProvider,
+        hasMcpSelection = hasMcpSelection,
+        isIncognito = isIncognito,
+        currentTab = currentTab,
+        isAppVisible = isAppVisible,
+    )
 }

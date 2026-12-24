@@ -890,7 +890,7 @@ fun BenchToolsScreen(modifier: Modifier = Modifier) {
                                 modifier = Modifier.padding(16.dp)
                             ) {
                                 Text(
-                                    "Offers library_list, library_read and library_search only to foreground direct DeepSeek chats. Reads stay inside the active conversation's selected project and stop after revocation, incognito or Quick privacy. No Library writes, other Bench tools, skills or MCP are enabled by this switch.",
+                                    "Offers library_list, library_read and library_search only to direct DeepSeek chats in the visible native-chat tab. Reads stay inside the active conversation's selected project and stop after leaving the chat or app foreground, revocation, incognito or Quick privacy. No Library writes, other Bench tools, skills or MCP are enabled by this switch.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

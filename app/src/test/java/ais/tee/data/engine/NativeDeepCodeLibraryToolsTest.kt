@@ -104,7 +104,7 @@ class NativeDeepCodeLibraryToolsTest {
 
         val read = tools.executeWithReceipt(call(LIBRARY_READ_TOOL, buildJsonObject {
             put("assetId", "inbox")
-            put("limit", 6)
+            put("limit", 5)
         }))
         assertFalse(read.result.isError)
         assertEquals("inbox", payload(read.result.output)["text"]?.jsonPrimitive?.content)
@@ -207,7 +207,7 @@ class NativeDeepCodeLibraryToolsTest {
                 projectId = DEFAULT_PROJECT_ID,
                 title = "Asset $index",
                 text = if (index == 0) "unique" else "needle",
-                updatedAt = index + 1,
+                updatedAt = index.toLong() + 1L,
             )
         }
         seed(assets)
@@ -300,6 +300,78 @@ class NativeDeepCodeLibraryToolsTest {
             store.loadTextAssetReadOnly("legacy", projectId = DEFAULT_PROJECT_ID, now = 3)?.text,
         )
         assertEquals(legacy, index.readText())
+    }
+
+    @Test
+    fun readOnlyStoreLeavesAtomicFileSidecarsUntouched() {
+        seed(listOf(fixture("asset", DEFAULT_PROJECT_ID, "Asset", "body")))
+        val base = indexFile()
+        val backup = File(base.parentFile, "index.json.bak").apply { writeText("backup") }
+        val new = File(base.parentFile, "index.json.new").apply { writeText("new") }
+        val baseBefore = base.readBytes()
+        val backupBefore = backup.readBytes()
+        val newBefore = new.readBytes()
+
+        val archive = ProjectLibraryStore(root).loadReadOnly(now = 2)
+
+        assertEquals(listOf("asset"), archive.assets.map { it.id })
+        assertTrue(baseBefore.contentEquals(base.readBytes()))
+        assertTrue(backupBefore.contentEquals(backup.readBytes()))
+        assertTrue(newBefore.contentEquals(new.readBytes()))
+    }
+
+    @Test
+    fun readOnlyStoreFallsBackToBackupWithoutWriting() {
+        seed(listOf(fixture("asset", DEFAULT_PROJECT_ID, "Asset", "body")))
+        val base = indexFile()
+        val backup = File(base.parentFile, "index.json.bak").apply { writeBytes(base.readBytes()) }
+        val new = File(base.parentFile, "index.json.new").apply { writeText("new") }
+        base.writeText("partial")
+        val backupBefore = backup.readBytes()
+
+        val archive = ProjectLibraryStore(root).loadReadOnly(now = 2)
+
+        assertEquals(listOf("asset"), archive.assets.map { it.id })
+        assertEquals("partial", base.readText())
+        assertTrue(backupBefore.contentEquals(backup.readBytes()))
+        assertEquals("new", new.readText())
+    }
+
+    @Test
+    fun readOnlySnapshotDoesNotReloadIndex() {
+        val original = fixture("asset", DEFAULT_PROJECT_ID, "Asset", "original")
+        seed(listOf(original))
+        val store = ProjectLibraryStore(root)
+        val snapshot = store.loadReadOnly(now = 2)
+        val updatedBytes = "updated body".encodeToByteArray()
+        val updated = original.copy(
+            fileName = "asset.r2.txt",
+            sizeBytes = updatedBytes.size,
+            updatedAtEpochMs = 3L,
+            revision = 2L,
+            contentSha256 = updatedBytes.sha256(),
+        )
+        File(root, "${ProjectLibraryStore.DIRECTORY_NAME}/assets/${updated.fileName}").writeBytes(updatedBytes)
+        seed(listOf(updated))
+
+        val loaded = store.loadTextAssetReadOnly(snapshot, "asset", DEFAULT_PROJECT_ID)
+
+        assertEquals("original", loaded?.text)
+        assertEquals(1L, loaded?.metadata?.revision)
+    }
+
+    @Test
+    fun readRejectsLargeAssetBeforeDecoding() = runBlocking {
+        val largeText = "a".repeat(MAX_LIBRARY_READ_ASSET_BYTES.toInt() + 1)
+        seed(listOf(fixture("large", DEFAULT_PROJECT_ID, "Large", largeText)))
+
+        val execution = tools().executeWithReceipt(call(LIBRARY_READ_TOOL, buildJsonObject {
+            put("assetId", "large")
+        }))
+
+        assertTrue(execution.result.isError)
+        assertTrue(execution.result.output.contains("too large"))
+        assertFalse(execution.result.output.contains("\"text\""))
     }
 
     @Test

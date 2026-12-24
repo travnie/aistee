@@ -39,6 +39,7 @@ internal const val MAX_LIBRARY_SEARCH_RESULTS = 20
 internal const val MAX_LIBRARY_SEARCH_SCAN_ASSETS = 50
 internal const val MAX_LIBRARY_SEARCH_SCAN_BYTES = 1_000_000L
 internal const val MAX_LIBRARY_READ_CHARS = 16_000
+internal const val MAX_LIBRARY_READ_ASSET_BYTES = 1_000_000L
 internal const val DEFAULT_LIBRARY_READ_CHARS = 12_000
 internal const val MAX_LIBRARY_QUERY_CHARS = 200
 private const val MAX_LIBRARY_ASSET_ID_CHARS = 160
@@ -177,7 +178,15 @@ internal class NativeDeepCodeLibraryTools(
         if (offset < 0 || limit !in 1..MAX_LIBRARY_READ_CHARS) {
             return errorResult(call, "Read bounds are invalid.")
         }
+        val archive = store.loadReadOnly()
+        val metadata = archive.assets.firstOrNull {
+            it.id == assetId && it.projectId == projectId
+        } ?: return errorResult(call, "Asset is unavailable in the selected project.")
+        if (metadata.sizeBytes > MAX_LIBRARY_READ_ASSET_BYTES) {
+            return errorResult(call, "Asset is too large to page; the DeepCode read limit is 1000000 bytes.")
+        }
         val loaded = store.loadTextAssetReadOnly(
+            archiveSnapshot = archive,
             assetId = assetId,
             projectId = projectId,
             beforeRead = { ensureScopeActive() },
@@ -215,7 +224,8 @@ internal class NativeDeepCodeLibraryTools(
         val query = call.stringArgument("query")
             ?.takeIf { it.isNotBlank() && it.length <= MAX_LIBRARY_QUERY_CHARS }
             ?: return errorResult(call, "A bounded query is required.")
-        val assets = store.loadReadOnly().assets
+        val archive = store.loadReadOnly()
+        val assets = archive.assets
             .filter { it.projectId == projectId }
             .sortedByDescending { it.updatedAtEpochMs }
         val matches = mutableListOf<JsonObject>()
@@ -233,6 +243,7 @@ internal class NativeDeepCodeLibraryTools(
                 break
             }
             val loaded = store.loadTextAssetReadOnly(
+                archiveSnapshot = archive,
                 assetId = asset.id,
                 projectId = projectId,
                 beforeRead = { ensureScopeActive() },
