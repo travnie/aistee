@@ -58,12 +58,13 @@ class AisteeQuickActionsWidget : GlanceAppWidget() {
                             .size(40.dp)
                             .background(GlanceTheme.colors.primary)
                             .cornerRadius(20.dp)
-                            .padding(9.dp)
+                            // Before the padding, so the whole circle is the touch target.
                             .clickable(
                                 actionStartActivity(
                                     AisteeQuickActionNavigation.launchIntent(context, button.destination)
                                 )
-                            ),
+                            )
+                            .padding(9.dp),
                     )
                 }
             }
