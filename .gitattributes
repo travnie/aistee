@@ -13,3 +13,6 @@
 *.jar binary
 *.jks binary
 *.keystore binary
+
+# Baseline Profiles: generated, too big to diff.
+app/src/**/generated/baselineProfiles/*.txt linguist-generated=true -diff

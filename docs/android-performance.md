@@ -13,7 +13,7 @@ Aistee keeps Android performance tests in the `:benchmark` module.
 
 Methods ART precompiles at install (faster cold start, less first-scroll jank); `startup-prof.txt` also guides dex layout.
 
-- Committed rules are `ais.tee.**` only (`baselineProfile.filter` in `app/build.gradle.kts`); AndroidX/Compose ship their own.
+- `baselineProfile.filter` (`app/build.gradle.kts`) keeps `ais.tee.**` and drops library rules outside startup (AndroidX/Compose ship their own). Startup rules, libraries included, are unfiltered and sit in both files (dex layout needs them).
 - Stale profile = some speed lost, never a failure: CI warns, does not block.
 - Refresh occasionally, or when startup or a covered journey changes materially: commit the files from the CI artifact `aistee-baseline-profile`, or generate locally.
 

@@ -98,7 +98,7 @@ android {
 
 baselineProfile {
     saveInSrc = true
-    // App rules only: AndroidX/Compose ship their own profiles, committing them again is noise.
+    // Drops non-startup library rules (AndroidX/Compose ship their own). The plugin never filters startup rules.
     filter {
         include("ais.tee.**")
     }
