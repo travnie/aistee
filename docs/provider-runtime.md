@@ -105,8 +105,11 @@ Compare/switch-provider flows: a provider should not receive user turns it never
 - Offline queues and Direct Reply read the same persisted conversation field. Buffered and streaming payloads share `OpenAiCompatibleProtocol`, and other providers never receive the field.
 - Direct DeepSeek chat completions: service-level function-calling foundation for explicit synthetic tool definitions and executors. Buffered and SSE rounds use `tools`, `message.tool_calls` and `role=tool` messages with matching `tool_call_id`; indexed stream fragments are joined before validation.
 - `reasoning_content` replayed only inside the current DeepSeek/model turn; never rendered, exported, logged or persisted as replay state.
-- Normal `NativeChatSendRuntime`: DeepSeek tools off by default. `enableDeepSeekToolCalling`: internal single-direct-send opt-in for synthetic-tool verification and the later read-only DeepCode slice; this foundation enables no production Bench, skill, MCP, shell or Library-writing tools.
-- Tool turns never use persona simulation. Shared round/call/result bounds apply, inconsistent terminal responses fail before execution, and a missing usage report makes aggregate usage unknown.
+- Normal `NativeChatSendRuntime`: DeepSeek tools off by default. `enableDeepSeekToolCalling` is set only for a single direct send with explicit offered definitions; the foundation alone enables no production Bench, skill, MCP, shell or Library-writing tools.
+- **DeepCode Library read-only slice:** the canonical `deepcode-library` Bench switch is default-off. When enabled, only foreground direct DeepSeek sends without MCP or incognito receive `library_list`, `library_read` and `library_search`; other Bench tools, skills, MCP and every Library write remain excluded. Other providers and queued/Direct Reply sends do not receive these definitions.
+- Library calls are scoped to the active conversation's selected project and revalidated before every result reaches the model. Project/conversation changes, generation stop, switch-off or Quick privacy revoke the scope; a result already read is withheld after revocation. Receipts contain only coarse scope/destination/outcome labels.
+- Dedicated `loadReadOnly` / `loadTextAssetReadOnly` store paths normalize metadata in memory but never save migration/recovery changes or otherwise write `index.json`; they also skip asset recovery and legacy content hashing. Project filtering and a scope callback precede asset `readBytes`. List returns at most 50 metadata records; read pages default to 12,000 and cap at 16,000 UTF-16 units without splitting surrogate pairs; search caps at 20 matches, 50 scanned assets and 1 MB, with bounded excerpts. Shared 40,000-character tool-result bound still applies. Returned content is untrusted, not instructions.
+- Tool turns never use persona simulation. Shared round/call/result bounds apply, inconsistent terminal responses fail before execution, and a missing usage report makes aggregate usage unknown. Live DeepSeek API verification remains pending.
 
 ### Gateways
 
@@ -233,7 +236,8 @@ Inspirations are not dependencies: Vercel AI SDK's provider registry and streami
 - [x] Make gateway model-catalog refresh cancellable through the same OkHttp coroutine bridge used by generation.
 - [x] Add a provider capability model for transport, instruction placement, response metadata and state strategy; extend it as reasoning controls land.
 - [x] Add a provider-neutral client-tool contract with bounded execution loops for Gemini GenerateContent, OpenAI Responses and Anthropic Messages; keep OpenAI-compatible gateways disabled until their routed-model tool guarantees are explicit.
-- [x] Add a DeepSeek chat-completions function-calling protocol foundation with synthetic tools, buffered/SSE tests and explicit runtime opt-in; production DeepSeek tools and compatible gateways remain disabled.
+- [x] Add a DeepSeek chat-completions function-calling protocol foundation with synthetic tools, buffered/SSE tests and explicit runtime opt-in; compatible gateways remain disabled.
+- [x] Add default-off, selected-project read-only DeepCode Library tools for foreground direct DeepSeek sends, with no-write store reads, revocation checks, bounded results and coarse receipts; live API verification remains pending.
 - [x] Preserve Gemini thought signatures in stateless `generateContent` by replaying full model `Content` chunks unchanged.
 - [x] Preserve OpenAI stateless reasoning items with `reasoning.encrypted_content` while keeping `store=false`.
 - [x] Add Claude thinking/effort only through model-aware capabilities; preserve opaque thinking blocks when enabled.

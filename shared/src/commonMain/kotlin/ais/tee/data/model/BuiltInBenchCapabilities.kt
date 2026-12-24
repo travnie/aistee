@@ -5,7 +5,8 @@ enum class BuiltInBenchTool(val id: String) {
     DOCBENCH_DOCUMENT("docbench-document"),
     DOCBENCH_TEXT_INSPECTOR("docbench-text-inspector"),
     CODEBENCH_QR_BARCODE("codebench-qr-barcode"),
-    STREAMBENCH_PLAYER("streambench-player");
+    STREAMBENCH_PLAYER("streambench-player"),
+    DEEPCODE_LIBRARY("deepcode-library");
 
     companion object {
         fun fromId(id: String?): BuiltInBenchTool? = entries.firstOrNull { tool ->
@@ -30,6 +31,7 @@ enum class BenchToolDataKind {
 /** Sensitive capabilities a first-party tool may need before an invocation can be offered. */
 enum class BenchToolPermission {
     READ_USER_SELECTED_CONTENT,
+    READ_PROJECT_LIBRARY,
     WRITE_PROJECT_LIBRARY,
     WRITE_USER_EXPORT,
     CAMERA,
@@ -203,6 +205,16 @@ fun BuiltInBenchTool.capabilities(): BuiltInBenchToolCapabilities = when (this) 
         networkBehavior = BenchToolNetworkBehavior.NETWORK_OPTIONAL,
         surfaces = setOf(BenchToolSurface.COMPANION_UI),
         invocationModes = setOf(BenchToolInvocationMode.EXPLICIT_USER_ACTION)
+    )
+
+    BuiltInBenchTool.DEEPCODE_LIBRARY -> BuiltInBenchToolCapabilities(
+        displayName = "DeepCode Library (read-only)",
+        inputs = setOf(BenchToolDataKind.TEXT, BenchToolDataKind.DOCUMENT),
+        outputs = setOf(BenchToolDataKind.TEXT, BenchToolDataKind.DOCUMENT),
+        requiredPermissions = setOf(BenchToolPermission.READ_PROJECT_LIBRARY),
+        networkBehavior = BenchToolNetworkBehavior.LOCAL_ONLY,
+        surfaces = setOf(BenchToolSurface.NATIVE_CHAT),
+        invocationModes = setOf(BenchToolInvocationMode.MODEL_TOOL_CALL)
     )
 }
 

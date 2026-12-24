@@ -15,6 +15,7 @@ import ais.tee.data.engine.NativeActiveSkillChatTools
 import ais.tee.data.engine.McpHttpDiscovery
 import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.NativeBenchChatTools
+import ais.tee.data.engine.NativeDeepCodeLibraryTools
 import ais.tee.data.engine.NativeChatSendRequest
 import ais.tee.data.engine.NativeToolScopeRevokedException
 import ais.tee.data.engine.NetworkAvailability
@@ -140,6 +141,17 @@ private data class NativeChatSendPlan(
     /** Route snapshot at send time; a later picker change must not reroute this send. */
     val chatGptPlanClientId: String?,
 )
+
+internal fun deepCodeLibraryToolsEligible(
+    explicitProviderSend: Boolean,
+    targetProvider: AiProvider,
+    hasMcpSelection: Boolean,
+    isIncognito: Boolean,
+): Boolean =
+    !explicitProviderSend &&
+        targetProvider == AiProvider.DEEPSEEK &&
+        !hasMcpSelection &&
+        !isIncognito
 
 internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
     state.selectedChatProvider == AiProvider.CHATGPT &&
@@ -2796,15 +2808,45 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     projectId = activeProjectId,
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
+                val deepCodeTools = if (
+                    deepCodeLibraryToolsEligible(
+                        explicitProviderSend = explicitProviderSend,
+                        targetProvider = targetProvider,
+                        hasMcpSelection = mcpSelection != null,
+                        isIncognito = _uiState.value.isActiveConversationIncognito,
+                    )
+                ) {
+                    NativeDeepCodeLibraryTools(
+                        context = getApplication(),
+                        projectId = activeProjectId,
+                        scopeActive = {
+                            generationId == activeChatGenerationId.get() &&
+                                !_uiState.value.isActiveConversationIncognito &&
+                                _uiState.value.nativeChat.activeConversationId == conversationId &&
+                                _uiState.value.nativeChat.activeConversation?.projectId == activeProjectId
+                        },
+                    )
+                } else {
+                    null
+                }
                 // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (!explicitProviderSend && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                val skillTools = if (
+                    !explicitProviderSend &&
+                    targetProvider != AiProvider.ALL &&
+                    targetProvider != AiProvider.DEEPSEEK &&
+                    !_uiState.value.isActiveConversationIncognito
+                ) {
                     NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
                         askActiveSkillPrompt(conversationId, skill, stage)
                     })
                 } else {
                     null
                 }
-                val localDefinitions = if (explicitProviderSend) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val localDefinitions = when {
+                    explicitProviderSend -> emptyList()
+                    targetProvider == AiProvider.DEEPSEEK -> deepCodeTools?.definitions().orEmpty()
+                    else -> benchTools.definitions() + skillTools?.definitions().orEmpty()
+                }
                 currentCoroutineContext().ensureActive()
                 val preparedTarget = _uiState.value
                 if (generationId != activeChatGenerationId.get() ||
@@ -2928,10 +2970,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         useOpenAiWebSearch = useOpenAiWebSearch,
                         claudeCitedDocument = citedDocument,
                         tools = toolDefinitions,
+                        enableDeepSeekToolCalling = targetProvider == AiProvider.DEEPSEEK && localDefinitions.isNotEmpty(),
                         chatGptPlanClientId = plan.chatGptPlanClientId,
                         openAiToolRequestScope = mcpRequestScope,
                         executeTool = { call ->
-                            if (mcpTools?.handles(call.name) == true) {
+                            if (deepCodeTools?.handles(call.name) == true) {
+                                deepCodeTools.executeWithReceipt(call)
+                            } else if (mcpTools?.handles(call.name) == true) {
                                 mcpTools.executeWithReceipt(targetProvider, call)
                             } else if (skillTools?.handles(call.name) == true) {
                                 skillTools.executeWithReceipt(call)

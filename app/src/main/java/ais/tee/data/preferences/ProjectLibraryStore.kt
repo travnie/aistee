@@ -64,7 +64,13 @@ internal class ProjectLibraryStore(private val noBackupRoot: File) {
     fun load(now: Long = System.currentTimeMillis()): ProjectLibraryArchive =
         synchronized(FILE_LOCK) { loadUnlocked(now) }
 
-    private fun loadUnlocked(now: Long): ProjectLibraryArchive {
+    fun loadReadOnly(now: Long = System.currentTimeMillis()): ProjectLibraryArchive =
+        synchronized(FILE_LOCK) { loadUnlocked(now, readOnly = true) }
+
+    private fun loadUnlocked(
+        now: Long,
+        readOnly: Boolean = false,
+    ): ProjectLibraryArchive {
         val decoded = if (indexFile.baseFile.isFile) {
             runCatching {
                 json.decodeFromString<ProjectLibraryArchive>(
@@ -77,35 +83,35 @@ internal class ProjectLibraryStore(private val noBackupRoot: File) {
         val candidate = when (decoded?.version) {
             null -> ProjectLibraryArchive(version = PROJECT_LIBRARY_VERSION)
             PROJECT_LIBRARY_VERSION -> decoded
-            PROJECT_LIBRARY_LEGACY_VERSION -> migrateLegacyArchive(decoded)
+            PROJECT_LIBRARY_LEGACY_VERSION -> migrateLegacyArchive(decoded, hashContent = !readOnly)
             else -> null
         }
         val normalized = candidate
             ?.normalizedProjectLibrary(now)
             ?: ProjectLibraryArchive().normalizedProjectLibrary(now)!!
+        if (readOnly) return normalized
         val recovered = recoverUnavailableAssetRevisions(normalized)
-        if (
-            decoded?.version == PROJECT_LIBRARY_LEGACY_VERSION ||
-            recovered != normalized
-        ) {
+        if (decoded?.version == PROJECT_LIBRARY_LEGACY_VERSION || recovered != normalized) {
             saveArchive(recovered)
         }
         return recovered
     }
 
-    private fun migrateLegacyArchive(archive: ProjectLibraryArchive): ProjectLibraryArchive =
-        archive.copy(
-            version = PROJECT_LIBRARY_VERSION,
-            assets = archive.assets.map { asset ->
-                asset.copy(
-                    updatedAtEpochMs = asset.createdAtEpochMs,
-                    revision = 1L,
-                    contentSha256 = readVerifiedBytes(asset)?.sha256(),
-                    kind = ProjectLibraryAssetKind.DOCUMENT,
-                    origin = ProjectLibraryAssetOrigin.LOCAL,
-                )
-            },
-        )
+    private fun migrateLegacyArchive(
+        archive: ProjectLibraryArchive,
+        hashContent: Boolean = true,
+    ): ProjectLibraryArchive = archive.copy(
+        version = PROJECT_LIBRARY_VERSION,
+        assets = archive.assets.map { asset ->
+            asset.copy(
+                updatedAtEpochMs = asset.createdAtEpochMs,
+                revision = 1L,
+                contentSha256 = if (hashContent) readVerifiedBytes(asset)?.sha256() else asset.contentSha256,
+                kind = ProjectLibraryAssetKind.DOCUMENT,
+                origin = ProjectLibraryAssetOrigin.LOCAL,
+            )
+        },
+    )
 
     fun createProject(name: String, now: Long = System.currentTimeMillis()): LocalProject? =
         synchronized(FILE_LOCK) { createProjectUnlocked(name, now) }
@@ -410,8 +416,26 @@ internal class ProjectLibraryStore(private val noBackupRoot: File) {
     fun loadTextAsset(assetId: String, now: Long = System.currentTimeMillis()): LoadedProjectLibraryAsset? =
         synchronized(FILE_LOCK) { loadTextAssetUnlocked(assetId, now) }
 
-    private fun loadTextAssetUnlocked(assetId: String, now: Long): LoadedProjectLibraryAsset? {
-        val metadata = loadUnlocked(now).assets.firstOrNull { it.id == assetId } ?: return null
+    fun loadTextAssetReadOnly(
+        assetId: String,
+        projectId: String,
+        now: Long = System.currentTimeMillis(),
+        beforeRead: () -> Unit = {},
+    ): LoadedProjectLibraryAsset? = synchronized(FILE_LOCK) {
+        loadTextAssetUnlocked(assetId, now, readOnly = true, projectId = projectId, beforeRead = beforeRead)
+    }
+
+    private fun loadTextAssetUnlocked(
+        assetId: String,
+        now: Long,
+        readOnly: Boolean = false,
+        projectId: String? = null,
+        beforeRead: () -> Unit = {},
+    ): LoadedProjectLibraryAsset? {
+        val metadata = loadUnlocked(now, readOnly).assets.firstOrNull {
+            it.id == assetId && (projectId == null || it.projectId == projectId)
+        } ?: return null
+        if (readOnly) beforeRead()
         val bytes = readVerifiedAssetBytes(metadata) ?: return null
         val text = runCatching {
             bytes.decodeToString(throwOnInvalidSequence = true)
