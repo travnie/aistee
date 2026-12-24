@@ -401,13 +401,24 @@ internal fun SkillCreationDialog(
         }
     }
 
+    // A rejected import has to be visible from wherever it was started. Pinning it outside the scrolling
+    // body left no room for the body on short screens, so it leads the body and the dialog scrolls to it.
+    val bodyScroll = rememberScrollState()
+    LaunchedEffect(compositionError) {
+        if (compositionError != null) bodyScroll.animateScrollTo(0)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("skill_creation_dialog"),
-        // Kept out of the scrolling body: a rejected import must be visible from where it was started.
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (asPlugin) "Plugin Studio" else "Create skill or plugin")
+        title = { Text(if (asPlugin) "Plugin Studio" else "Create skill or plugin") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(bodyScroll),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (asPlugin && fileBusy) CircularProgressIndicator()
                 if (asPlugin) compositionError?.let {
                     Text(
@@ -417,16 +428,6 @@ internal fun SkillCreationDialog(
                         modifier = Modifier.testTag("studio_composition_error")
                     )
                 }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 Text(
                     "Create a skill or compose a plugin from skills, support files and connectors. " +
                         "Nothing is installed or published automatically.",
