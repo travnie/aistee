@@ -234,6 +234,31 @@ class NativeDeepCodeLibraryToolsTest {
     }
 
     @Test
+    fun searchSkipsOversizedAssetsWithoutHidingSmallerMatches() = runBlocking {
+        val small = fixture("small", DEFAULT_PROJECT_ID, "Small", "needle small", updatedAt = 1L)
+        val large = fixture(
+            id = "large",
+            projectId = DEFAULT_PROJECT_ID,
+            title = "Large",
+            text = "a".repeat(MAX_LIBRARY_READ_ASSET_BYTES.toInt() + 1),
+            updatedAt = 2L,
+        )
+        seed(listOf(small, large))
+
+        val execution = tools().executeWithReceipt(call(LIBRARY_SEARCH_TOOL, buildJsonObject {
+            put("query", "needle")
+        }))
+
+        assertFalse(execution.result.isError)
+        val result = payload(execution.result.output)
+        assertEquals(1, result["matchedAssets"]?.jsonPrimitive?.intOrNull)
+        assertEquals(2, result["scannedAssets"]?.jsonPrimitive?.intOrNull)
+        assertEquals(small.sizeBytes.toLong(), result["scannedBytes"]?.jsonPrimitive?.content?.toLong())
+        assertEquals("small", result["results"]?.jsonArray?.single()?.jsonObject?.get("assetId")?.jsonPrimitive?.content)
+        assertEquals(true, result["truncated"]?.jsonPrimitive?.content?.toBoolean())
+    }
+
+    @Test
     fun disablingSwitchAfterDefinitionsBlocksExecution() = runBlocking {
         seed(listOf(fixture("private", DEFAULT_PROJECT_ID, "Private title", "private body")))
         val tools = tools()

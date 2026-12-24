@@ -313,9 +313,10 @@ class DeepSeekToolCallingTest {
 
         val result = runCatching { executeNativeChatSend(request, harness.service) }
 
-        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
         assertEquals(listOf("call_1"), executions)
         assertEquals(1, harness.requests.size)
+        val outcome = result.exceptionOrNull()?.toString() ?: result.getOrNull().toString()
+        assertTrue("Unexpected outcome: $outcome", result.exceptionOrNull() is NativeToolScopeRevokedException)
     }
 
     @Test
