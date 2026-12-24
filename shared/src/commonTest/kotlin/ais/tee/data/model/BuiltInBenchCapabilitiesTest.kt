@@ -29,6 +29,7 @@ class BuiltInBenchCapabilitiesTest {
                 BuiltInBenchTool.DOCBENCH_DOCUMENT,
                 BuiltInBenchTool.DOCBENCH_TEXT_INSPECTOR,
                 BuiltInBenchTool.CODEBENCH_QR_BARCODE,
+                BuiltInBenchTool.DEEPCODE_LIBRARY,
             ),
             modelCallable,
         )
@@ -57,7 +58,8 @@ class BuiltInBenchCapabilitiesTest {
         listOf(
             BuiltInBenchTool.DOCBENCH_DOCUMENT,
             BuiltInBenchTool.DOCBENCH_TEXT_INSPECTOR,
-            BuiltInBenchTool.CODEBENCH_QR_BARCODE
+            BuiltInBenchTool.CODEBENCH_QR_BARCODE,
+            BuiltInBenchTool.DEEPCODE_LIBRARY,
         ).forEach { tool ->
             val capabilities = tool.capabilities()
             assertEquals(BenchToolNetworkBehavior.LOCAL_ONLY, capabilities.networkBehavior)
@@ -73,6 +75,18 @@ class BuiltInBenchCapabilitiesTest {
         assertTrue(BenchToolPermission.WRITE_PROJECT_LIBRARY in capabilities.optionalPermissions)
         assertFalse(BenchToolPermission.WRITE_PROJECT_LIBRARY in capabilities.requiredPermissions)
         assertTrue(BenchToolPermission.WRITE_USER_EXPORT in capabilities.optionalPermissions)
+    }
+
+    @Test
+    fun deepCodeDeclaresReadOnlySelectedProjectScope() {
+        val capabilities = BuiltInBenchTool.DEEPCODE_LIBRARY.capabilities()
+
+        assertEquals(setOf(BenchToolPermission.READ_PROJECT_LIBRARY), capabilities.requiredPermissions)
+        assertTrue(capabilities.optionalPermissions.isEmpty())
+        assertFalse(BenchToolPermission.WRITE_PROJECT_LIBRARY in capabilities.requiredPermissions)
+        assertFalse(BenchToolPermission.WRITE_PROJECT_LIBRARY in capabilities.optionalPermissions)
+        assertEquals(setOf(BenchToolSurface.NATIVE_CHAT), capabilities.surfaces)
+        assertEquals(setOf(BenchToolInvocationMode.MODEL_TOOL_CALL), capabilities.invocationModes)
     }
 
     @Test
