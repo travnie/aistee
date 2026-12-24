@@ -28,7 +28,8 @@ Aistee: Kotlin Multiplatform AI workbench; Android is the first shipping client.
 - File upload is core provider capability: preserve accept types, multiple selection, cancellation and platform picker lifecycle.
 - Never intercept, persist, export or log provider passwords, session cookies, OAuth tokens or equivalent account credentials.
   - Narrow exception: Aistee's own Sign in with ChatGPT grant (user-authorized in a Custom Tab, never intercepted from a WebView) may be persisted Keystore-encrypted, excluded from backup/export and never logged.
-  - Narrow exception (owner decision 2026-12-17, travnie/aistee#580): an MCP authorization server's `refresh_token`, captured only at an explicit user-initiated sign-in, may be persisted Keystore-encrypted per saved MCP server, excluded from backup/export and never logged. Redeem it only through the explicit "Refresh sign-in" action with rotation; a definitive invalid_grant clears it, transient failures keep it. The volatile bearer access grant is never persisted, replayed automatically, exported or logged.
+  - Narrow exception (owner decision 2026-12-17, travnie/aistee#580): an MCP authorization server's `refresh_token`, captured only at an explicit user-initiated sign-in, may be persisted Keystore-encrypted per saved MCP server, excluded from backup/export and never logged.
+    Redeem it only through the explicit "Refresh sign-in" action with rotation; a definitive invalid_grant clears it, transient failures keep it. The volatile bearer access grant is never persisted, replayed automatically, exported or logged.
 - Treat embedded account pages as untrusted web content; minimize WebView privileges needed for compatibility.
 
 - Baseline Profiles never block a PR (CI only warns on drift); refresh rules: `docs/android-performance.md`.
