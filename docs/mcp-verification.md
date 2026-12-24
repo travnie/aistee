@@ -31,8 +31,9 @@ Signed-in device check:
 1. In Studio → MCP, explicitly select a saved server; inspect the challenge, issuer and requested scopes; choose the hosted client only if advertised.
 2. Confirm browser consent and the loopback return. Discover again and approve a harmless test call.
 3. Verify that changing the endpoint hides refresh, cancelling never retries the call, and leaving Studio discards the bearer.
-4. If the issuer supplies a refresh token: restart, choose the saved server, tap **Refresh sign-in** once; check rotation and **Forget saved sign-in**; remove the test authorization at the issuer afterwards.
-5. Keep credentials, authorization URLs, request bodies and user content out of test reports.
+4. If the issuer supplies a refresh token: restart, choose the saved server, tap **Refresh sign-in** once; check rotation and **Forget saved sign-in**.
+5. Remove the test authorization at the issuer afterwards.
+6. Keep credentials, authorization URLs, request bodies and user content out of test reports.
 
 ## Scoped OpenAI tool loading
 
