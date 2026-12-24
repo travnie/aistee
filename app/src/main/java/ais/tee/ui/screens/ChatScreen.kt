@@ -450,6 +450,12 @@ private fun NativeChatDetailPane(
     // Short screens would leave the message list no height with every control row shown.
     var revealModelControls by rememberSaveable { mutableStateOf(false) }
     val showModelControls = !compactHeight || revealModelControls
+    // The ChatGPT plan picker refreshes its accounts when shown; keep that while it is collapsed.
+    val usesPlanRoute = uiState.selectedChatProvider == AiProvider.CHATGPT ||
+        (uiState.selectedChatProvider == AiProvider.ALL && uiState.chatGptPlanClientId != null)
+    if (!showModelControls && usesPlanRoute) {
+        LaunchedEffect(Unit) { viewModel.refreshChatGptPlanAccounts() }
+    }
     val notificationPreferencesStore = remember(context.applicationContext) {
         NativeChatNotificationPreferencesStore(context.applicationContext)
     }

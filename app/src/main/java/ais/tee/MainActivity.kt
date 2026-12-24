@@ -3,7 +3,8 @@ package ais.tee
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.activity.ComponentActivity
@@ -191,11 +192,11 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         modifier = Modifier.fillMaxSize(),
-                        // The bottom navigation bar already covers the system inset.
+                        // The bottom navigation bar already covers the bottom inset; keep the side ones.
                         contentWindowInsets = if (applyNavigationBarInset) {
                             ScaffoldDefaults.contentWindowInsets
                         } else {
-                            WindowInsets(0)
+                            ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal)
                         },
                     ) { innerPadding ->
                         // Composed before the screen content so BackHandlers inside screens keep priority.
