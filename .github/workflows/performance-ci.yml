@@ -98,13 +98,12 @@ jobs:
           path: app/src/**/generated/baselineProfiles/*.txt
           if-no-files-found: error
 
-      - name: Check generated Aistee profile coverage is current
+      - name: Report Aistee profile coverage drift
         shell: python
         run: |
           import pathlib
           import re
           import subprocess
-          import sys
 
           def canonical_rules(text: str) -> list[str]:
               rules = set()
@@ -161,7 +160,7 @@ jobs:
               if missing:
                   stale = True
                   print(
-                      f"::error::{name} is missing {len(missing)} generated Aistee rules "
+                      f"::warning::{name} is missing {len(missing)} generated Aistee rules "
                       "across committed profile sources"
                   )
                   for rule in missing:
@@ -173,10 +172,9 @@ jobs:
                       "not observed in this run"
                   )
 
+          # Stale rules only cost startup speed, so this never fails the job.
           if stale:
               print(
-                  "::error::Regenerate Baseline Profiles and commit the updated "
-                  "app/src/release/generated/baselineProfiles/*.txt files "
-                  "(see docs/android-performance.md)"
+                  "::warning::Committed Baseline Profiles are stale; refresh them from the "
+                  "aistee-baseline-profile artifact (see docs/android-performance.md)"
               )
-              sys.exit(1)

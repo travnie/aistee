@@ -98,6 +98,10 @@ android {
 
 baselineProfile {
     saveInSrc = true
+    // Drops non-startup library rules (AndroidX/Compose ship their own). The plugin never filters startup rules.
+    filter {
+        include("ais.tee.**")
+    }
 }
 
 dependencies {
