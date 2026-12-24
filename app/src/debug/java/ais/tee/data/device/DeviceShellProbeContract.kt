@@ -1,6 +1,8 @@
 package ais.tee.data.device
 
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileNotFoundException
 import java.io.InputStream
 
 internal const val DEVICE_SHELL_PROBE_CANARY = "device-shell-probe-canary.txt"
@@ -21,13 +23,11 @@ internal enum class DeviceShellProbeMode {
 internal data class DeviceShellProbeStarted(
     val serviceUid: Int,
     val servicePid: Int,
-    val childPid: Int,
 )
 
 internal data class DeviceShellProbeResult(
     val serviceUid: Int,
     val servicePid: Int,
-    val childPid: Int,
     val exitCode: Int?,
     val stdout: String,
     val stderr: String,
@@ -74,4 +74,27 @@ internal fun readDeviceShellProbeOutput(
         text = String(bytes, 0, retained, Charsets.UTF_8),
         truncated = bytes.size > maxBytes,
     )
+}
+
+internal fun deviceShellProbeCanaryReadable(file: File): Boolean? = try {
+    file.inputStream().use { input -> input.read() }
+    true
+} catch (error: Exception) {
+    deviceShellProbeCanaryFailure(error)
+}
+
+internal fun deviceShellProbeCanaryFailure(error: Exception): Boolean? = when (error) {
+    is SecurityException -> false
+    is FileNotFoundException -> {
+        val message = error.message.orEmpty()
+        if (message.contains("EACCES", ignoreCase = true) ||
+            message.contains("EPERM", ignoreCase = true) ||
+            message.contains("permission denied", ignoreCase = true)
+        ) {
+            false
+        } else {
+            null
+        }
+    }
+    else -> null
 }

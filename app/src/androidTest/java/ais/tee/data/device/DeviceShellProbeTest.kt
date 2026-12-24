@@ -4,8 +4,10 @@ import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,7 +32,6 @@ class DeviceShellProbeTest {
             assertNull(result.error)
             assertTrue(result.serviceUid != Process.myUid())
             assertTrue(result.servicePid != Process.myPid())
-            assertTrue(result.childPid > 0)
             assertTrue(result.exitCode == 0)
             assertEquals(DEVICE_SHELL_PROBE_TEXT, result.stdout.trim())
             assertEquals(canary.path, result.canaryPath)
@@ -51,7 +52,6 @@ class DeviceShellProbeTest {
         try {
             val started = withTimeout(5_000) { handle.started.await() }
             assertTrue(started.serviceUid != Process.myUid())
-            assertTrue(started.childPid > 0)
 
             handle.stop()
             val result = withTimeout(5_000) { handle.result.await() }
@@ -59,9 +59,42 @@ class DeviceShellProbeTest {
             assertNull(result.error)
             assertTrue(result.stopped)
             assertFalse(result.timedOut)
-            assertEquals(started.childPid, result.childPid)
+            assertEquals(started.servicePid, result.servicePid)
         } finally {
             handle.close()
+        }
+    }
+
+    @Test
+    fun rejectedClientCannotStopOwnerAndReceivesStartedFailure() = runBlocking {
+        val owner = withTimeout(5_000) {
+            DeviceShellProbeClient(context).start(DeviceShellProbeMode.SLEEP)
+        }
+        val other = try {
+            withTimeout(5_000) {
+                DeviceShellProbeClient(context).start(DeviceShellProbeMode.SLEEP)
+            }
+        } catch (error: Throwable) {
+            owner.close()
+            throw error
+        }
+        try {
+            val started = withTimeout(5_000) { owner.started.await() }
+            assertTrue(started.serviceUid != Process.myUid())
+
+            other.stop()
+            val rejected = withTimeout(5_000) { other.result.await() }
+            assertTrue(rejected.error != null)
+            val startedFailure = runCatching {
+                withTimeout(5_000) { other.started.await() }
+            }.exceptionOrNull()
+            assertTrue(startedFailure is IOException)
+            assertNull(withTimeoutOrNull(250) { owner.result.await() })
+        } finally {
+            other.close()
+            owner.stop()
+            withTimeoutOrNull(5_000) { owner.result.await() }
+            owner.close()
         }
     }
 }

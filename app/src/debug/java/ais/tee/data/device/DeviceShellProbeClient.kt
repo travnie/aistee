@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -11,16 +12,25 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import androidx.annotation.RequiresApi
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 
-internal class DeviceShellProbeClient(context: Context) {
+internal class DeviceShellProbeClient(
+    context: Context,
+    private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+) {
     private val appContext = context.applicationContext
+
+    init {
+        require(timeoutMs > 0)
+    }
 
     suspend fun run(mode: DeviceShellProbeMode): DeviceShellProbeResult {
         val handle = start(mode)
         try {
-            return handle.result.await()
+            return withTimeout(timeoutMs) { handle.result.await() }
         } finally {
             handle.close()
         }
@@ -30,18 +40,26 @@ internal class DeviceShellProbeClient(context: Context) {
         val connected = CompletableDeferred<Messenger>()
         val started = CompletableDeferred<DeviceShellProbeStarted>()
         val result = CompletableDeferred<DeviceShellProbeResult>()
+        fun failConnection(failure: IOException) {
+            connected.completeExceptionally(failure)
+            started.completeExceptionally(failure)
+            result.completeExceptionally(failure)
+        }
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 connected.complete(Messenger(service))
             }
 
             override fun onServiceDisconnected(name: ComponentName) {
-                val failure = IOException("Probe service disconnected")
-                started.completeExceptionally(failure)
-                result.completeExceptionally(failure)
+                failConnection(IOException("Probe service disconnected"))
             }
 
             override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
+
+            @RequiresApi(Build.VERSION_CODES.P)
+            override fun onNullBinding(name: ComponentName) {
+                failConnection(IOException("Probe service returned a null binding"))
+            }
         }
         val bound = appContext.bindService(
             Intent(appContext, DeviceShellProbeService::class.java),
@@ -51,11 +69,11 @@ internal class DeviceShellProbeClient(context: Context) {
         if (!bound) throw IOException("Probe service could not be bound")
         var delivered = false
         try {
-            val service = connected.await()
+            val service = withTimeout(timeoutMs) { connected.await() }
             val replyTo = Messenger(Handler(Looper.getMainLooper()) { message ->
                 when (message.what) {
                     MSG_DEVICE_SHELL_PROBE_STARTED -> completeStarted(started, Bundle(message.data))
-                    MSG_DEVICE_SHELL_PROBE_RESULT -> completeResult(result, Bundle(message.data))
+                    MSG_DEVICE_SHELL_PROBE_RESULT -> completeResult(started, result, Bundle(message.data))
                 }
                 true
             })
@@ -92,15 +110,27 @@ internal class DeviceShellProbeClient(context: Context) {
     }
 
     private fun completeResult(
-        deferred: CompletableDeferred<DeviceShellProbeResult>,
+        started: CompletableDeferred<DeviceShellProbeStarted>,
+        result: CompletableDeferred<DeviceShellProbeResult>,
         bundle: Bundle,
     ) {
         val parsed = runCatching { deviceShellProbeResultFrom(bundle) }.getOrNull()
-        if (parsed != null) {
-            deferred.complete(parsed)
-        } else {
-            deferred.completeExceptionally(IOException("Invalid probe result message"))
+        if (parsed == null) {
+            val failure = IOException("Invalid probe result message")
+            started.completeExceptionally(failure)
+            result.completeExceptionally(failure)
+            return
         }
+        if (!started.isCompleted) {
+            started.completeExceptionally(
+                IOException(parsed.error ?: "Probe result arrived before startup"),
+            )
+        }
+        result.complete(parsed)
+    }
+
+    private companion object {
+        const val DEFAULT_TIMEOUT_MS = 10_000L
     }
 }
 
@@ -116,7 +146,7 @@ internal class DeviceShellProbeHandle(
 
     @Synchronized
     fun stop() {
-        if (closed || result.isCompleted) return
+        if (closed) return
         try {
             service.send(
                 Message.obtain(null, MSG_DEVICE_SHELL_PROBE_STOP).apply {

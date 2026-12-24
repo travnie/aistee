@@ -1,6 +1,9 @@
 package ais.tee.data.device
 
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -46,5 +49,41 @@ class DeviceShellProbeContractTest {
 
         assertEquals(DEVICE_SHELL_PROBE_TEXT, output.text)
         assertFalse(output.truncated)
+    }
+
+    @Test
+    fun permissionFailuresAreExplicitlyDenied() {
+        assertTrue(deviceShellProbeCanaryFailure(SecurityException()) == false)
+        assertTrue(deviceShellProbeCanaryFailure(FileNotFoundException("EACCES")) == false)
+        assertTrue(deviceShellProbeCanaryFailure(FileNotFoundException("EPERM")) == false)
+        assertTrue(
+            deviceShellProbeCanaryFailure(FileNotFoundException("Permission denied")) == false,
+        )
+    }
+
+    @Test
+    fun otherCanaryFailuresAreInconclusive() {
+        assertNull(deviceShellProbeCanaryFailure(FileNotFoundException("ENOENT")))
+        assertNull(deviceShellProbeCanaryFailure(IOException("I/O failure")))
+    }
+
+    @Test
+    fun readableCanaryReturnsTrue() {
+        val file = File.createTempFile("aistee-probe", ".txt")
+        try {
+            file.writeText("canary")
+            assertTrue(deviceShellProbeCanaryReadable(file) == true)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun missingCanaryIsInconclusive() {
+        val file = File.createTempFile("aistee-probe", ".txt")
+        val missing = File(file.parentFile, file.name)
+        assertTrue(file.delete())
+
+        assertNull(deviceShellProbeCanaryReadable(missing))
     }
 }

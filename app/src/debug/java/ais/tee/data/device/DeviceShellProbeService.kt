@@ -20,7 +20,6 @@ class DeviceShellProbeService : Service() {
     private data class ActiveProbe(
         val replyTo: Messenger,
         val process: Process,
-        val childPid: Int,
     )
 
     private val scope = MainScope()
@@ -29,7 +28,7 @@ class DeviceShellProbeService : Service() {
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
         when (message.what) {
             MSG_DEVICE_SHELL_PROBE_START -> startProbe(message)
-            MSG_DEVICE_SHELL_PROBE_STOP -> stopActive(sendResult = true)
+            MSG_DEVICE_SHELL_PROBE_STOP -> stopOwnedProbe(message.replyTo)
         }
         true
     })
@@ -59,7 +58,7 @@ class DeviceShellProbeService : Service() {
             sendResult(replyTo, errorResult("Probe process could not start"))
             return
         }
-        val probe = ActiveProbe(replyTo, process, process.pid())
+        val probe = ActiveProbe(replyTo, process)
         val registered = synchronized(lock) {
             if (active == null) {
                 active = probe
@@ -70,13 +69,12 @@ class DeviceShellProbeService : Service() {
         }
         if (!registered) {
             process.destroyForcibly()
-            sendResult(replyTo, errorResult("A probe is already active", process.pid()))
+            sendResult(replyTo, errorResult("A probe is already active"))
             return
         }
         val started = DeviceShellProbeStarted(
             serviceUid = android.os.Process.myUid(),
             servicePid = android.os.Process.myPid(),
-            childPid = probe.childPid,
         )
         val sent = send(
             replyTo,
@@ -92,7 +90,7 @@ class DeviceShellProbeService : Service() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                errorResult("Probe execution failed", process.pid())
+                errorResult("Probe execution failed")
             }
             complete(probe, result)
         }
@@ -116,21 +114,15 @@ class DeviceShellProbeService : Service() {
             readDeviceShellProbeOutput(process.errorStream)
         }
         val canary = File(filesDir, DEVICE_SHELL_PROBE_CANARY)
-        val canaryReadable = try {
-            canary.inputStream().use { input -> input.read() >= 0 }
-        } catch (_: Exception) {
-            false
-        }
         return DeviceShellProbeResult(
             serviceUid = android.os.Process.myUid(),
             servicePid = android.os.Process.myPid(),
-            childPid = process.pid(),
             exitCode = if (process.isAlive) null else runCatching { process.exitValue() }.getOrNull(),
             stdout = stdout.text,
             stderr = stderr.text,
             outputTruncated = stdout.truncated || stderr.truncated,
             canaryPath = canary.path,
-            canaryReadable = canaryReadable,
+            canaryReadable = deviceShellProbeCanaryReadable(canary),
             timedOut = timedOut,
             stopped = false,
             error = if (timedOut) "Probe timed out" else null,
@@ -149,9 +141,25 @@ class DeviceShellProbeService : Service() {
         if (shouldSend) sendResult(probe.replyTo, result)
     }
 
-    private fun stopActive(sendResult: Boolean) {
+    private fun stopOwnedProbe(requester: Messenger?) {
+        if (requester == null) return
+        val probe = synchronized(lock) { active } ?: return
+        if (probe.replyTo.binder != requester.binder) {
+            sendResult(requester, errorResult("Only the probe owner can stop this probe"))
+            return
+        }
+        stopActive(sendResult = true, expected = probe)
+    }
+
+    private fun stopActive(sendResult: Boolean, expected: ActiveProbe? = null) {
         val probe = synchronized(lock) {
-            active.also { active = null }
+            val current = active
+            if (current != null && (expected == null || current === expected)) {
+                active = null
+                current
+            } else {
+                null
+            }
         } ?: return
         probe.process.destroyForcibly()
         val stopped = if (sendResult) probe.process.waitFor(1, TimeUnit.SECONDS) else false
@@ -161,7 +169,6 @@ class DeviceShellProbeService : Service() {
                 DeviceShellProbeResult(
                     serviceUid = android.os.Process.myUid(),
                     servicePid = android.os.Process.myPid(),
-                    childPid = probe.childPid,
                     exitCode = if (probe.process.isAlive) {
                         null
                     } else {
@@ -180,11 +187,10 @@ class DeviceShellProbeService : Service() {
         }
     }
 
-    private fun errorResult(message: String, childPid: Int = -1): DeviceShellProbeResult =
+    private fun errorResult(message: String): DeviceShellProbeResult =
         DeviceShellProbeResult(
             serviceUid = android.os.Process.myUid(),
             servicePid = android.os.Process.myPid(),
-            childPid = childPid,
             exitCode = null,
             stdout = "",
             stderr = "",
