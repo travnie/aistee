@@ -1,6 +1,6 @@
 # Aistee docs
 
-Start with the [project README](../README.md) for installation, supported providers and features.
+Installation, supported providers, features: [project README](../README.md).
 
 | Topic | Maintained document |
 | --- | --- |
@@ -9,6 +9,7 @@ Start with the [project README](../README.md) for installation, supported provid
 | 🌐 Provider transport, auth and state | [Provider runtime](provider-runtime.md) |
 | 🔎 Dated provider verification | [Provider capability research](provider-capability-research.md) |
 | 🧰 Skills execution, trust and consent | [Skills runtime](skills-runtime.md) |
+| MCP sign-in and tool-loading checks | [MCP verification](mcp-verification.md) |
 | 🖥️ Terminal agent proposal | [Terminal agent](terminal-agent.md) |
 | 📱 AppFunctions and local AI research | [Android intelligence](android-intelligence.md) |
 | 🔌 Device and other-app integration methods | [Device integration](device-integration.md) |
@@ -16,4 +17,4 @@ Start with the [project README](../README.md) for installation, supported provid
 | 🎨 Visual system | [Design](DESIGN.md) |
 | 📜 Licenses of bundled components | [Third-party notices](THIRD_PARTY_NOTICES.md) |
 
-**Maintenance:** delivered features leave the open backlog. Provider/platform technical rules live in their dedicated guide, and dated research is not proof of successful on-device integration.
+**Maintenance:** delivered features leave the open backlog; provider/platform technical rules live in their dedicated guide; dated research is not proof of successful on-device integration.
