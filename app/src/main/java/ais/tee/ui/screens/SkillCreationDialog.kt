@@ -25,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -125,6 +126,11 @@ internal fun SkillCreationDialog(
     var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
     var fileBusy by remember { mutableStateOf(false) }
     var compositionError by remember { mutableStateOf<String?>(null) }
+    var errorReports by remember { mutableIntStateOf(0) }
+    fun reportError(message: String?) {
+        compositionError = message
+        if (message != null) errorReports++
+    }
     var pendingImport by remember { mutableStateOf<StudioImportedPackage?>(null) }
     var editingSkill by remember { mutableStateOf<String?>(null) }
     var editingSource by remember { mutableStateOf("") }
@@ -165,7 +171,7 @@ internal fun SkillCreationDialog(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                compositionError = "Could not read the local skill library."
+                reportError("Could not read the local skill library.")
             }
         }
     }
@@ -232,9 +238,9 @@ internal fun SkillCreationDialog(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: StudioPackageImportException) {
-                    compositionError = error.message
+                    reportError(error.message)
                 } catch (_: Exception) {
-                    compositionError = "Could not read the selected plugin ZIP."
+                    reportError("Could not read the selected plugin ZIP.")
                 } finally {
                     fileBusy = false
                 }
@@ -256,7 +262,7 @@ internal fun SkillCreationDialog(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    compositionError = "Could not include this skill. Check the source, name and size."
+                    reportError("Could not include this skill. Check the source, name and size.")
                 } finally {
                     fileBusy = false
                 }
@@ -303,7 +309,7 @@ internal fun SkillCreationDialog(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    compositionError = "Could not include this file. Check its path, size and duplicates."
+                    reportError("Could not include this file. Check its path, size and duplicates.")
                 } finally {
                     fileBusy = false
                 }
@@ -404,8 +410,9 @@ internal fun SkillCreationDialog(
     // A rejected import has to be visible from wherever it was started. Pinning it outside the scrolling
     // body left no room for the body on short screens, so it leads the body and the dialog scrolls to it.
     val bodyScroll = rememberScrollState()
-    LaunchedEffect(compositionError) {
-        if (compositionError != null) bodyScroll.animateScrollTo(0)
+    // Keyed on the report count: the same message twice in a row must scroll again.
+    LaunchedEffect(errorReports) {
+        if (errorReports > 0) bodyScroll.animateScrollTo(0)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -419,7 +426,6 @@ internal fun SkillCreationDialog(
                     .verticalScroll(bodyScroll),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (asPlugin && fileBusy) CircularProgressIndicator()
                 if (asPlugin) compositionError?.let {
                     Text(
                         it,
@@ -571,7 +577,7 @@ internal fun SkillCreationDialog(
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
                                             } catch (_: Exception) {
-                                                compositionError = "Could not include this local skill and its support files."
+                                                reportError("Could not include this local skill and its support files.")
                                             } finally { fileBusy = false }
                                         }
                                     }
@@ -611,7 +617,7 @@ internal fun SkillCreationDialog(
                                 editingSource.length + draftChars
                             val manifest = parsed.manifest
                             if (!parsed.isValid || manifest == null || manifest.name != skill || manifest.instructions.isBlank() || total > StudioPackageBuilder.MAX_TOTAL_CHARS) {
-                                compositionError = "Keep the original skill name, valid frontmatter and instructions within the package size limit."
+                                reportError("Keep the original skill name, valid frontmatter and instructions within the package size limit.")
                             } else {
                                 pickedSkills[skill]?.let { existing ->
                                     pickedSkills = pickedSkills + (skill to existing.copy(source = editingSource))
@@ -640,11 +646,11 @@ internal fun SkillCreationDialog(
                                         McpServerStore(context.applicationContext)
                                             .load().servers.map { it.label to it.endpoint }
                                     }
-                                    compositionError = if (savedConnectors.isEmpty()) "No saved connectors found." else null
+                                    reportError(if (savedConnectors.isEmpty()) "No saved connectors found." else null)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
-                                    compositionError = "Could not read saved connector endpoints."
+                                    reportError("Could not read saved connector endpoints.")
                                 } finally { fileBusy = false }
                             }
                         },
@@ -759,6 +765,7 @@ internal fun SkillCreationDialog(
                     Text("Files are copied as inert data. Include only files you trust and never include secrets.",
                         style = MaterialTheme.typography.bodySmall)
                     }
+                    if (fileBusy) CircularProgressIndicator()
                 }
                 if (!asPlugin || (pluginSection == 1 && includeDraftSkill)) {
                     OutlinedTextField(
