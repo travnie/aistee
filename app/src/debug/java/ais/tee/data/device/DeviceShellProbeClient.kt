@@ -85,11 +85,15 @@ internal class DeviceShellProbeClient(
                 started = started,
                 result = result,
             )
-            service.send(
-                Message.obtain(null, MSG_DEVICE_SHELL_PROBE_START, mode.ordinal, 0).apply {
-                    this.replyTo = replyTo
-                },
-            )
+            try {
+                service.send(
+                    Message.obtain(null, MSG_DEVICE_SHELL_PROBE_START, mode.ordinal, 0).apply {
+                        this.replyTo = replyTo
+                    },
+                )
+            } catch (failure: RemoteException) {
+                throw IOException("Probe start could not be sent", failure)
+            }
             delivered = true
             return handle
         } finally {
@@ -147,6 +151,19 @@ internal class DeviceShellProbeHandle(
     @Synchronized
     fun stop() {
         if (closed) return
+        sendStop()
+    }
+
+    @Synchronized
+    fun close() {
+        if (closed) return
+        sendStop()
+        closed = true
+        context.unbindService(connection)
+        if (!started.isCompleted) started.cancel()
+    }
+
+    private fun sendStop() {
         try {
             service.send(
                 Message.obtain(null, MSG_DEVICE_SHELL_PROBE_STOP).apply {
@@ -154,16 +171,7 @@ internal class DeviceShellProbeHandle(
                 },
             )
         } catch (failure: RemoteException) {
-            result.completeExceptionally(failure)
+            result.completeExceptionally(IOException("Probe stop could not be sent", failure))
         }
-    }
-
-    @Synchronized
-    fun close() {
-        if (closed) return
-        closed = true
-        context.unbindService(connection)
-        if (!started.isCompleted) started.cancel()
-        if (!result.isCompleted) result.cancel()
     }
 }

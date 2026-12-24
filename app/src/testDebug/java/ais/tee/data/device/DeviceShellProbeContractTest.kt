@@ -53,37 +53,77 @@ class DeviceShellProbeContractTest {
 
     @Test
     fun permissionFailuresAreExplicitlyDenied() {
-        assertTrue(deviceShellProbeCanaryFailure(SecurityException()) == false)
-        assertTrue(deviceShellProbeCanaryFailure(FileNotFoundException("EACCES")) == false)
-        assertTrue(deviceShellProbeCanaryFailure(FileNotFoundException("EPERM")) == false)
-        assertTrue(
-            deviceShellProbeCanaryFailure(FileNotFoundException("Permission denied")) == false,
+        assertEquals(
+            DeviceShellProbeCanaryStatus.PERMISSION_DENIED,
+            deviceShellProbeCanaryFailure(SecurityException()),
+        )
+        assertEquals(
+            DeviceShellProbeCanaryStatus.PERMISSION_DENIED,
+            deviceShellProbeCanaryFailure(FileNotFoundException("EACCES")),
+        )
+        assertEquals(
+            DeviceShellProbeCanaryStatus.PERMISSION_DENIED,
+            deviceShellProbeCanaryFailure(FileNotFoundException("EPERM")),
+        )
+        assertEquals(
+            DeviceShellProbeCanaryStatus.PERMISSION_DENIED,
+            deviceShellProbeCanaryFailure(FileNotFoundException("Permission denied")),
+        )
+    }
+
+    @Test
+    fun missingCanaryIsNotVisible() {
+        assertEquals(
+            DeviceShellProbeCanaryStatus.NOT_VISIBLE,
+            deviceShellProbeCanaryFailure(FileNotFoundException("ENOENT")),
+        )
+        assertEquals(
+            DeviceShellProbeCanaryStatus.NOT_VISIBLE,
+            deviceShellProbeCanaryFailure(FileNotFoundException("No such file or directory")),
         )
     }
 
     @Test
     fun otherCanaryFailuresAreInconclusive() {
-        assertNull(deviceShellProbeCanaryFailure(FileNotFoundException("ENOENT")))
-        assertNull(deviceShellProbeCanaryFailure(IOException("I/O failure")))
+        assertEquals(
+            DeviceShellProbeCanaryStatus.INCONCLUSIVE,
+            deviceShellProbeCanaryFailure(IOException("I/O failure")),
+        )
     }
 
     @Test
-    fun readableCanaryReturnsTrue() {
+    fun readableCanaryReturnsReadable() {
         val file = File.createTempFile("aistee-probe", ".txt")
         try {
             file.writeText("canary")
-            assertTrue(deviceShellProbeCanaryReadable(file) == true)
+            assertEquals(DeviceShellProbeCanaryStatus.READABLE, deviceShellProbeCanaryStatus(file))
         } finally {
             file.delete()
         }
     }
 
     @Test
-    fun missingCanaryIsInconclusive() {
+    fun missingCanaryReturnsNotVisible() {
         val file = File.createTempFile("aistee-probe", ".txt")
         val missing = File(file.parentFile, file.name)
         assertTrue(file.delete())
 
-        assertNull(deviceShellProbeCanaryReadable(missing))
+        assertEquals(DeviceShellProbeCanaryStatus.NOT_VISIBLE, deviceShellProbeCanaryStatus(missing))
+    }
+
+    @Test
+    fun directoryCanaryIsInconclusive() {
+        val directory = File.createTempFile("aistee-probe", ".txt").apply {
+            delete()
+            mkdir()
+        }
+        try {
+            assertEquals(
+                DeviceShellProbeCanaryStatus.INCONCLUSIVE,
+                deviceShellProbeCanaryStatus(directory),
+            )
+        } finally {
+            directory.delete()
+        }
     }
 }

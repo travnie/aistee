@@ -9,7 +9,7 @@ private const val KEY_STDOUT = "stdout"
 private const val KEY_STDERR = "stderr"
 private const val KEY_OUTPUT_TRUNCATED = "outputTruncated"
 private const val KEY_CANARY_PATH = "canaryPath"
-private const val KEY_CANARY_READABLE = "canaryReadable"
+private const val KEY_CANARY_STATUS = "canaryStatus"
 private const val KEY_TIMED_OUT = "timedOut"
 private const val KEY_STOPPED = "stopped"
 private const val KEY_ERROR = "error"
@@ -35,7 +35,7 @@ internal fun DeviceShellProbeResult.toBundle(): Bundle = Bundle().apply {
     putString(KEY_STDERR, stderr)
     putBoolean(KEY_OUTPUT_TRUNCATED, outputTruncated)
     putString(KEY_CANARY_PATH, canaryPath)
-    if (canaryReadable != null) putBoolean(KEY_CANARY_READABLE, canaryReadable)
+    putString(KEY_CANARY_STATUS, canaryStatus.name)
     putBoolean(KEY_TIMED_OUT, timedOut)
     putBoolean(KEY_STOPPED, stopped)
     if (error != null) putString(KEY_ERROR, error)
@@ -48,6 +48,7 @@ internal fun deviceShellProbeResultFrom(bundle: Bundle): DeviceShellProbeResult?
         !bundle.containsKey(KEY_STDERR) ||
         !bundle.containsKey(KEY_OUTPUT_TRUNCATED) ||
         !bundle.containsKey(KEY_CANARY_PATH) ||
+        !bundle.containsKey(KEY_CANARY_STATUS) ||
         !bundle.containsKey(KEY_TIMED_OUT) ||
         !bundle.containsKey(KEY_STOPPED)
     ) {
@@ -56,6 +57,9 @@ internal fun deviceShellProbeResultFrom(bundle: Bundle): DeviceShellProbeResult?
     val stdout = bundle.getString(KEY_STDOUT) ?: return null
     val stderr = bundle.getString(KEY_STDERR) ?: return null
     val canaryPath = bundle.getString(KEY_CANARY_PATH) ?: return null
+    val canaryStatus = bundle.getString(KEY_CANARY_STATUS)?.let { raw ->
+        runCatching { DeviceShellProbeCanaryStatus.valueOf(raw) }.getOrNull()
+    } ?: return null
     return DeviceShellProbeResult(
         serviceUid = bundle.getInt(KEY_SERVICE_UID),
         servicePid = bundle.getInt(KEY_SERVICE_PID),
@@ -64,11 +68,7 @@ internal fun deviceShellProbeResultFrom(bundle: Bundle): DeviceShellProbeResult?
         stderr = stderr,
         outputTruncated = bundle.getBoolean(KEY_OUTPUT_TRUNCATED),
         canaryPath = canaryPath,
-        canaryReadable = if (bundle.containsKey(KEY_CANARY_READABLE)) {
-            bundle.getBoolean(KEY_CANARY_READABLE)
-        } else {
-            null
-        },
+        canaryStatus = canaryStatus,
         timedOut = bundle.getBoolean(KEY_TIMED_OUT),
         stopped = bundle.getBoolean(KEY_STOPPED),
         error = bundle.getString(KEY_ERROR),

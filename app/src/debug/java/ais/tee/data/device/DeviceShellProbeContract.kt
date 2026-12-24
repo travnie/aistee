@@ -20,6 +20,14 @@ internal enum class DeviceShellProbeMode {
     SLEEP,
 }
 
+internal enum class DeviceShellProbeCanaryStatus {
+    NOT_CHECKED,
+    READABLE,
+    PERMISSION_DENIED,
+    NOT_VISIBLE,
+    INCONCLUSIVE,
+}
+
 internal data class DeviceShellProbeStarted(
     val serviceUid: Int,
     val servicePid: Int,
@@ -33,7 +41,7 @@ internal data class DeviceShellProbeResult(
     val stderr: String,
     val outputTruncated: Boolean,
     val canaryPath: String,
-    val canaryReadable: Boolean?,
+    val canaryStatus: DeviceShellProbeCanaryStatus,
     val timedOut: Boolean,
     val stopped: Boolean,
     val error: String?,
@@ -76,25 +84,28 @@ internal fun readDeviceShellProbeOutput(
     )
 }
 
-internal fun deviceShellProbeCanaryReadable(file: File): Boolean? = try {
+internal fun deviceShellProbeCanaryStatus(file: File): DeviceShellProbeCanaryStatus = try {
     file.inputStream().use { input -> input.read() }
-    true
+    DeviceShellProbeCanaryStatus.READABLE
 } catch (error: Exception) {
     deviceShellProbeCanaryFailure(error)
 }
 
-internal fun deviceShellProbeCanaryFailure(error: Exception): Boolean? = when (error) {
-    is SecurityException -> false
-    is FileNotFoundException -> {
-        val message = error.message.orEmpty()
-        if (message.contains("EACCES", ignoreCase = true) ||
-            message.contains("EPERM", ignoreCase = true) ||
-            message.contains("permission denied", ignoreCase = true)
-        ) {
-            false
-        } else {
-            null
+internal fun deviceShellProbeCanaryFailure(error: Exception): DeviceShellProbeCanaryStatus =
+    when (error) {
+        is SecurityException -> DeviceShellProbeCanaryStatus.PERMISSION_DENIED
+        is FileNotFoundException -> {
+            val message = error.message.orEmpty()
+            when {
+                message.contains("EACCES", ignoreCase = true) ||
+                    message.contains("EPERM", ignoreCase = true) ||
+                    message.contains("permission denied", ignoreCase = true) ->
+                    DeviceShellProbeCanaryStatus.PERMISSION_DENIED
+                message.contains("ENOENT", ignoreCase = true) ||
+                    message.contains("no such file", ignoreCase = true) ->
+                    DeviceShellProbeCanaryStatus.NOT_VISIBLE
+                else -> DeviceShellProbeCanaryStatus.INCONCLUSIVE
+            }
         }
+        else -> DeviceShellProbeCanaryStatus.INCONCLUSIVE
     }
-    else -> null
-}

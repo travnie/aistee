@@ -25,6 +25,7 @@ class DeviceShellProbeTest {
             writeText("private-canary")
         }
         try {
+            assertTrue(canary.exists())
             val result = withTimeout(10_000) {
                 DeviceShellProbeClient(context).run(DeviceShellProbeMode.ECHO)
             }
@@ -35,7 +36,11 @@ class DeviceShellProbeTest {
             assertTrue(result.exitCode == 0)
             assertEquals(DEVICE_SHELL_PROBE_TEXT, result.stdout.trim())
             assertEquals(canary.path, result.canaryPath)
-            assertTrue(result.canaryReadable == false)
+            assertTrue(
+                result.canaryStatus == DeviceShellProbeCanaryStatus.PERMISSION_DENIED ||
+                    result.canaryStatus == DeviceShellProbeCanaryStatus.NOT_VISIBLE,
+            )
+            assertTrue(canary.exists())
             assertFalse(result.outputTruncated)
             assertFalse(result.timedOut)
             assertFalse(result.stopped)
@@ -94,6 +99,34 @@ class DeviceShellProbeTest {
             other.close()
             owner.stop()
             withTimeoutOrNull(5_000) { owner.result.await() }
+            owner.close()
+        }
+    }
+
+    @Test
+    fun closeStopsOwnedProbeWhileAnotherClientRemainsBound() = runBlocking {
+        val owner = withTimeout(5_000) {
+            DeviceShellProbeClient(context).start(DeviceShellProbeMode.SLEEP)
+        }
+        val other = try {
+            withTimeout(5_000) {
+                DeviceShellProbeClient(context).start(DeviceShellProbeMode.SLEEP)
+            }
+        } catch (error: Throwable) {
+            owner.close()
+            throw error
+        }
+        try {
+            val started = withTimeout(5_000) { owner.started.await() }
+            assertTrue(started.serviceUid != Process.myUid())
+
+            owner.close()
+            val result = withTimeout(5_000) { owner.result.await() }
+
+            assertNull(result.error)
+            assertTrue(result.stopped)
+        } finally {
+            other.close()
             owner.close()
         }
     }

@@ -36,7 +36,7 @@ class DeviceShellProbeService : Service() {
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     override fun onDestroy() {
-        stopActive(sendResult = false)
+        stopActive(sendResult = true)
         scope.cancel()
         super.onDestroy()
     }
@@ -122,7 +122,7 @@ class DeviceShellProbeService : Service() {
             stderr = stderr.text,
             outputTruncated = stdout.truncated || stderr.truncated,
             canaryPath = canary.path,
-            canaryReadable = deviceShellProbeCanaryReadable(canary),
+            canaryStatus = deviceShellProbeCanaryStatus(canary),
             timedOut = timedOut,
             stopped = false,
             error = if (timedOut) "Probe timed out" else null,
@@ -178,7 +178,7 @@ class DeviceShellProbeService : Service() {
                     stderr = "",
                     outputTruncated = false,
                     canaryPath = File(filesDir, DEVICE_SHELL_PROBE_CANARY).path,
-                    canaryReadable = null,
+                    canaryStatus = DeviceShellProbeCanaryStatus.NOT_CHECKED,
                     timedOut = false,
                     stopped = stopped,
                     error = if (stopped) null else "Probe did not stop",
@@ -196,7 +196,7 @@ class DeviceShellProbeService : Service() {
             stderr = "",
             outputTruncated = false,
             canaryPath = File(filesDir, DEVICE_SHELL_PROBE_CANARY).path,
-            canaryReadable = null,
+            canaryStatus = DeviceShellProbeCanaryStatus.NOT_CHECKED,
             timedOut = false,
             stopped = false,
             error = message,
