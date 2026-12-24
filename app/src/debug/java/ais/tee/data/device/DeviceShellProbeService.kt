@@ -25,6 +25,8 @@ class DeviceShellProbeService : Service() {
     private val scope = MainScope()
     private val lock = Any()
     private var active: ActiveProbe? = null
+    private var stopping: ActiveProbe? = null
+    private var destroyed = false
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
         when (message.what) {
             MSG_DEVICE_SHELL_PROBE_START -> startProbe(message)
@@ -36,8 +38,14 @@ class DeviceShellProbeService : Service() {
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     override fun onDestroy() {
-        stopActive(sendResult = true)
-        scope.cancel()
+        val probe = synchronized(lock) {
+            destroyed = true
+            active
+        }
+        val stopRequested = probe != null && requestStop(probe, sendResult = true)
+        if (!stopRequested && synchronized(lock) { stopping == null }) {
+            scope.cancel()
+        }
         super.onDestroy()
     }
 
@@ -48,8 +56,15 @@ class DeviceShellProbeService : Service() {
             sendResult(replyTo, errorResult("Invalid probe mode"))
             return
         }
-        if (synchronized(lock) { active != null }) {
-            sendResult(replyTo, errorResult("A probe is already active"))
+        val rejection = synchronized(lock) {
+            when {
+                destroyed -> "Probe service is destroyed"
+                active != null -> "A probe is already active"
+                else -> null
+            }
+        }
+        if (rejection != null) {
+            sendResult(replyTo, errorResult(rejection))
             return
         }
         val process = try {
@@ -81,7 +96,7 @@ class DeviceShellProbeService : Service() {
             Message.obtain(null, MSG_DEVICE_SHELL_PROBE_STARTED).apply { data = started.toBundle() },
         )
         if (!sent) {
-            stopActive(sendResult = false)
+            requestStop(probe, sendResult = false)
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -131,11 +146,11 @@ class DeviceShellProbeService : Service() {
 
     private fun complete(probe: ActiveProbe, result: DeviceShellProbeResult) {
         val shouldSend = synchronized(lock) {
-            if (active === probe) {
-                active = null
-                true
-            } else {
+            if (active !== probe || stopping === probe) {
                 false
+            } else {
+                if (!probe.process.isAlive) active = null
+                true
             }
         }
         if (shouldSend) sendResult(probe.replyTo, result)
@@ -148,21 +163,38 @@ class DeviceShellProbeService : Service() {
             sendResult(requester, errorResult("Only the probe owner can stop this probe"))
             return
         }
-        stopActive(sendResult = true, expected = probe)
+        requestStop(probe, sendResult = true)
     }
 
-    private fun stopActive(sendResult: Boolean, expected: ActiveProbe? = null) {
-        val probe = synchronized(lock) {
-            val current = active
-            if (current != null && (expected == null || current === expected)) {
-                active = null
-                current
+    private fun requestStop(probe: ActiveProbe, sendResult: Boolean): Boolean {
+        val claimed = synchronized(lock) {
+            if (active === probe && stopping == null) {
+                stopping = probe
+                true
             } else {
-                null
+                false
             }
-        } ?: return
+        }
+        if (!claimed) return false
         probe.process.destroyForcibly()
-        val stopped = if (sendResult) probe.process.waitFor(1, TimeUnit.SECONDS) else false
+        scope.launch(Dispatchers.IO) {
+            awaitStop(probe, sendResult)
+        }
+        return true
+    }
+
+    private fun awaitStop(probe: ActiveProbe, sendResult: Boolean) {
+        val stopped = try {
+            probe.process.waitFor(1, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        val cancelScope = synchronized(lock) {
+            if (stopping === probe) stopping = null
+            if (!probe.process.isAlive && active === probe) active = null
+            destroyed
+        }
         if (sendResult) {
             sendResult(
                 probe.replyTo,
@@ -185,6 +217,7 @@ class DeviceShellProbeService : Service() {
                 ),
             )
         }
+        if (cancelScope) scope.cancel()
     }
 
     private fun errorResult(message: String): DeviceShellProbeResult =

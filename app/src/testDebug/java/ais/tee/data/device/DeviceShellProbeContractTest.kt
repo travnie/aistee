@@ -81,6 +81,18 @@ class DeviceShellProbeContractTest {
             DeviceShellProbeCanaryStatus.NOT_VISIBLE,
             deviceShellProbeCanaryFailure(FileNotFoundException("No such file or directory")),
         )
+        assertEquals(
+            DeviceShellProbeCanaryStatus.NOT_VISIBLE,
+            deviceShellProbeCanaryFailure(
+                FileNotFoundException("The system cannot find the file specified"),
+            ),
+        )
+        assertEquals(
+            DeviceShellProbeCanaryStatus.NOT_VISIBLE,
+            deviceShellProbeCanaryFailure(
+                FileNotFoundException("The system cannot find the path specified"),
+            ),
+        )
     }
 
     @Test

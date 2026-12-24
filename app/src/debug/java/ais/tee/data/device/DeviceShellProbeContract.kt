@@ -102,7 +102,9 @@ internal fun deviceShellProbeCanaryFailure(error: Exception): DeviceShellProbeCa
                     message.contains("permission denied", ignoreCase = true) ->
                     DeviceShellProbeCanaryStatus.PERMISSION_DENIED
                 message.contains("ENOENT", ignoreCase = true) ||
-                    message.contains("no such file", ignoreCase = true) ->
+                    message.contains("no such file", ignoreCase = true) ||
+                    message.contains("cannot find the file", ignoreCase = true) ||
+                    message.contains("cannot find the path", ignoreCase = true) ->
                     DeviceShellProbeCanaryStatus.NOT_VISIBLE
                 else -> DeviceShellProbeCanaryStatus.INCONCLUSIVE
             }
