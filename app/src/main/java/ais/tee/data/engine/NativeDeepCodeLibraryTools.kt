@@ -236,11 +236,18 @@ internal class NativeDeepCodeLibraryTools(
             currentCoroutineContext().ensureActive()
             if (
                 matches.size >= MAX_LIBRARY_SEARCH_RESULTS ||
-                scannedAssets >= MAX_LIBRARY_SEARCH_SCAN_ASSETS ||
-                scannedBytes + asset.sizeBytes > MAX_LIBRARY_SEARCH_SCAN_BYTES
+                scannedAssets >= MAX_LIBRARY_SEARCH_SCAN_ASSETS
             ) {
                 truncated = true
                 break
+            }
+            if (
+                asset.sizeBytes > MAX_LIBRARY_READ_ASSET_BYTES ||
+                scannedBytes + asset.sizeBytes > MAX_LIBRARY_SEARCH_SCAN_BYTES
+            ) {
+                scannedAssets++
+                truncated = true
+                continue
             }
             val loaded = store.loadTextAssetReadOnly(
                 archiveSnapshot = archive,
