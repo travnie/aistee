@@ -8,6 +8,7 @@ import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -85,6 +86,7 @@ class DeepSeekToolCallingTest {
         allowSimulationFallback: Boolean = false,
         reasoningEffort: String? = null,
         onTextDelta: ((String) -> Unit)? = null,
+        requestScope: NativeToolRequestScope? = null,
         executeTool: suspend (NativeToolCall) -> NativeToolResult = { call ->
             NativeToolResult(call.callId, call.name, "tool ok")
         },
@@ -100,10 +102,12 @@ class DeepSeekToolCallingTest {
         onTextDelta = onTextDelta,
         tools = tools,
         executeTool = executeTool,
+        toolRequestScope = requestScope,
     )
 
     private fun runtimeRequest(
         enabled: Boolean,
+        requestScope: NativeToolRequestScope? = null,
         onExecute: (NativeToolCall) -> Unit = {},
     ) = NativeChatSendRequest(
         prompt = "inspect this",
@@ -117,6 +121,7 @@ class DeepSeekToolCallingTest {
         allowSingleProviderSimulationFallback = true,
         tools = listOf(tool),
         enableDeepSeekToolCalling = enabled,
+        toolRequestScope = requestScope,
         executeTool = { call ->
             onExecute(call)
             NativeToolExecution(
@@ -134,6 +139,10 @@ class DeepSeekToolCallingTest {
 
     private val bufferedToolResponse = """
         {"model":"deepseek-v4-pro","choices":[{"message":{"role":"assistant","content":"","reasoning_content":"private reasoning","tool_calls":[{"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{\"text\":\"hello\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
+    """.trimIndent()
+
+    private val bufferedTwoToolResponse = """
+        {"model":"deepseek-v4-pro","choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{}"}},{"id":"call_2","type":"function","function":{"name":"inspect_text","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
     """.trimIndent()
 
     private val bufferedFinalResponse = """
@@ -287,6 +296,63 @@ class DeepSeekToolCallingTest {
         assertEquals(0, executions)
         assertEquals(1, harness.requests.size)
         assertFalse("tools" in harness.requests.single().payload)
+    }
+
+    @Test
+    fun revokedRuntimeScopeCancelsWholeBatchAndFollowUp() = runBlocking {
+        val harness = Harness(listOf(bufferedTwoToolResponse, bufferedFinalResponse))
+        val allowed = AtomicBoolean(true)
+        val executions = mutableListOf<String>()
+        val request = runtimeRequest(
+            enabled = true,
+            requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+        ) { call ->
+            executions += call.callId
+            allowed.set(false)
+        }
+
+        val result = runCatching { executeNativeChatSend(request, harness.service) }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(listOf("call_1"), executions)
+        assertEquals(1, harness.requests.size)
+    }
+
+    @Test
+    fun revokedScopePreventsBufferedFollowUpWithEarlierToolOutput() = runBlocking {
+        val harness = Harness(listOf(bufferedToolResponse, bufferedFinalResponse))
+        val allowed = AtomicBoolean(true)
+
+        val result = runCatching {
+            harness.send(requestScope = NativeToolRequestScope(Any(), allowed = allowed::get)) { call ->
+                allowed.set(false)
+                NativeToolResult(call.callId, call.name, "private library output")
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(1, harness.requests.size)
+    }
+
+    @Test
+    fun revokedScopePreventsStreamingFollowUpAndTextEmission() = runBlocking {
+        val harness = Harness(listOf(streamingToolResponse, streamingFinalResponse), streaming = true)
+        val allowed = AtomicBoolean(true)
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { deltas += it },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            ) { call ->
+                allowed.set(false)
+                NativeToolResult(call.callId, call.name, "private library output")
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(1, harness.requests.size)
+        assertTrue(deltas.isEmpty())
     }
 
     @Test

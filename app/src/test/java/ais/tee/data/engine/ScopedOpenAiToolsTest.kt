@@ -68,7 +68,7 @@ class ScopedOpenAiToolsTest {
             apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
             allowSimulationFallback = false, tools = tools, executeTool = executor,
             onTextDelta = { throw AssertionError("Scoped tools must use the buffered route") },
-            openAiToolRequestScope = NativeToolRequestScope(h.allowed, mcpNames, preferDeferred, h.allowed::get),
+            toolRequestScope = NativeToolRequestScope(h.allowed, mcpNames, preferDeferred, h.allowed::get),
         )
 
     @Test
@@ -89,7 +89,7 @@ class ScopedOpenAiToolsTest {
         selectedModel = "gpt-test-model", apiKeys = ApiKeyConfig(openAiKey = "test-key"),
         systemInstruction = null, profile = null, conversationHistory = emptyList(),
         allowSingleProviderSimulationFallback = false, tools = listOf(tool),
-        openAiToolRequestScope = NativeToolRequestScope(h.allowed, allowed = h.allowed::get),
+        toolRequestScope = NativeToolRequestScope(h.allowed, allowed = h.allowed::get),
         executeTool = { call ->
             if (revoke) h.allowed.set(false)
             NativeToolExecution(NativeToolResult(call.callId, call.name, "private output"), pendingReceipt)

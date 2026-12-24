@@ -440,7 +440,7 @@ class NativeMcpChatSessionTest {
                     apiKeys = ApiKeyConfig(openAiKey = "test-key"), systemInstruction = null, profile = null,
                     allowSimulationFallback = false, tools = tools.definitions(AiProvider.CHATGPT),
                     executeTool = { throw AssertionError("Unexpected tool call") },
-                    openAiToolRequestScope = h.session.providerScope(selection) { true },
+                    toolRequestScope = h.session.providerScope(selection) { true },
                 )
             }
             cancelSend = { execution.cancel() }
