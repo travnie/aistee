@@ -64,6 +64,7 @@ import ais.tee.notifications.NATIVE_CHAT_QUEUED_SEND_TAG
 import ais.tee.notifications.NativeChatConversationShortcuts
 import ais.tee.notifications.NativeChatDirectReply
 import ais.tee.notifications.NativeChatNotificationPublisher
+import ais.tee.notifications.NativeChatNotificationVisibility
 import ais.tee.notifications.canNativeChatDirectReply
 import ais.tee.notifications.nativeChatConversationIdForShortcut
 import ais.tee.notifications.nativeChatReplyIdFromUserMessageId
@@ -148,11 +149,15 @@ internal fun deepCodeLibraryToolsEligible(
     targetProvider: AiProvider,
     hasMcpSelection: Boolean,
     isIncognito: Boolean,
+    currentTab: NavigationTab,
+    isAppVisible: Boolean,
 ): Boolean =
     !explicitProviderSend &&
         targetProvider == AiProvider.DEEPSEEK &&
         !hasMcpSelection &&
-        !isIncognito
+        !isIncognito &&
+        currentTab == NavigationTab.COMPARE_HUB &&
+        isAppVisible
 
 internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
     state.selectedChatProvider == AiProvider.CHATGPT &&
@@ -2815,6 +2820,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         targetProvider = targetProvider,
                         hasMcpSelection = mcpSelection != null,
                         isIncognito = _uiState.value.isActiveConversationIncognito,
+                        currentTab = _uiState.value.currentTab,
+                        isAppVisible = NativeChatNotificationVisibility.isAppVisible(),
                     )
                 ) {
                     NativeDeepCodeLibraryTools(
@@ -2822,6 +2829,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         projectId = activeProjectId,
                         scopeActive = {
                             generationId == activeChatGenerationId.get() &&
+                                _uiState.value.currentTab == NavigationTab.COMPARE_HUB &&
+                                NativeChatNotificationVisibility.isAppVisible() &&
                                 !_uiState.value.isActiveConversationIncognito &&
                                 _uiState.value.nativeChat.activeConversationId == conversationId &&
                                 _uiState.value.nativeChat.activeConversation?.projectId == activeProjectId
@@ -3042,7 +3051,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
             } catch (revoked: NativeToolScopeRevokedException) {
                 if (generationId == activeChatGenerationId.get()) {
-                    showSnackbar("MCP selection expired or was revoked. Select tools again; no automatic retry.")
+                    val message = when {
+                        mcpSelection != null ->
+                            "MCP selection expired or was revoked. Select tools again; no automatic retry."
+                        deepCodeTools != null ->
+                            "DeepCode Library access was revoked. Return to the visible chat, check the project, Bench switch and Quick privacy, then resend."
+                        else -> "Tool scope expired or was revoked; no automatic retry."
+                    }
+                    showSnackbar(message)
                 }
                 throw revoked
             } finally {
