@@ -280,6 +280,7 @@ internal class NativeDeepCodeLibraryTools(
                 put("projectId", projectId)
                 put("totalAssets", assets.size)
                 put("scannedAssets", scannedAssets)
+                put("scannedBytes", scannedBytes)
                 put("matchedAssets", matches.size)
                 put("truncated", truncated)
                 putJsonArray("results") { matches.forEach { add(it) } }
