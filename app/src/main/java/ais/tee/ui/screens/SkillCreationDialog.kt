@@ -404,7 +404,21 @@ internal fun SkillCreationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("skill_creation_dialog"),
-        title = { Text(if (asPlugin) "Plugin Studio" else "Create skill or plugin") },
+        // Kept out of the scrolling body: a rejected import must be visible from where it was started.
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (asPlugin) "Plugin Studio" else "Create skill or plugin")
+                if (asPlugin && fileBusy) CircularProgressIndicator()
+                if (asPlugin) compositionError?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("studio_composition_error")
+                    )
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -743,10 +757,6 @@ internal fun SkillCreationDialog(
                     }
                     Text("Files are copied as inert data. Include only files you trust and never include secrets.",
                         style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (fileBusy) CircularProgressIndicator()
-                    compositionError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (!asPlugin || (pluginSection == 1 && includeDraftSkill)) {
