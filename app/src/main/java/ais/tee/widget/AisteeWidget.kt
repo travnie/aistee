@@ -6,16 +6,20 @@ import androidx.compose.ui.unit.dp
 import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.appWidgetBackground
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
+import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
@@ -23,6 +27,7 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.padding
 import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
 import ais.tee.R
 import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.CHAT_ROLE_USER
@@ -376,12 +381,19 @@ class AisteeWidget : GlanceAppWidget() {
     ) {
         val visibleRows = rows.take(widgetRowLimitForHeightDp(LocalSize.current.height.value))
 
+        // Glance text is black by default and the widget sits on the wallpaper.
+        val textStyle = TextStyle(color = GlanceTheme.colors.onSurface)
         Column(
-            modifier = GlanceModifier.fillMaxSize().padding(12.dp),
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .appWidgetBackground()
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(16.dp)
+                .padding(12.dp),
             verticalAlignment = Alignment.Top,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Aistee")
+            Text("Aistee", style = textStyle)
             Row(
                 modifier = GlanceModifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -392,11 +404,13 @@ class AisteeWidget : GlanceAppWidget() {
             }
             Text(
                 text = sectionTitle,
+                style = textStyle,
                 modifier = GlanceModifier.fillMaxWidth().padding(top = 8.dp),
             )
             if (visibleRows.isEmpty()) {
                 Text(
                     text = emptyText,
+                    style = textStyle,
                     modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp),
                 )
             } else {
