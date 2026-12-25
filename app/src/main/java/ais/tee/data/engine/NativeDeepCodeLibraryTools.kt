@@ -55,7 +55,7 @@ internal class NativeDeepCodeLibraryTools(
     private val preferences: BuiltInBenchPreferencesStore = BuiltInBenchPreferencesStore(context.applicationContext),
 ) {
     private val appContext = context.applicationContext
-    private val privacy = QuickPrivacyModeStore.get(appContext)
+    internal val privacy = QuickPrivacyModeStore.get(appContext)
     private val initialPrivacyRevision = privacy.revision.value
     private val initialVisibilityRevision = NativeChatNotificationVisibility.revision.value
     private val initialBenchRevision = BuiltInBenchPreferencesStore.revision.value
