@@ -3647,10 +3647,12 @@ class AiChatService(
                     client = if (requestScope == null) streamingHttpClient else scopedStreamingHttpClient,
                     requestScope = requestScope,
                     onEvent = { event ->
+                        ensureRequestScope()
                         accumulator.accept(event)
                         extractOpenAiCompatibleStreamText(event)
                             ?.takeIf(String::isNotEmpty)
                             ?.let(roundDeltas::add)
+                        ensureRequestScope()
                         extractOpenAiCompatibleModel(event)?.let(onResolvedModel)
                         roundUsage = mergeProviderUsage(
                             roundUsage,
@@ -3664,7 +3666,11 @@ class AiChatService(
                 val calls = parseDeepSeekToolCallsFromMessage(message, json)
                 validateDeepSeekToolRound(calls, accumulator.finishReason())
                 if (calls.isEmpty()) {
-                    roundDeltas.forEach { delta -> textDelta(delta) }
+                    roundDeltas.forEach { delta ->
+                        ensureRequestScope()
+                        textDelta(delta)
+                    }
+                    ensureRequestScope()
                     return OpenAiCompatibleGenerationResult(
                         text = accumulator.text().ifEmpty {
                             "Received empty message content from DeepSeek."
