@@ -32,8 +32,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -489,6 +494,63 @@ class DeepSeekToolCallingTest {
         assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
         assertEquals(2, harness.requests.size)
         assertTrue(deltas.isEmpty())
+    }
+
+    @Test
+    fun revokedScopeDuringFinalStreamStopsReadingLaterEvents() = runBlocking {
+        val allowed = AtomicBoolean(true)
+        val requests = AtomicInteger()
+        val available = Buffer().writeUtf8(streamingFinalResponse)
+        val totalBytes = available.size
+        val firstEventBytes = streamingFinalResponse.indexOf("\n\n") + 2
+        var readBytes = 0L
+        val stream = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (available.size == 0L) return -1
+                val read = available.read(sink, minOf(byteCount, 1L))
+                if (read > 0) {
+                    readBytes += read
+                    if (readBytes > firstEventBytes.toLong()) allowed.set(false)
+                }
+                return read
+            }
+
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun close() = Unit
+        }.buffer()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val requestNumber = requests.incrementAndGet()
+            val body = if (requestNumber == 1) {
+                streamingToolResponse.toResponseBody("text/event-stream".toMediaType())
+            } else {
+                object : ResponseBody() {
+                    override fun contentType() = "text/event-stream".toMediaType()
+                    override fun contentLength() = -1L
+                    override fun source(): BufferedSource = stream
+                }
+            }
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body)
+                .build()
+        }.build()
+        val harness = Harness(emptyList(), client = client)
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { deltas += it },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            )
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(2, requests.get())
+        assertTrue(deltas.isEmpty())
+        assertTrue("readBytes=$readBytes totalBytes=$totalBytes", readBytes < totalBytes)
     }
 
     @Test
