@@ -210,6 +210,8 @@ internal fun nativeChatInitialDestinationHistory(
     }
 }
 
+private val COMPACT_CHAT_HEIGHT = 480.dp
+
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun ChatScreen(
@@ -218,13 +220,19 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
-        NativeChatWorkspace(viewModel, uiState, maxWidth)
+        // The keyboard pads the composer, not this box, so controls do not flicker while typing.
+        NativeChatWorkspace(viewModel, uiState, maxWidth, compactHeight = maxHeight < COMPACT_CHAT_HEIGHT)
     }
 }
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-private fun NativeChatWorkspace(viewModel: StudioViewModel, uiState: StudioUiState, width: Dp) {
+private fun NativeChatWorkspace(
+    viewModel: StudioViewModel,
+    uiState: StudioUiState,
+    width: Dp,
+    compactHeight: Boolean,
+) {
     val navigationScope = rememberCoroutineScope()
     val activeConversationId = uiState.nativeChat.activeConversationId
     val projectId = uiState.nativeChat.activeConversation?.projectId
@@ -373,6 +381,7 @@ private fun NativeChatWorkspace(viewModel: StudioViewModel, uiState: StudioUiSta
                     viewModel = viewModel,
                     uiState = uiState,
                     showFocusAction = layout.showsConversations,
+                    compactHeight = compactHeight,
                     onOpenConversations = {
                         when {
                             !layout.wide -> navigationScope.launch {
@@ -412,6 +421,7 @@ private fun NativeChatDetailPane(
     uiState: StudioUiState,
     onOpenConversations: () -> Unit,
     showFocusAction: Boolean,
+    compactHeight: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -437,6 +447,15 @@ private fun NativeChatDetailPane(
     var showApiModeMenu by remember { mutableStateOf(false) }
     var showDeepSeekEffortMenu by remember { mutableStateOf(false) }
     var showChatActionsMenu by remember { mutableStateOf(false) }
+    // Short screens would leave the message list no height with every control row shown.
+    var revealModelControls by rememberSaveable { mutableStateOf(false) }
+    val showModelControls = !compactHeight || revealModelControls
+    // The ChatGPT plan picker refreshes its accounts when shown; keep that while it is collapsed.
+    val usesPlanRoute = uiState.selectedChatProvider == AiProvider.CHATGPT ||
+        (uiState.selectedChatProvider == AiProvider.ALL && uiState.chatGptPlanClientId != null)
+    if (!showModelControls && usesPlanRoute) {
+        LaunchedEffect(Unit) { viewModel.refreshChatGptPlanAccounts() }
+    }
     val notificationPreferencesStore = remember(context.applicationContext) {
         NativeChatNotificationPreferencesStore(context.applicationContext)
     }
@@ -1005,6 +1024,18 @@ private fun NativeChatDetailPane(
                                     expanded = showChatActionsMenu,
                                     onDismissRequest = { showChatActionsMenu = false },
                                 ) {
+                                    if (compactHeight) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(if (revealModelControls) "Hide model controls" else "Show model controls")
+                                            },
+                                            onClick = {
+                                                showChatActionsMenu = false
+                                                revealModelControls = !revealModelControls
+                                            },
+                                            modifier = Modifier.testTag("btn_toggle_model_controls"),
+                                        )
+                                    }
                                     if (openAiWebSearchEligible(uiState)) {
                                         DropdownMenuItem(
                                             text = {
@@ -1234,282 +1265,284 @@ private fun NativeChatDetailPane(
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    if (showModelControls) {
+                        Spacer(Modifier.height(8.dp))
 
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("provider_selector_row"),
-                    ) {
-                        items(AiProvider.entries) { provider ->
-                            val isSelected = uiState.selectedChatProvider == provider
-                            val providerColor = getProviderColor(provider)
-
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { viewModel.setChatProvider(provider) },
-                                label = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        AiBrandIcon(
-                                            mark = provider.brandMark(),
-                                            tint = if (isSelected) providerColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = provider.shortName,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 12.sp,
-                                        )
-                                    }
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = providerColor.copy(alpha = 0.15f),
-                                    selectedLabelColor = providerColor,
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    selectedBorderColor = providerColor,
-                                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                                ),
-                                modifier = Modifier.testTag("chip_provider_${provider.id}"),
-                            )
-                        }
-                    }
-
-                    // ALL fans out to ChatGPT too: keep a bound plan visible there.
-                    if (
-                        uiState.selectedChatProvider == AiProvider.CHATGPT ||
-                        (uiState.selectedChatProvider == AiProvider.ALL && uiState.chatGptPlanClientId != null)
-                    ) {
-                        Spacer(Modifier.height(4.dp))
-                        ChatGptPlanRoutePicker(
-                            accounts = uiState.chatGptPlanAccounts,
-                            boundClientId = uiState.chatGptPlanClientId,
-                            onRefresh = viewModel::refreshChatGptPlanAccounts,
-                            onSelect = viewModel::setChatGptPlanAccount,
-                        )
-                    }
-
-                    if (uiState.selectedChatProvider != AiProvider.ALL) {
-                        val selectedProvider = uiState.selectedChatProvider
-                        val modelOptions = uiState.chatModelOptions(selectedProvider)
-                        // Plan route has no processing tiers.
-                        val processingModes = if (selectedProvider == AiProvider.CHATGPT && uiState.chatGptPlanClientId != null) {
-                            emptyList()
-                        } else {
-                            selectedProvider.supportedApiProcessingModes()
-                        }
-                        val isRefreshingCatalog = selectedProvider in uiState.refreshingGatewayCatalogs
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { showModelMenu = true }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                .fillMaxWidth()
+                                .testTag("provider_selector_row"),
                         ) {
-                            AiBrandIcon(
-                                mark = modelBrandMark(uiState.selectedChatModel),
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "Model: ${uiState.selectedChatModel.ifBlank { "No models" }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            if (isRefreshingCatalog) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Change Model",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
+                            items(AiProvider.entries) { provider ->
+                                val isSelected = uiState.selectedChatProvider == provider
+                                val providerColor = getProviderColor(provider)
+
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.setChatProvider(provider) },
+                                    label = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            AiBrandIcon(
+                                                mark = provider.brandMark(),
+                                                tint = if (isSelected) providerColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = provider.shortName,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = providerColor.copy(alpha = 0.15f),
+                                        selectedLabelColor = providerColor,
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        selectedBorderColor = providerColor,
+                                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                    ),
+                                    modifier = Modifier.testTag("chip_provider_${provider.id}"),
                                 )
                             }
+                        }
 
-                            DropdownMenu(
-                                expanded = showModelMenu,
-                                onDismissRequest = { showModelMenu = false },
+                        // ALL fans out to ChatGPT too: keep a bound plan visible there.
+                        if (
+                            uiState.selectedChatProvider == AiProvider.CHATGPT ||
+                            (uiState.selectedChatProvider == AiProvider.ALL && uiState.chatGptPlanClientId != null)
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            ChatGptPlanRoutePicker(
+                                accounts = uiState.chatGptPlanAccounts,
+                                boundClientId = uiState.chatGptPlanClientId,
+                                onRefresh = viewModel::refreshChatGptPlanAccounts,
+                                onSelect = viewModel::setChatGptPlanAccount,
+                            )
+                        }
+
+                        if (uiState.selectedChatProvider != AiProvider.ALL) {
+                            val selectedProvider = uiState.selectedChatProvider
+                            val modelOptions = uiState.chatModelOptions(selectedProvider)
+                            // Plan route has no processing tiers.
+                            val processingModes = if (selectedProvider == AiProvider.CHATGPT && uiState.chatGptPlanClientId != null) {
+                                emptyList()
+                            } else {
+                                selectedProvider.supportedApiProcessingModes()
+                            }
+                            val isRefreshingCatalog = selectedProvider in uiState.refreshingGatewayCatalogs
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { showModelMenu = true }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                             ) {
-                                modelOptions.forEach { model ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = model,
-                                                fontWeight = if (uiState.selectedChatModel == model) FontWeight.Bold else FontWeight.Normal,
-                                            )
-                                        },
-                                        onClick = {
-                                            viewModel.setChatModel(model)
-                                            showModelMenu = false
-                                        },
-                                        leadingIcon = {
-                                            AiBrandIcon(modelBrandMark(model), modifier = Modifier.size(20.dp))
-                                        },
-                                        trailingIcon = {
-                                            if (uiState.selectedChatModel == model) {
-                                                Icon(
-                                                    Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = getProviderColor(uiState.selectedChatProvider),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        },
+                                AiBrandIcon(
+                                    mark = modelBrandMark(uiState.selectedChatModel),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "Model: ${uiState.selectedChatModel.ifBlank { "No models" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (isRefreshingCatalog) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Change Model",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
-                            }
-                        }
 
-                        if (
-                            selectedProvider == AiProvider.DEEPSEEK &&
-                            deepSeekSupportsReasoningEffort(uiState.selectedChatModel)
-                        ) {
-                            Spacer(Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable { showDeepSeekEffortMenu = true }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    .testTag("deepseek_thinking_menu"),
-                            ) {
-                                Text(
-                                    text = "Thinking: ${uiState.deepSeekReasoningEffort ?: "default"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Change thinking effort",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
                                 DropdownMenu(
-                                    expanded = showDeepSeekEffortMenu,
-                                    onDismissRequest = { showDeepSeekEffortMenu = false },
+                                    expanded = showModelMenu,
+                                    onDismissRequest = { showModelMenu = false },
                                 ) {
-                                    (listOf<String?>(null) + deepSeekReasoningEfforts).forEach { effort ->
-                                        val selected = uiState.deepSeekReasoningEffort == effort
+                                    modelOptions.forEach { model ->
                                         DropdownMenuItem(
                                             text = {
-                                                Column {
-                                                    Text(
-                                                        text = effort?.replaceFirstChar { it.uppercase() }
-                                                            ?: "Provider default",
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                    )
-                                                    Text(
-                                                        text = when (effort) {
-                                                            null -> "Use the provider's default thinking behavior"
-                                                            "none" -> "Disable thinking"
-                                                            else -> "Enable thinking with $effort effort"
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                }
+                                                Text(
+                                                    text = model,
+                                                    fontWeight = if (uiState.selectedChatModel == model) FontWeight.Bold else FontWeight.Normal,
+                                                )
                                             },
                                             onClick = {
-                                                viewModel.setDeepSeekReasoningEffort(effort)
-                                                showDeepSeekEffortMenu = false
+                                                viewModel.setChatModel(model)
+                                                showModelMenu = false
                                             },
                                             leadingIcon = {
-                                                if (selected) {
+                                                AiBrandIcon(modelBrandMark(model), modifier = Modifier.size(20.dp))
+                                            },
+                                            trailingIcon = {
+                                                if (uiState.selectedChatModel == model) {
                                                     Icon(
                                                         Icons.Default.Check,
                                                         contentDescription = null,
-                                                        tint = getProviderColor(selectedProvider),
+                                                        tint = getProviderColor(uiState.selectedChatProvider),
                                                         modifier = Modifier.size(16.dp),
                                                     )
                                                 }
                                             },
-                                            modifier = Modifier.testTag("deepseek_thinking_${effort ?: "default"}"),
                                         )
                                     }
                                 }
                             }
-                        }
 
-                        if (processingModes.size > 1) {
-                            Spacer(Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable { showApiModeMenu = true }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    .testTag("api_processing_mode_menu"),
+                            if (
+                                selectedProvider == AiProvider.DEEPSEEK &&
+                                deepSeekSupportsReasoningEffort(uiState.selectedChatModel)
                             ) {
-                                Text(
-                                    text = "API mode: ${uiState.apiProcessingMode.displayName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Change API processing mode",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                DropdownMenu(
-                                    expanded = showApiModeMenu,
-                                    onDismissRequest = { showApiModeMenu = false },
+                                Spacer(Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable { showDeepSeekEffortMenu = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("deepseek_thinking_menu"),
                                 ) {
-                                    processingModes.forEach { mode ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text(
-                                                        text = mode.displayName,
-                                                        fontWeight = if (uiState.apiProcessingMode == mode) {
-                                                            FontWeight.Bold
-                                                        } else {
-                                                            FontWeight.Normal
-                                                        },
-                                                    )
-                                                    Text(
-                                                        text = mode.description,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                viewModel.setApiProcessingMode(mode)
-                                                showApiModeMenu = false
-                                            },
-                                            leadingIcon = {
-                                                if (uiState.apiProcessingMode == mode) {
-                                                    Icon(
-                                                        Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = getProviderColor(selectedProvider),
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("api_processing_mode_${mode.name.lowercase()}"),
-                                        )
+                                    Text(
+                                        text = "Thinking: ${uiState.deepSeekReasoningEffort ?: "default"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Change thinking effort",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    DropdownMenu(
+                                        expanded = showDeepSeekEffortMenu,
+                                        onDismissRequest = { showDeepSeekEffortMenu = false },
+                                    ) {
+                                        (listOf<String?>(null) + deepSeekReasoningEfforts).forEach { effort ->
+                                            val selected = uiState.deepSeekReasoningEffort == effort
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Column {
+                                                        Text(
+                                                            text = effort?.replaceFirstChar { it.uppercase() }
+                                                                ?: "Provider default",
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                        )
+                                                        Text(
+                                                            text = when (effort) {
+                                                                null -> "Use the provider's default thinking behavior"
+                                                                "none" -> "Disable thinking"
+                                                                else -> "Enable thinking with $effort effort"
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    viewModel.setDeepSeekReasoningEffort(effort)
+                                                    showDeepSeekEffortMenu = false
+                                                },
+                                                leadingIcon = {
+                                                    if (selected) {
+                                                        Icon(
+                                                            Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = getProviderColor(selectedProvider),
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("deepseek_thinking_${effort ?: "default"}"),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (processingModes.size > 1) {
+                                Spacer(Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable { showApiModeMenu = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("api_processing_mode_menu"),
+                                ) {
+                                    Text(
+                                        text = "API mode: ${uiState.apiProcessingMode.displayName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Change API processing mode",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    DropdownMenu(
+                                        expanded = showApiModeMenu,
+                                        onDismissRequest = { showApiModeMenu = false },
+                                    ) {
+                                        processingModes.forEach { mode ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Column {
+                                                        Text(
+                                                            text = mode.displayName,
+                                                            fontWeight = if (uiState.apiProcessingMode == mode) {
+                                                                FontWeight.Bold
+                                                            } else {
+                                                                FontWeight.Normal
+                                                            },
+                                                        )
+                                                        Text(
+                                                            text = mode.description,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    viewModel.setApiProcessingMode(mode)
+                                                    showApiModeMenu = false
+                                                },
+                                                leadingIcon = {
+                                                    if (uiState.apiProcessingMode == mode) {
+                                                        Icon(
+                                                            Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = getProviderColor(selectedProvider),
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("api_processing_mode_${mode.name.lowercase()}"),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1559,29 +1592,31 @@ private fun NativeChatDetailPane(
                                 modifier = Modifier.padding(bottom = 4.dp),
                             )
                         }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp),
-                    ) {
-                        items(samplePrompts) { prompt ->
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .clickable {
-                                        viewModel.sendChatMessage(prompt)
-                                    }
-                                    .testTag("sample_chat_prompt_${prompt.take(12)}"),
-                            ) {
-                                Text(
-                                    text = prompt,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
+                    if (!compactHeight) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                        ) {
+                            items(samplePrompts) { prompt ->
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .clickable {
+                                            viewModel.sendChatMessage(prompt)
+                                        }
+                                        .testTag("sample_chat_prompt_${prompt.take(12)}"),
+                                ) {
+                                    Text(
+                                        text = prompt,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
                             }
                         }
                     }
