@@ -647,6 +647,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 NativeChatNotificationVisibility.revision,
                 BuiltInBenchPreferencesStore.revision,
             ) { _, _, _, _ -> tools.isScopeActive() }
+                .flowOn(Dispatchers.IO)
                 .distinctUntilChanged()
                 .collect { valid -> if (!valid) revokeDeepCodeLibraryGeneration() }
         }
@@ -2868,18 +2869,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         isAppVisible = NativeChatNotificationVisibility.isAppVisible(),
                     )
                 ) {
-                    NativeDeepCodeLibraryTools(
-                        context = getApplication(),
-                        projectId = activeProjectId,
-                        scopeActive = {
-                            generationId == activeChatGenerationId.get() &&
-                                _uiState.value.currentTab == NavigationTab.COMPARE_HUB &&
-                                NativeChatNotificationVisibility.isAppVisible() &&
-                                !_uiState.value.isActiveConversationIncognito &&
-                                _uiState.value.nativeChat.activeConversationId == conversationId &&
-                                _uiState.value.nativeChat.activeConversation?.projectId == activeProjectId
-                        },
-                    )
+                    withContext(Dispatchers.IO) {
+                        NativeDeepCodeLibraryTools(
+                            context = getApplication(),
+                            projectId = activeProjectId,
+                            scopeActive = {
+                                generationId == activeChatGenerationId.get() &&
+                                    _uiState.value.currentTab == NavigationTab.COMPARE_HUB &&
+                                    NativeChatNotificationVisibility.isAppVisible() &&
+                                    !_uiState.value.isActiveConversationIncognito &&
+                                    _uiState.value.nativeChat.activeConversationId == conversationId &&
+                                    _uiState.value.nativeChat.activeConversation?.projectId == activeProjectId
+                            },
+                        )
+                    }
                 } else {
                     null
                 }
@@ -2978,7 +2981,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
                 }
                 deepCodeRequestScope = deepCodeTools?.takeIf { deepSeekToolCalling }?.let { tools ->
-                    val privacy = QuickPrivacyModeStore.get(getApplication<Application>())
+                    val privacy = tools.privacy
                     NativeToolRequestScope(privacy) { tools.isScopeActive() }.also { scope ->
                         watchDeepCodeRequestScope(scope, tools, privacy)
                     }
