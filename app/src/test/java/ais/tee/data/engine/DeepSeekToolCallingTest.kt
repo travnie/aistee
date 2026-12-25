@@ -62,12 +62,14 @@ class DeepSeekToolCallingTest {
         private val streaming: Boolean = false,
         private val statusCode: Int = 200,
         client: OkHttpClient? = null,
+        beforeResponse: (Int) -> Unit = {},
     ) {
         val requests = mutableListOf<RecordedRequest>()
         val service = AiChatService(client ?: OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
             requests += RecordedRequest(request, Json.parseToJsonElement(body).jsonObject)
+            beforeResponse(requests.size)
             val responseBody = responses[minOf(requests.size - 1, responses.lastIndex)]
             Response.Builder()
                 .request(request)
@@ -465,6 +467,49 @@ class DeepSeekToolCallingTest {
         assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
         assertEquals(1, harness.requests.size)
         assertTrue(deltas.isEmpty())
+    }
+
+    @Test
+    fun revokedScopeDuringFinalStreamSuppressesText() = runBlocking {
+        val allowed = AtomicBoolean(true)
+        val harness = Harness(
+            listOf(streamingToolResponse, streamingFinalResponse),
+            streaming = true,
+            beforeResponse = { request -> if (request == 2) allowed.set(false) },
+        )
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { deltas += it },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            )
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(2, harness.requests.size)
+        assertTrue(deltas.isEmpty())
+    }
+
+    @Test
+    fun revokedScopeDuringFinalEmissionStopsRemainingDeltas() = runBlocking {
+        val harness = Harness(listOf(streamingToolResponse, streamingFinalResponse), streaming = true)
+        val allowed = AtomicBoolean(true)
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { delta ->
+                    deltas += delta
+                    allowed.set(false)
+                },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            )
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(2, harness.requests.size)
+        assertEquals(listOf("hel"), deltas)
     }
 
     @Test
