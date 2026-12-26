@@ -24,6 +24,9 @@ import ais.tee.navigation.AisteeQuickActionNavigation
 import ais.tee.security.QuickPrivacyModeStore
 import ais.tee.security.effectivePrivacySurfaceVisibility
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 // Keep preference revocation and background publication in one critical section.
 private val notificationPrivacyLock = Any()
@@ -174,8 +177,11 @@ internal fun shouldPostNativeChatNotification(
 
 internal object NativeChatNotificationVisibility {
     private val appVisible = AtomicBoolean(false)
+    private val mutableRevision = MutableStateFlow(0L)
+    val revision: StateFlow<Long> = mutableRevision.asStateFlow()
 
     fun setAppVisible(visible: Boolean) {
+        mutableRevision.value += 1
         appVisible.set(visible)
     }
 

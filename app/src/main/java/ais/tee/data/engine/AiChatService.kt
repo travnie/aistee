@@ -351,8 +351,11 @@ class AiChatService(
     private val scopedOpenAiFlexHttpClient by lazy {
         buildScopedProviderHttpClient(openAiFlexHttpClient)
     }
+    private val scopedStreamingHttpClient by lazy {
+        buildScopedProviderHttpClient(streamingHttpClient)
+    }
     private val scopedOpenAiStreamingHttpClient by lazy {
-        buildScopedProviderHttpClient(streamingHttpClient).newBuilder()
+        scopedStreamingHttpClient.newBuilder()
             .callTimeout(OPENAI_FLEX_TIMEOUT_MINUTES, TimeUnit.MINUTES)
             .build()
     }
@@ -1174,7 +1177,7 @@ class AiChatService(
         apiProcessingMode: ApiProcessingMode = ApiProcessingMode.AUTO,
         deepSeekReasoningEffort: String? = null,
         chatGptPlan: ChatGptPlanAuth? = null,
-        openAiToolRequestScope: NativeToolRequestScope? = null,
+        toolRequestScope: NativeToolRequestScope? = null,
         useOpenAiWebSearch: Boolean = false,
         claudeCitedDocument: ClaudeCitedDocument? = null,
     ): ModelChatMessage = withContext(Dispatchers.IO) {
@@ -1195,14 +1198,17 @@ class AiChatService(
         require(!useOpenAiWebSearch || (
             provider == AiProvider.CHATGPT && chatGptPlan == null &&
                 apiKeys.openAiKey.isNotBlank() && tools.isEmpty() &&
-                openAiToolRequestScope == null && !allowSimulationFallback
+                toolRequestScope == null && !allowSimulationFallback
             )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
         require(tools.isEmpty() || executeTool != null) {
             "A tool executor is required when client tools are offered"
         }
-        require(openAiToolRequestScope == null || (provider == AiProvider.CHATGPT && chatGptPlan == null &&
-            apiKeys.openAiKey.isNotBlank() && tools.isNotEmpty() && !allowSimulationFallback)) {
-            "Scoped tools require direct OpenAI API-key execution"
+        require(toolRequestScope == null || (
+            (provider == AiProvider.CHATGPT && chatGptPlan == null && apiKeys.openAiKey.isNotBlank() &&
+                tools.isNotEmpty() && !allowSimulationFallback) ||
+            (provider == AiProvider.DEEPSEEK && deepSeekToolTurn)
+            )) {
+            "Scoped tools require direct OpenAI API-key or DeepSeek tool execution"
         }
         if (chatGptPlan != null) {
             require(provider == AiProvider.CHATGPT) { "ChatGPT plan auth applies only to ChatGPT" }
@@ -1311,7 +1317,7 @@ class AiChatService(
                                 tools = tools,
                                 executeTool = checkNotNull(executeTool),
                                 apiProcessingMode = apiProcessingMode,
-                                requestScope = openAiToolRequestScope,
+                                requestScope = toolRequestScope,
                             )
                             onTextDelta != null -> callOpenAiStreamApi(
                                 prompt, effectiveModel, key, systemInstruction, conversationHistory, onTextDelta,
@@ -1322,7 +1328,7 @@ class AiChatService(
                                 apiProcessingMode
                             )
                         }
-                        providerReplayState = if (openAiToolRequestScope == null && !useOpenAiWebSearch) result.replayState else null
+                        providerReplayState = if (toolRequestScope == null && !useOpenAiWebSearch) result.replayState else null
                         providerUsage = result.usage
                         mcpToolLoading = result.mcpToolLoading
                         providerCitations = result.citations
@@ -1393,6 +1399,7 @@ class AiChatService(
                                 reasoningEffort = deepSeekReasoningEffort,
                                 onTextDelta = onTextDelta,
                                 onResolvedModel = { resolvedModel = it },
+                                requestScope = toolRequestScope,
                             )
                             onTextDelta != null -> callOpenAiCompatibleStreamApi(
                                 config, prompt, effectiveModel, key, systemInstruction,
@@ -3311,11 +3318,12 @@ class AiChatService(
         onTextDelta: (String) -> Unit,
         completeOnDoneSentinel: Boolean = false,
         onEvent: ((JsonObject) -> Unit)? = null,
-        client: OkHttpClient = streamingHttpClient
+        client: OkHttpClient = streamingHttpClient,
+        requestScope: NativeToolRequestScope? = null,
     ): String = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
+        val callback = object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isActive) continuation.resumeWithException(e)
             }
@@ -3326,7 +3334,13 @@ class AiChatService(
                     completeOnDoneSentinel, onEvent
                 )
             }
-        })
+        }
+        val enqueue: () -> Unit = { if (continuation.isActive) call.enqueue(callback) }
+        if (requestScope == null) enqueue()
+        else if (!requestScope.tryEnqueue(enqueue)) {
+            call.cancel()
+            if (continuation.isActive) continuation.resumeWithException(NativeToolScopeRevokedException())
+        }
     }
 
     private fun completeSseContinuation(
@@ -3538,6 +3552,7 @@ class AiChatService(
         onTextDelta: ((String) -> Unit)?,
         reasoningEffort: String? = null,
         onResolvedModel: (String) -> Unit = {},
+        requestScope: NativeToolRequestScope? = null,
     ): OpenAiCompatibleGenerationResult {
         val messages = buildOpenAiCompatibleMessages(
             prompt = prompt,
@@ -3550,6 +3565,17 @@ class AiChatService(
         var usage: ProviderUsage? = null
         var allRoundsReportedUsage = true
 
+        fun ensureRequestScope() {
+            if (requestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
+        }
+
+        suspend fun executeTools(calls: List<ParsedProviderToolCall>): List<NativeToolResult> {
+            ensureRequestScope()
+            val results = executeNativeToolBatch(calls, tools, executeTool)
+            ensureRequestScope()
+            return results
+        }
+
         fun accumulateRoundUsage(roundUsage: ProviderUsage?) {
             if (roundUsage == null) {
                 allRoundsReportedUsage = false
@@ -3560,6 +3586,7 @@ class AiChatService(
 
         repeat(MAX_NATIVE_TOOL_ROUNDS) { round ->
             currentCoroutineContext().ensureActive()
+            ensureRequestScope()
             val requestPayload = buildOpenAiCompatibleRequestPayload(
                 provider = AiProvider.DEEPSEEK,
                 model = model,
@@ -3573,15 +3600,19 @@ class AiChatService(
                 .addHeader(HEADER_CONTENT_TYPE, JSON_MEDIA_TYPE)
                 .addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey))
             config.extraHeaders.forEach { (name, value) -> requestBuilder.addHeader(name, value) }
+            val requestBody = requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
             val request = requestBuilder.post(
-                requestPayload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())
+                if (requestScope == null) requestBody else oneShotProviderBody(requestBody)
             ).build()
 
             if (textDelta == null) {
                 val responseBody = executeCancellableJson(
                     request,
                     "Empty response from DeepSeek server",
+                    client = if (requestScope == null) httpClient else scopedProviderHttpClient,
+                    requestScope = requestScope,
                 )
+                ensureRequestScope()
                 val parsed = json.parseToJsonElement(responseBody).jsonObject
                 extractOpenAiCompatibleModel(parsed)?.let(onResolvedModel)
                 accumulateRoundUsage(extractOpenAiCompatibleUsage(parsed))
@@ -3601,7 +3632,7 @@ class AiChatService(
                     throw IOException("DeepSeek exceeded the local tool-call round limit")
                 }
                 messages += buildDeepSeekAssistantReplayMessage(message)
-                val results = executeNativeToolBatch(calls, tools, executeTool)
+                val results = executeTools(calls)
                 messages.addAll(buildDeepSeekToolResultMessages(results))
             } else {
                 val accumulator = DeepSeekToolStreamAccumulator()
@@ -3613,11 +3644,15 @@ class AiChatService(
                     isComplete = ::isOpenAiCompatibleStreamComplete,
                     onTextDelta = {},
                     completeOnDoneSentinel = true,
+                    client = if (requestScope == null) streamingHttpClient else scopedStreamingHttpClient,
+                    requestScope = requestScope,
                     onEvent = { event ->
+                        ensureRequestScope()
                         accumulator.accept(event)
                         extractOpenAiCompatibleStreamText(event)
                             ?.takeIf(String::isNotEmpty)
                             ?.let(roundDeltas::add)
+                        ensureRequestScope()
                         extractOpenAiCompatibleModel(event)?.let(onResolvedModel)
                         roundUsage = mergeProviderUsage(
                             roundUsage,
@@ -3625,12 +3660,17 @@ class AiChatService(
                         )
                     },
                 )
+                ensureRequestScope()
                 accumulateRoundUsage(roundUsage)
                 val message = accumulator.assistantMessage()
                 val calls = parseDeepSeekToolCallsFromMessage(message, json)
                 validateDeepSeekToolRound(calls, accumulator.finishReason())
                 if (calls.isEmpty()) {
-                    roundDeltas.forEach { delta -> textDelta(delta) }
+                    roundDeltas.forEach { delta ->
+                        ensureRequestScope()
+                        textDelta(delta)
+                    }
+                    ensureRequestScope()
                     return OpenAiCompatibleGenerationResult(
                         text = accumulator.text().ifEmpty {
                             "Received empty message content from DeepSeek."
@@ -3642,7 +3682,7 @@ class AiChatService(
                     throw IOException("DeepSeek exceeded the local tool-call round limit")
                 }
                 messages += buildDeepSeekAssistantReplayMessage(message)
-                val results = executeNativeToolBatch(calls, tools, executeTool)
+                val results = executeTools(calls)
                 messages.addAll(buildDeepSeekToolResultMessages(results))
             }
         }

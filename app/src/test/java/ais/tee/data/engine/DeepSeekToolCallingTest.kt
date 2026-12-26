@@ -8,6 +8,11 @@ import ais.tee.data.model.NativeToolCall
 import ais.tee.data.model.NativeToolDefinition
 import ais.tee.data.model.NativeToolResult
 import ais.tee.data.model.NativeToolReceipt
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -27,8 +32,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,12 +66,15 @@ class DeepSeekToolCallingTest {
         responses: List<String>,
         private val streaming: Boolean = false,
         private val statusCode: Int = 200,
+        client: OkHttpClient? = null,
+        beforeResponse: (Int) -> Unit = {},
     ) {
         val requests = mutableListOf<RecordedRequest>()
-        val service = AiChatService(OkHttpClient.Builder().addInterceptor { chain ->
+        val service = AiChatService(client ?: OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
             requests += RecordedRequest(request, Json.parseToJsonElement(body).jsonObject)
+            beforeResponse(requests.size)
             val responseBody = responses[minOf(requests.size - 1, responses.lastIndex)]
             Response.Builder()
                 .request(request)
@@ -85,6 +98,7 @@ class DeepSeekToolCallingTest {
         allowSimulationFallback: Boolean = false,
         reasoningEffort: String? = null,
         onTextDelta: ((String) -> Unit)? = null,
+        requestScope: NativeToolRequestScope? = null,
         executeTool: suspend (NativeToolCall) -> NativeToolResult = { call ->
             NativeToolResult(call.callId, call.name, "tool ok")
         },
@@ -100,10 +114,12 @@ class DeepSeekToolCallingTest {
         onTextDelta = onTextDelta,
         tools = tools,
         executeTool = executeTool,
+        toolRequestScope = requestScope,
     )
 
     private fun runtimeRequest(
         enabled: Boolean,
+        requestScope: NativeToolRequestScope? = null,
         onExecute: (NativeToolCall) -> Unit = {},
     ) = NativeChatSendRequest(
         prompt = "inspect this",
@@ -117,6 +133,7 @@ class DeepSeekToolCallingTest {
         allowSingleProviderSimulationFallback = true,
         tools = listOf(tool),
         enableDeepSeekToolCalling = enabled,
+        toolRequestScope = requestScope,
         executeTool = { call ->
             onExecute(call)
             NativeToolExecution(
@@ -151,6 +168,12 @@ class DeepSeekToolCallingTest {
         """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{\"text\":"}}]}}]}""",
         """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"hello\"}"}}]}}]}""",
         """{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}""",
+    )
+
+    private val streamingTwoToolResponse = sse(
+        """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"inspect_text","arguments":"{}"}}]}}]}""",
+        """{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"inspect_text","arguments":"{}"}}]}}]}""",
+        """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
     )
 
     private val streamingFinalResponse = sse(
@@ -287,6 +310,268 @@ class DeepSeekToolCallingTest {
         assertEquals(0, executions)
         assertEquals(1, harness.requests.size)
         assertFalse("tools" in harness.requests.single().payload)
+    }
+
+    @Test
+    fun scopedBufferedAndStreamingBodiesAreOneShot() = runBlocking {
+        val buffered = Harness(listOf(bufferedToolResponse, bufferedFinalResponse))
+        val bufferedReply = buffered.send(
+            requestScope = NativeToolRequestScope(Any(), allowed = { true }),
+        )
+
+        assertFalse(bufferedReply.isError)
+        assertEquals(2, buffered.requests.size)
+        assertTrue(buffered.requests.all { it.request.body?.isOneShot() == true })
+
+        val streaming = Harness(listOf(streamingToolResponse, streamingFinalResponse), streaming = true)
+        val streamingReply = streaming.send(
+            onTextDelta = {},
+            requestScope = NativeToolRequestScope(Any(), allowed = { true }),
+        )
+
+        assertFalse(streamingReply.isError)
+        assertEquals(2, streaming.requests.size)
+        assertTrue(streaming.requests.all { it.request.body?.isOneShot() == true })
+    }
+
+    @Test
+    fun scoped503RetryAfterZeroCannotReplayRequest() = runBlocking {
+        val requests = AtomicInteger()
+        val oneShotRequests = AtomicInteger()
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 1_500
+            val worker = Thread {
+                repeat(2) {
+                    val socket = try {
+                        server.accept()
+                    } catch (_: SocketTimeoutException) {
+                        return@Thread
+                    }
+                    socket.use {
+                        requests.incrementAndGet()
+                        val reader = it.getInputStream().bufferedReader()
+                        var length = 0
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                length = line.substringAfter(':').trim().toInt()
+                            }
+                        }
+                        repeat(length) { reader.read() }
+                        it.getOutputStream().write((
+                            "HTTP/1.1 503 Unavailable\r\n" +
+                                "Retry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            ).toByteArray()
+                        )
+                    }
+                }
+            }.apply { start() }
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                if (request.body?.isOneShot() == true) oneShotRequests.incrementAndGet()
+                chain.proceed(
+                    request.newBuilder()
+                        .url("http://127.0.0.1:${server.localPort}/v1/chat/completions")
+                        .build()
+                )
+            }.build()
+            val harness = Harness(emptyList(), client = client)
+
+            val reply = harness.send(
+                requestScope = NativeToolRequestScope(Any(), allowed = { true }),
+            )
+
+            assertTrue(reply.isError)
+            worker.join(3_000)
+            assertFalse(worker.isAlive)
+            assertEquals(1, requests.get())
+            assertEquals(1, oneShotRequests.get())
+        }
+    }
+
+    @Test
+    fun unscopedBodyRemainsReplayable() = runBlocking {
+        val harness = Harness(listOf(bufferedFinalResponse))
+        val reply = harness.send()
+
+        assertFalse(reply.isError)
+        assertTrue(harness.requests.all { it.request.body?.isOneShot() == false })
+    }
+
+    @Test
+    fun requestScopeRevocationIsIrreversible() {
+        val allowed = AtomicBoolean(true)
+        val scope = NativeToolRequestScope(Any(), allowed = allowed::get)
+        assertTrue(scope.isAllowed())
+
+        allowed.set(false)
+        assertFalse(scope.isAllowed())
+        allowed.set(true)
+
+        assertFalse(scope.isAllowed())
+        assertFalse(scope.tryEnqueue { throw AssertionError("Revoked request") })
+    }
+
+    @Test
+    fun revokedRuntimeScopeCancelsWholeBatchAndFollowUp() = runBlocking {
+        val harness = Harness(listOf(streamingTwoToolResponse, streamingFinalResponse), streaming = true)
+        val allowed = AtomicBoolean(true)
+        val executions = mutableListOf<String>()
+        val request = runtimeRequest(
+            enabled = true,
+            requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+        ) { call ->
+            executions += call.callId
+            allowed.set(false)
+        }
+
+        val result = runCatching { executeNativeChatSend(request, harness.service) }
+
+        val failure = result.exceptionOrNull()
+        val outcome = failure?.toString() ?: result.getOrNull().toString()
+        assertTrue(
+            "executions=$executions requests=${harness.requests.size} outcome=$outcome",
+            executions == listOf("call_1") && harness.requests.size == 1 &&
+                failure is NativeToolScopeRevokedException,
+        )
+    }
+
+    @Test
+    fun revokedScopePreventsBufferedFollowUpWithEarlierToolOutput() = runBlocking {
+        val harness = Harness(listOf(bufferedToolResponse, bufferedFinalResponse))
+        val allowed = AtomicBoolean(true)
+
+        val result = runCatching {
+            harness.send(requestScope = NativeToolRequestScope(Any(), allowed = allowed::get)) { call ->
+                allowed.set(false)
+                NativeToolResult(call.callId, call.name, "private library output")
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(1, harness.requests.size)
+    }
+
+    @Test
+    fun revokedScopePreventsStreamingFollowUpAndTextEmission() = runBlocking {
+        val harness = Harness(listOf(streamingToolResponse, streamingFinalResponse), streaming = true)
+        val allowed = AtomicBoolean(true)
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { deltas += it },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            ) { call ->
+                allowed.set(false)
+                NativeToolResult(call.callId, call.name, "private library output")
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(1, harness.requests.size)
+        assertTrue(deltas.isEmpty())
+    }
+
+    @Test
+    fun revokedScopeDuringFinalStreamSuppressesText() = runBlocking {
+        val allowed = AtomicBoolean(true)
+        val harness = Harness(
+            listOf(streamingToolResponse, streamingFinalResponse),
+            streaming = true,
+            beforeResponse = { request -> if (request == 2) allowed.set(false) },
+        )
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { deltas += it },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            )
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(2, harness.requests.size)
+        assertTrue(deltas.isEmpty())
+    }
+
+    @Test
+    fun revokedScopeDuringFinalStreamStopsReadingLaterEvents() = runBlocking {
+        val allowed = AtomicBoolean(true)
+        val requests = AtomicInteger()
+        val available = Buffer().writeUtf8(streamingFinalResponse)
+        val totalBytes = available.size
+        val firstEventBytes = streamingFinalResponse.indexOf("\n\n") + 2
+        var readBytes = 0L
+        val stream = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (available.size == 0L) return -1
+                val read = available.read(sink, minOf(byteCount, 1L))
+                if (read > 0) {
+                    readBytes += read
+                    if (readBytes > firstEventBytes.toLong()) allowed.set(false)
+                }
+                return read
+            }
+
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun close() = Unit
+        }.buffer()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val requestNumber = requests.incrementAndGet()
+            val body = if (requestNumber == 1) {
+                streamingToolResponse.toResponseBody("text/event-stream".toMediaType())
+            } else {
+                object : ResponseBody() {
+                    override fun contentType() = "text/event-stream".toMediaType()
+                    override fun contentLength() = -1L
+                    override fun source(): BufferedSource = stream
+                }
+            }
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body)
+                .build()
+        }.build()
+        val harness = Harness(emptyList(), client = client)
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { deltas += it },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            )
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(2, requests.get())
+        assertTrue(deltas.isEmpty())
+        assertTrue("readBytes=$readBytes totalBytes=$totalBytes", readBytes < totalBytes)
+    }
+
+    @Test
+    fun revokedScopeDuringFinalEmissionStopsRemainingDeltas() = runBlocking {
+        val harness = Harness(listOf(streamingToolResponse, streamingFinalResponse), streaming = true)
+        val allowed = AtomicBoolean(true)
+        val deltas = mutableListOf<String>()
+
+        val result = runCatching {
+            harness.send(
+                onTextDelta = { delta ->
+                    deltas += delta
+                    allowed.set(false)
+                },
+                requestScope = NativeToolRequestScope(Any(), allowed = allowed::get),
+            )
+        }
+
+        assertTrue(result.exceptionOrNull() is NativeToolScopeRevokedException)
+        assertEquals(2, harness.requests.size)
+        assertEquals(listOf("hel"), deltas)
     }
 
     @Test

@@ -15,7 +15,9 @@ import ais.tee.data.engine.NativeActiveSkillChatTools
 import ais.tee.data.engine.McpHttpDiscovery
 import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.NativeBenchChatTools
+import ais.tee.data.engine.NativeDeepCodeLibraryTools
 import ais.tee.data.engine.NativeChatSendRequest
+import ais.tee.data.engine.NativeToolRequestScope
 import ais.tee.data.engine.NativeToolScopeRevokedException
 import ais.tee.data.engine.NetworkAvailability
 import ais.tee.data.engine.ProfileMerger
@@ -29,6 +31,7 @@ import ais.tee.data.model.appendToNativeChatDraft
 import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.hasKeyFor
 import ais.tee.data.preferences.AsyncProviderJobStore
+import ais.tee.data.preferences.BuiltInBenchPreferencesStore
 import ais.tee.data.preferences.NativeChatStore
 import ais.tee.data.preferences.NativeChatWriter
 import ais.tee.data.preferences.ProjectLibraryStore
@@ -62,6 +65,7 @@ import ais.tee.notifications.NATIVE_CHAT_QUEUED_SEND_TAG
 import ais.tee.notifications.NativeChatConversationShortcuts
 import ais.tee.notifications.NativeChatDirectReply
 import ais.tee.notifications.NativeChatNotificationPublisher
+import ais.tee.notifications.NativeChatNotificationVisibility
 import ais.tee.notifications.canNativeChatDirectReply
 import ais.tee.notifications.nativeChatConversationIdForShortcut
 import ais.tee.notifications.nativeChatReplyIdFromUserMessageId
@@ -140,6 +144,21 @@ private data class NativeChatSendPlan(
     /** Route snapshot at send time; a later picker change must not reroute this send. */
     val chatGptPlanClientId: String?,
 )
+
+internal fun deepCodeLibraryToolsEligible(
+    explicitProviderSend: Boolean,
+    targetProvider: AiProvider,
+    hasMcpSelection: Boolean,
+    isIncognito: Boolean,
+    currentTab: NavigationTab,
+    isAppVisible: Boolean,
+): Boolean =
+    !explicitProviderSend &&
+        targetProvider == AiProvider.DEEPSEEK &&
+        !hasMcpSelection &&
+        !isIncognito &&
+        currentTab == NavigationTab.COMPARE_HUB &&
+        isAppVisible
 
 internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
     state.selectedChatProvider == AiProvider.CHATGPT &&
@@ -374,6 +393,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
     private val pendingGatewayCatalogRefreshes = mutableSetOf<AiProvider>()
     private var chatGenerationJob: Job? = null
+    private var activeDeepCodeRequestScope: NativeToolRequestScope? = null
+    private var deepCodeScopeWatcher: Job? = null
     private var activeSkillAnswer: CompletableDeferred<ActiveSkillChatAnswer>? = null
     private val streamingTextBatcher = StreamingTextBatcher()
     private var streamingUiFlushJob: Job? = null
@@ -598,8 +619,45 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         applyPendingNativeChatShare()
     }
 
+    private fun clearDeepCodeRequestScope(scope: NativeToolRequestScope?) {
+        if (scope == null || activeDeepCodeRequestScope !== scope) return
+        activeDeepCodeRequestScope = null
+        deepCodeScopeWatcher?.cancel()
+        deepCodeScopeWatcher = null
+    }
+
+    internal fun revokeDeepCodeLibraryGeneration() {
+        val scope = activeDeepCodeRequestScope ?: return
+        scope.revoke()
+        if (_uiState.value.isChatGenerating) cancelChatGeneration()
+    }
+
+    private fun watchDeepCodeRequestScope(
+        scope: NativeToolRequestScope,
+        tools: NativeDeepCodeLibraryTools,
+        privacy: QuickPrivacyModeStore,
+    ) {
+        activeDeepCodeRequestScope?.revoke()
+        deepCodeScopeWatcher?.cancel()
+        activeDeepCodeRequestScope = scope
+        deepCodeScopeWatcher = viewModelScope.launch {
+            combine(
+                uiState,
+                privacy.revision,
+                NativeChatNotificationVisibility.revision,
+                BuiltInBenchPreferencesStore.revision,
+            ) { _, _, _, _ -> tools.isScopeActive() }
+                .flowOn(Dispatchers.IO)
+                .distinctUntilChanged()
+                .collect { valid -> if (!valid) revokeDeepCodeLibraryGeneration() }
+        }
+    }
+
     fun selectTab(tab: NavigationTab) {
-        if (tab != NavigationTab.COMPARE_HUB) revokeNativeMcpSession()
+        if (tab != NavigationTab.COMPARE_HUB) {
+            revokeNativeMcpSession()
+            revokeDeepCodeLibraryGeneration()
+        }
         _uiState.update { it.copy(currentTab = tab) }
     }
 
@@ -1192,7 +1250,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (!state.isNativeConversationStoreReady) return false
         if (state.projectLibrary.projects.none { it.id == projectId }) return false
-        if (state.nativeChat.activeConversation?.projectId != projectId) revokeNativeMcpSession()
+        if (state.nativeChat.activeConversation?.projectId != projectId) {
+            revokeNativeMcpSession()
+            revokeDeepCodeLibraryGeneration()
+        }
         updateActiveNativeConversation { conversation ->
             conversation.copy(projectId = projectId, updatedAtEpochMs = System.currentTimeMillis())
         }
@@ -2130,6 +2191,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelChatGeneration() {
+        activeDeepCodeRequestScope?.revoke()
         if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         if (!_uiState.value.isChatGenerating) return
         val now = System.currentTimeMillis()
@@ -2765,6 +2827,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         chatGenerationJob = viewModelScope.launch {
+            var deepCodeRequestScope: NativeToolRequestScope? = null
             try {
                 val citedDocument = claudeDocumentAsset?.let { asset ->
                     val loaded = loadProjectLibraryAssetWithMetadata(asset.id)
@@ -2796,15 +2859,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     projectId = activeProjectId,
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
+                val deepCodeTools = if (
+                    deepCodeLibraryToolsEligible(
+                        explicitProviderSend = explicitProviderSend,
+                        targetProvider = targetProvider,
+                        hasMcpSelection = mcpSelection != null,
+                        isIncognito = _uiState.value.isActiveConversationIncognito,
+                        currentTab = _uiState.value.currentTab,
+                        isAppVisible = NativeChatNotificationVisibility.isAppVisible(),
+                    )
+                ) {
+                    withContext(Dispatchers.IO) {
+                        NativeDeepCodeLibraryTools(
+                            context = getApplication(),
+                            projectId = activeProjectId,
+                            scopeActive = {
+                                generationId == activeChatGenerationId.get() &&
+                                    _uiState.value.currentTab == NavigationTab.COMPARE_HUB &&
+                                    NativeChatNotificationVisibility.isAppVisible() &&
+                                    !_uiState.value.isActiveConversationIncognito &&
+                                    _uiState.value.nativeChat.activeConversationId == conversationId &&
+                                    _uiState.value.nativeChat.activeConversation?.projectId == activeProjectId
+                            },
+                        )
+                    }
+                } else {
+                    null
+                }
                 // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (!explicitProviderSend && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                val skillTools = if (
+                    !explicitProviderSend &&
+                    targetProvider != AiProvider.ALL &&
+                    targetProvider != AiProvider.DEEPSEEK &&
+                    !_uiState.value.isActiveConversationIncognito
+                ) {
                     NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
                         askActiveSkillPrompt(conversationId, skill, stage)
                     })
                 } else {
                     null
                 }
-                val localDefinitions = if (explicitProviderSend) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val localDefinitions = when {
+                    explicitProviderSend -> emptyList()
+                    targetProvider == AiProvider.DEEPSEEK -> deepCodeTools?.definitions().orEmpty()
+                    else -> benchTools.definitions() + skillTools?.definitions().orEmpty()
+                }
                 currentCoroutineContext().ensureActive()
                 val preparedTarget = _uiState.value
                 if (generationId != activeChatGenerationId.get() ||
@@ -2877,9 +2976,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
                 if (mcpSelection != null && mcpDefinitions.isEmpty()) return@launch
                 val toolDefinitions = localDefinitions + mcpDefinitions
+                val deepSeekToolCalling = targetProvider == AiProvider.DEEPSEEK && localDefinitions.isNotEmpty()
                 val mcpRequestScope = mcpSelection?.let { selection ->
                     nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
                 }
+                deepCodeRequestScope = deepCodeTools?.takeIf { deepSeekToolCalling }?.let { tools ->
+                    val privacy = tools.privacy
+                    NativeToolRequestScope(privacy) { tools.isScopeActive() }.also { scope ->
+                        watchDeepCodeRequestScope(scope, tools, privacy)
+                    }
+                }
+                val toolRequestScope = mcpRequestScope ?: deepCodeRequestScope
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
                 _uiState.update { current ->
                     val conversation = current.nativeChat.activeConversation
@@ -2928,10 +3035,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         useOpenAiWebSearch = useOpenAiWebSearch,
                         claudeCitedDocument = citedDocument,
                         tools = toolDefinitions,
+                        enableDeepSeekToolCalling = deepSeekToolCalling,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
-                        openAiToolRequestScope = mcpRequestScope,
+                        toolRequestScope = toolRequestScope,
                         executeTool = { call ->
-                            if (mcpTools?.handles(call.name) == true) {
+                            if (deepCodeTools?.handles(call.name) == true) {
+                                deepCodeTools.executeWithReceipt(call)
+                            } else if (mcpTools?.handles(call.name) == true) {
                                 mcpTools.executeWithReceipt(targetProvider, call)
                             } else if (skillTools?.handles(call.name) == true) {
                                 skillTools.executeWithReceipt(call)
@@ -2991,10 +3101,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
             } catch (revoked: NativeToolScopeRevokedException) {
                 if (generationId == activeChatGenerationId.get()) {
-                    showSnackbar("MCP selection expired or was revoked. Select tools again; no automatic retry.")
+                    val message = when {
+                        mcpSelection != null ->
+                            "MCP selection expired or was revoked. Select tools again; no automatic retry."
+                        targetProvider == AiProvider.DEEPSEEK ->
+                            "DeepCode Library access was revoked. Return to the visible chat, check the project, Bench switch and Quick privacy, then resend."
+                        else -> "Tool scope expired or was revoked; no automatic retry."
+                    }
+                    showSnackbar(message)
                 }
                 throw revoked
             } finally {
+                clearDeepCodeRequestScope(deepCodeRequestScope)
                 if (mcpSelection != null) nativeMcpChatSession.finish(mcpSelection)
                 streamingTextBatcher.withExclusiveAccess {
                     if (generationId == activeChatGenerationId.get()) {
@@ -3306,6 +3424,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        activeDeepCodeRequestScope?.revoke()
+        clearDeepCodeRequestScope(activeDeepCodeRequestScope)
         if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         val latestState = streamingTextBatcher.withExclusiveAccess {
             val generationId = activeChatGenerationId.get()

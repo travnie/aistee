@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class NativeToolScopeRevokedException : CancellationException("Tool scope revoked")
 
@@ -28,12 +29,23 @@ class NativeToolRequestScope internal constructor(
     internal val preferDeferred: Boolean = true,
     private val allowed: () -> Boolean,
 ) {
-    internal fun isAllowed(): Boolean = allowed()
+    private val revoked = AtomicBoolean(false)
+
+    internal fun isAllowed(): Boolean = synchronized(gate) { isAllowedLocked() }
+
+    internal fun revoke() {
+        synchronized(gate) { revoked.set(true) }
+    }
 
     internal fun tryEnqueue(enqueue: () -> Unit): Boolean = synchronized(gate) {
-        if (!allowed()) return@synchronized false
+        if (!isAllowedLocked()) return@synchronized false
         enqueue()
         true
+    }
+
+    private fun isAllowedLocked(): Boolean {
+        if (revoked.get()) return false
+        return allowed().also { current -> if (!current) revoked.set(true) }
     }
 }
 
@@ -59,8 +71,8 @@ internal data class NativeChatSendRequest(
     val executeTool: (suspend (NativeToolCall) -> NativeToolExecution)? = null,
     /** Chat's ChatGPT plan binding; ChatGPT then runs only on that plan, never on the API key. */
     val chatGptPlanClientId: String? = null,
-    /** Non-null only for an explicitly scoped foreground OpenAI MCP send. */
-    val openAiToolRequestScope: NativeToolRequestScope? = null,
+    /** Non-null only for an explicitly scoped foreground OpenAI MCP or DeepSeek Library send. */
+    val toolRequestScope: NativeToolRequestScope? = null,
     /** Explicit single-send opt-in; never queued, compared, plan-funded, or combined with client tools. */
     val useOpenAiWebSearch: Boolean = false,
     val claudeCitedDocument: ClaudeCitedDocument? = null,
@@ -69,13 +81,13 @@ internal data class NativeChatSendRequest(
         require(claudeCitedDocument == null || (
             targetProvider == AiProvider.CLAUDE && providersToRun == listOf(AiProvider.CLAUDE) &&
                 apiKeys.claudeKey.isNotBlank() &&
-                tools.isEmpty() && openAiToolRequestScope == null && !allowSingleProviderSimulationFallback &&
+                tools.isEmpty() && toolRequestScope == null && !allowSingleProviderSimulationFallback &&
                 systemInstruction == null && profile == null && conversationHistory.isEmpty()
             )) { "Claude citations require a single direct document-only send" }
         require(!useOpenAiWebSearch || (
             targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
                 chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
-                !allowSingleProviderSimulationFallback && tools.isEmpty() && openAiToolRequestScope == null &&
+                !allowSingleProviderSimulationFallback && tools.isEmpty() && toolRequestScope == null &&
                 supportsOpenAiWebSearch(selectedModel)
             )) { "OpenAI Web Search requires a direct API-key send without client tools or fallback" }
     }
@@ -83,11 +95,13 @@ internal data class NativeChatSendRequest(
         require(deepSeekReasoningEffort == null || targetProvider == AiProvider.DEEPSEEK) {
             "DeepSeek reasoning effort applies only to a direct DeepSeek send"
         }
-        require(openAiToolRequestScope == null || (
-            targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
+        require(toolRequestScope == null || (
+            (targetProvider == AiProvider.CHATGPT && providersToRun == listOf(AiProvider.CHATGPT) &&
                 chatGptPlanClientId == null && apiKeys.openAiKey.isNotBlank() &&
-                !allowSingleProviderSimulationFallback && tools.isNotEmpty()
-            )) { "Scoped tools require a single direct OpenAI API-key send" }
+                !allowSingleProviderSimulationFallback && tools.isNotEmpty()) ||
+            (targetProvider == AiProvider.DEEPSEEK && providersToRun == listOf(AiProvider.DEEPSEEK) &&
+                enableDeepSeekToolCalling && tools.isNotEmpty())
+            )) { "Scoped tools require a single direct OpenAI or DeepSeek tool send" }
         require(tools.isEmpty() || executeTool != null) {
             "A tool executor is required when native tools are offered"
         }
@@ -181,11 +195,11 @@ internal suspend fun executeNativeChatSend(
         val providerReceipts = mutableListOf<NativeToolReceipt>()
         val providerToolExecutor = request.executeTool?.let { execute ->
             suspend { call: NativeToolCall ->
-                if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
+                if (request.toolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 val execution = execute(call)
                 providerReceipts += execution.receipt
                 onToolReceipt(provider, model, execution.receipt)
-                if (request.openAiToolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
+                if (request.toolRequestScope?.isAllowed() == false) throw NativeToolScopeRevokedException()
                 execution.result
             }
         }
@@ -205,7 +219,7 @@ internal suspend fun executeNativeChatSend(
             tools = providerTools,
             executeTool = providerToolExecutor,
             chatGptPlan = planAuth,
-            openAiToolRequestScope = request.openAiToolRequestScope,
+            toolRequestScope = request.toolRequestScope,
             useOpenAiWebSearch = request.useOpenAiWebSearch,
             claudeCitedDocument = request.claudeCitedDocument,
         )
@@ -213,8 +227,13 @@ internal suspend fun executeNativeChatSend(
             provider = provider,
             model = response.modelName?.takeIf { it.isNotBlank() } ?: model,
             message = response,
-            toolReceipts = if (request.openAiToolRequestScope != null && !response.isError)
-                providerReceipts.map { it.confirmMcpDelivery() } else providerReceipts.toList(),
+            toolReceipts = if (
+                provider == AiProvider.CHATGPT && request.toolRequestScope != null && !response.isError
+            ) {
+                providerReceipts.map { it.confirmMcpDelivery() }
+            } else {
+                providerReceipts.toList()
+            },
         ).also(onResponse)
     }
 

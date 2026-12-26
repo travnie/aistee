@@ -70,7 +70,7 @@ See [implemented features](docs/implemented.md) for the delivered inventory and 
 | Google AI Studio | Browser tab preview | Google account in browser, first sign-in unverified | Via AI Studio | Browser-owned | Web chat picker → AI Studio. Encrypted Draft Vault, saved prompts and Studio instruction copy |
 | Google Antigravity | Browser tab preview | Google account in browser; remote session unverified | Provider-owned | Browser-owned | [Remote Control dashboard](https://antigravity.google.com/) ([docs](https://antigravity.google/docs/remote-control/)); local Draft Vault, Prompt Vault and Studio instruction copy |
 | DeepSeek Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
-| DeepSeek API | Direct provider | API key | N/A | Native request state | `deepseek-flash` / `deepseek-v4-pro`; per-chat thinking effort and cache-hit usage |
+| DeepSeek API | Direct provider | API key | N/A | Native request state | `deepseek-flash` / `deepseek-v4-pro`; per-chat thinking effort, cache-hit usage and default-off selected-project read-only Library tools |
 | Kimi Web | Full | Provider WebView | Yes | Generating + unread | Persistent session |
 | Mistral Vibe Web | Full | Provider WebView | Yes | Generating + unread | Provider-scoped activity tracking |
 | Qwen Web | Partial | Provider sign-in surface; embedded flow unverified | Documented; embedded unverified | Not yet | Needs device verification |
