@@ -26,8 +26,8 @@ internal data class ProviderHealthRecord(
 internal data class ProviderHealthSignals(
     val activityTrackingConfigured: Boolean,
     val fileChooserRequests: Int,
-    /** Null until the page probe has run on a provider page. */
-    val detectedFileInputs: Int?,
+    /** Null while the page probe has not returned. */
+    val probe: ProviderDiagnosticsProbeResult?,
 )
 
 internal data class ProviderHealthItem(
@@ -78,8 +78,13 @@ private fun automatedSignal(
             "Embedded view; no sign-in redirect policy"
         }
     ProviderHealthCheck.UPLOAD -> {
-        val inputs = signals.detectedFileInputs?.let { "File inputs detected: $it" } ?: "Page not probed"
-        "$inputs; ${signals.fileChooserRequests} picker requests this session"
+        val page = when (val probe = signals.probe) {
+            null -> "Page probe running"
+            ProviderDiagnosticsProbeResult.OffProvider -> "Not on a provider page"
+            ProviderDiagnosticsProbeResult.Failed -> "Page probe failed"
+            is ProviderDiagnosticsProbeResult.Ready -> "File inputs detected: ${probe.capabilities.fileInputs}"
+        }
+        "$page; ${signals.fileChooserRequests} picker requests this session"
     }
     ProviderHealthCheck.ACTIVITY -> "Generation selectors configured"
 }
@@ -90,32 +95,38 @@ private const val WORKS = "works"
 private const val PROBLEM = "problem"
 
 /**
- * Manual check results: provider id, check id, outcome, time and WebView version only.
- * Device-specific, so kept outside the backed-up Web chat preferences.
+ * Manual check results: provider id, check id, site mode, outcome, time and WebView version only.
+ * Mobile and desktop sites differ, so each keeps its own results. Device-specific, so kept outside the backed-up Web chat preferences.
  */
 internal class ProviderHealthStore(context: Context) {
     private val preferences =
         context.applicationContext.getSharedPreferences(HEALTH_PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun load(service: WebAiService): Map<ProviderHealthCheck, ProviderHealthRecord> =
+    fun load(service: WebAiService, desktopSite: Boolean): Map<ProviderHealthCheck, ProviderHealthRecord> =
         ProviderHealthCheck.entries.mapNotNull { check ->
-            val stored = runCatching { preferences.getString(key(service, check), null) }.getOrNull()
+            val stored = runCatching { preferences.getString(key(service, check, desktopSite), null) }.getOrNull()
             parseProviderHealthRecord(stored)?.let { check to it }
         }.toMap()
 
-    fun record(service: WebAiService, check: ProviderHealthCheck, record: ProviderHealthRecord) {
+    fun record(
+        service: WebAiService,
+        check: ProviderHealthCheck,
+        desktopSite: Boolean,
+        record: ProviderHealthRecord,
+    ) {
         val outcome = if (record.works) WORKS else PROBLEM
         val webView = record.webViewPackage.take(MAX_WEBVIEW_PACKAGE_CHARS)
         preferences.edit()
-            .putString(key(service, check), "$outcome|${record.checkedAtEpochMs}|$webView")
+            .putString(key(service, check, desktopSite), "$outcome|${record.checkedAtEpochMs}|$webView")
             .apply()
     }
 
-    fun clear(service: WebAiService, check: ProviderHealthCheck) {
-        preferences.edit().remove(key(service, check)).apply()
+    fun clear(service: WebAiService, check: ProviderHealthCheck, desktopSite: Boolean) {
+        preferences.edit().remove(key(service, check, desktopSite)).apply()
     }
 
-    private fun key(service: WebAiService, check: ProviderHealthCheck) = "${service.id}/${check.id}"
+    private fun key(service: WebAiService, check: ProviderHealthCheck, desktopSite: Boolean) =
+        "${service.id}/${check.id}/${if (desktopSite) "desktop" else "mobile"}"
 }
 
 internal fun parseProviderHealthRecord(stored: String?): ProviderHealthRecord? {

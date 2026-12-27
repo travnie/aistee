@@ -19,7 +19,7 @@ class ProviderHealthTest {
     private val signals = ProviderHealthSignals(
         activityTrackingConfigured = true,
         fileChooserRequests = 1,
-        detectedFileInputs = 2,
+        probe = null,
     )
 
     private fun items(
@@ -63,6 +63,16 @@ class ProviderHealthTest {
     }
 
     @Test
+    fun failedProbeIsNotReportedAsPending() {
+        fun upload(probe: ProviderDiagnosticsProbeResult?) =
+            items(current = signals.copy(probe = probe)).getValue(ProviderHealthCheck.UPLOAD).automated
+
+        assertTrue(upload(null).startsWith("Page probe running"))
+        assertTrue(upload(ProviderDiagnosticsProbeResult.Failed).startsWith("Page probe failed"))
+        assertTrue(upload(ProviderDiagnosticsProbeResult.OffProvider).startsWith("Not on a provider page"))
+    }
+
+    @Test
     fun corruptStoredValuesAreIgnored() {
         listOf(
             null,
@@ -82,15 +92,19 @@ class ProviderHealthTest {
         val store = ProviderHealthStore(context)
         val record = ProviderHealthRecord(true, 42, webView)
 
-        store.record(WebAiService.CLAUDE, ProviderHealthCheck.UPLOAD, record)
-        assertEquals(mapOf(ProviderHealthCheck.UPLOAD to record), ProviderHealthStore(context).load(WebAiService.CLAUDE))
-        assertTrue(store.load(WebAiService.CHATGPT).isEmpty())
+        store.record(WebAiService.CLAUDE, ProviderHealthCheck.UPLOAD, false, record)
+        assertEquals(
+            mapOf(ProviderHealthCheck.UPLOAD to record),
+            ProviderHealthStore(context).load(WebAiService.CLAUDE, false),
+        )
+        assertTrue(store.load(WebAiService.CLAUDE, true).isEmpty())
+        assertTrue(store.load(WebAiService.CHATGPT, false).isEmpty())
 
         context.getSharedPreferences("provider_health", Context.MODE_PRIVATE)
-            .edit().putInt("claude/sign-in", 7).apply()
-        assertEquals(setOf(ProviderHealthCheck.UPLOAD), store.load(WebAiService.CLAUDE).keys)
+            .edit().putInt("claude/sign-in/mobile", 7).apply()
+        assertEquals(setOf(ProviderHealthCheck.UPLOAD), store.load(WebAiService.CLAUDE, false).keys)
 
-        store.clear(WebAiService.CLAUDE, ProviderHealthCheck.UPLOAD)
-        assertTrue(store.load(WebAiService.CLAUDE).isEmpty())
+        store.clear(WebAiService.CLAUDE, ProviderHealthCheck.UPLOAD, false)
+        assertTrue(store.load(WebAiService.CLAUDE, false).isEmpty())
     }
 }

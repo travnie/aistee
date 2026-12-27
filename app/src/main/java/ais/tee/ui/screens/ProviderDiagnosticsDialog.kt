@@ -86,7 +86,9 @@ internal fun ProviderDiagnosticsDialog(
     )
     val context = LocalContext.current
     val healthStore = remember(context) { ProviderHealthStore(context) }
-    var healthRecords by remember(service) { mutableStateOf(healthStore.load(service)) }
+    var healthRecords by remember(service, isDesktopMode) {
+        mutableStateOf(healthStore.load(service, isDesktopMode))
+    }
     val healthItems = providerHealthItems(
         service = service,
         records = healthRecords,
@@ -94,7 +96,7 @@ internal fun ProviderDiagnosticsDialog(
         signals = ProviderHealthSignals(
             activityTrackingConfigured = activityTrackingSupported,
             fileChooserRequests = fileChooserRequests,
-            detectedFileInputs = (probeResult as? ProviderDiagnosticsProbeResult.Ready)?.capabilities?.fileInputs,
+            probe = probeResult,
         ),
     )
     val safeReport = snapshot.safeReport() + "\n" + providerHealthReport(healthItems)
@@ -126,8 +128,9 @@ internal fun ProviderDiagnosticsDialog(
                 HorizontalDivider()
                 Text("Health checklist", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Detection is not verification. Record a result only after trying it yourself; " +
-                        "a WebView update resets it. If something fails, use the provider in your browser.",
+                    "Detection is not verification. Record a result only after trying it yourself. " +
+                        "Results apply to the ${if (isDesktopMode) "desktop" else "mobile"} site and a " +
+                        "WebView update resets them. If something fails, use the provider in your browser.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -138,13 +141,14 @@ internal fun ProviderDiagnosticsDialog(
                             healthStore.record(
                                 service,
                                 item.check,
+                                isDesktopMode,
                                 ProviderHealthRecord(works, System.currentTimeMillis(), webViewPackage),
                             )
-                            healthRecords = healthStore.load(service)
+                            healthRecords = healthStore.load(service, isDesktopMode)
                         },
                         onClear = {
-                            healthStore.clear(service, item.check)
-                            healthRecords = healthStore.load(service)
+                            healthStore.clear(service, item.check, isDesktopMode)
+                            healthRecords = healthStore.load(service, isDesktopMode)
                         },
                     )
                 }

@@ -64,7 +64,7 @@ class ProviderDiagnosticsDialogTest {
 
         compose.onNodeWithText("Supported.", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/provider_health_checklist.png")
-        val stored = ProviderHealthStore(compose.activity).load(WebAiService.CHATGPT)
+        val stored = ProviderHealthStore(compose.activity).load(WebAiService.CHATGPT, desktopSite = false)
         assertEquals(true, stored[ProviderHealthCheck.SIGN_IN]?.works)
     }
 }
