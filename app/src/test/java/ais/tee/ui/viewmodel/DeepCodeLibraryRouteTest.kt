@@ -58,4 +58,12 @@ class DeepCodeLibraryRouteTest {
         currentTab = currentTab,
         isAppVisible = isAppVisible,
     )
+
+    @Test
+    fun onlyAnOfferedLibraryCanRevokePreparation() {
+        assertFalse(deepCodePreparationRevoked(libraryOffered = false, toolsBuilt = false, revisionsCurrent = false))
+        assertTrue(deepCodePreparationRevoked(libraryOffered = true, toolsBuilt = false, revisionsCurrent = true))
+        assertTrue(deepCodePreparationRevoked(libraryOffered = true, toolsBuilt = true, revisionsCurrent = false))
+        assertFalse(deepCodePreparationRevoked(libraryOffered = true, toolsBuilt = true, revisionsCurrent = true))
+    }
 }

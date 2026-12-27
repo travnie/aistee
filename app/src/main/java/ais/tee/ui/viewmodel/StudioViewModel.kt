@@ -27,6 +27,7 @@ import ais.tee.data.engine.buildOpenAiToolDefinitions
 import ais.tee.data.engine.confirmMcpDelivery
 import ais.tee.data.engine.executeNativeChatSend
 import ais.tee.data.model.*
+import ais.tee.data.model.BuiltInBenchTool
 import ais.tee.data.model.appendToNativeChatDraft
 import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.hasKeyFor
@@ -191,6 +192,13 @@ internal fun deepCodeLibraryToolsEligible(
         !isIncognito &&
         currentTab == NavigationTab.COMPARE_HUB &&
         isAppVisible
+
+/** Only a send that was offered the Library has access to lose; others proceed without tools. */
+internal fun deepCodePreparationRevoked(
+    libraryOffered: Boolean,
+    toolsBuilt: Boolean,
+    revisionsCurrent: Boolean,
+): Boolean = libraryOffered && (!toolsBuilt || !revisionsCurrent)
 
 internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
     state.selectedChatProvider == AiProvider.CHATGPT &&
@@ -2888,6 +2896,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         chatGenerationJob = viewModelScope.launch {
             var deepCodeRequestScope: NativeToolRequestScope? = null
             try {
+                val deepCodeLibraryOffered = deepCodeSendEligibleAtStart && withContext(Dispatchers.IO) {
+                    BuiltInBenchTool.DEEPCODE_LIBRARY in
+                        BuiltInBenchPreferencesStore(getApplication()).loadEnabledTools() &&
+                        !QuickPrivacyModeStore.get(getApplication()).enabled.value
+                }
                 val citedDocument = claudeDocumentAsset?.let { asset ->
                     val loaded = loadProjectLibraryAssetWithMetadata(asset.id)
                     val document = loaded?.takeIf { it.metadata == asset }?.let {
@@ -2919,7 +2932,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
                 val deepCodeTools = if (
-                    deepCodeSendEligibleAtStart &&
+                    deepCodeLibraryOffered &&
                     deepCodeLibraryToolsEligible(
                         explicitProviderSend = explicitProviderSend,
                         targetProvider = targetProvider,
@@ -2965,9 +2978,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     targetProvider == AiProvider.DEEPSEEK -> deepCodeTools?.definitions().orEmpty()
                     else -> benchTools.definitions() + skillTools?.definitions().orEmpty()
                 }
-                if (deepCodeSendEligibleAtStart &&
-                    (deepCodeTools == null ||
-                        !initialDeepCodeRevisions.isCurrent(captureDeepCodeSendRevisions()))
+                if (deepCodePreparationRevoked(
+                        libraryOffered = deepCodeLibraryOffered,
+                        toolsBuilt = deepCodeTools != null,
+                        revisionsCurrent = initialDeepCodeRevisions.isCurrent(captureDeepCodeSendRevisions()),
+                    )
                 ) {
                     throw NativeToolScopeRevokedException()
                 }
