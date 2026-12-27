@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -26,8 +28,16 @@ import ais.tee.ui.theme.AccentCyan
 import ais.tee.web.ProviderDiagnosticLog
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderDiagnosticsSnapshot
+import ais.tee.web.ProviderHealthItem
+import ais.tee.web.ProviderHealthRecord
+import ais.tee.web.ProviderHealthSignals
+import ais.tee.web.ProviderHealthStore
 import ais.tee.web.providerDiagnosticsProbeSummary
+import ais.tee.web.providerHealthItems
+import ais.tee.web.providerHealthReport
 import ais.tee.web.readProviderWebViewCapabilities
+import java.text.DateFormat
+import java.util.Date
 
 private const val DIAGNOSTIC_NONE_YET = "None yet"
 
@@ -74,7 +84,20 @@ internal fun ProviderDiagnosticsDialog(
         fileChooserOutcome = fileChooserOutcome ?: "none",
         domProbeSummary = probeSummary
     )
-    val safeReport = snapshot.safeReport()
+    val context = LocalContext.current
+    val healthStore = remember(context) { ProviderHealthStore(context) }
+    var healthRecords by remember(service) { mutableStateOf(healthStore.load(service)) }
+    val healthItems = providerHealthItems(
+        service = service,
+        records = healthRecords,
+        webViewPackage = webViewPackage,
+        signals = ProviderHealthSignals(
+            activityTrackingConfigured = activityTrackingSupported,
+            fileChooserRequests = fileChooserRequests,
+            detectedFileInputs = (probeResult as? ProviderDiagnosticsProbeResult.Ready)?.capabilities?.fileInputs,
+        ),
+    )
+    val safeReport = snapshot.safeReport() + "\n" + providerHealthReport(healthItems)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -100,6 +123,31 @@ internal fun ProviderDiagnosticsDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                HorizontalDivider()
+                Text("Health checklist", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Detection is not verification. Record a result only after trying it yourself; " +
+                        "a WebView update resets it. If something fails, use the provider in your browser.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                healthItems.forEach { item ->
+                    ProviderHealthRow(
+                        item = item,
+                        onRecord = { works ->
+                            healthStore.record(
+                                service,
+                                item.check,
+                                ProviderHealthRecord(works, System.currentTimeMillis(), webViewPackage),
+                            )
+                            healthRecords = healthStore.load(service)
+                        },
+                        onClear = {
+                            healthStore.clear(service, item.check)
+                            healthRecords = healthStore.load(service)
+                        },
+                    )
+                }
                 HorizontalDivider()
                 DiagnosticsLine("Provider", service.shortName)
                 DiagnosticsLine("Host", host)
@@ -197,6 +245,40 @@ internal fun ProviderDiagnosticsDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ProviderHealthRow(
+    item: ProviderHealthItem,
+    onRecord: (Boolean) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DiagnosticsLine(item.check.label, "${item.status.label}. ${item.automated}.")
+        item.record?.let { record ->
+            val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(record.checkedAtEpochMs))
+            val outcome = if (record.works) "works" else "problem"
+            Text(
+                if (item.outdated) "Outdated: $outcome on $date with another WebView version."
+                else "You recorded: $outcome on $date.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (item.manualAllowed) {
+            Row {
+                TextButton(
+                    onClick = { onRecord(true) },
+                    modifier = Modifier.testTag("health_works_${item.check.id}")
+                ) { Text("Works") }
+                TextButton(
+                    onClick = { onRecord(false) },
+                    modifier = Modifier.testTag("health_problem_${item.check.id}")
+                ) { Text("Problem") }
+                if (item.record != null) TextButton(onClick = onClear) { Text("Reset") }
+            }
+        }
+    }
 }
 
 @Composable
