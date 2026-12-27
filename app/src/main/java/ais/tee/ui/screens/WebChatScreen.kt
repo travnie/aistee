@@ -107,6 +107,7 @@ import ais.tee.web.providerUrlMatches
 import ais.tee.web.providerGenerationTrackingSupported
 import ais.tee.web.sanitizeProviderAcceptTypes
 import ais.tee.web.setProviderGenerationTrackerSelected
+import ais.tee.web.stopProviderGenerationTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -492,10 +493,12 @@ internal fun WebChatScreen(
             installProviderGenerationTracker(webView, service, isSelected)
             setProviderGenerationTrackerSelected(webView, service, isSelected)
         }
-        // An untracked provider has unknown state: drop its badges and inactivity proof.
+        // An untracked provider has unknown state: stop watching the page, cancel delayed probes
+        // and drop its badges.
         disabled.forEach { service ->
+            invalidateRendererWaiveEligibility(service)
+            webViewMap[service]?.let { stopProviderGenerationTracker(it, service) }
             activityStatuses.remove(service)
-            rendererInactivityConfirmed[service] = false
         }
     }
 
@@ -772,7 +775,9 @@ internal fun WebChatScreen(
                     }
                 }
             }
-            validatedObservations.forEach { (observedService, freshObservation) ->
+            // Tracking may have been turned off while these probes were in flight.
+            val trackedObservations = validatedObservations.filterKeys { tracksActivity(it) }
+            trackedObservations.forEach { (observedService, freshObservation) ->
                 val previous = activityStatuses[observedService] ?: WebChatActivityStatus.IDLE
                 activityStatuses[observedService] = webChatActivityStatusAfterFreshLruProbe(
                     previous = previous,
@@ -784,8 +789,8 @@ internal fun WebChatScreen(
             finishActivateService(
                 service,
                 protectedWebServicesForLru(
-                    knownGenerating = knownGenerating,
-                    freshObservations = validatedObservations,
+                    knownGenerating = knownGenerating.filterTo(mutableSetOf()) { tracksActivity(it) },
+                    freshObservations = trackedObservations,
                     invalidatedServices = invalidatedServices
                 )
             )
