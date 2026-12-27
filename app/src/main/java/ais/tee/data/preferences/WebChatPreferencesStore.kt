@@ -94,6 +94,16 @@ internal class WebChatPreferencesStore(context: Context) {
             .apply()
     }
 
+    /** Providers whose generating/unread tracking the user turned off. On by default. */
+    fun loadDisabledActivityTrackingServices(): Set<WebAiService> =
+        resolveWebServices(preferences.getStringSet(DISABLED_ACTIVITY_TRACKING_KEY, emptySet()).orEmpty())
+
+    fun saveDisabledActivityTrackingServices(disabled: Set<WebAiService>) {
+        preferences.edit()
+            .putStringSet(DISABLED_ACTIVITY_TRACKING_KEY, disabled.mapTo(linkedSetOf()) { it.id })
+            .apply()
+    }
+
     fun loadComfortableWidth(service: WebAiService): Boolean =
         preferences.getBoolean(COMFORTABLE_WIDTH_PREFIX + service.id, false)
 
@@ -131,6 +141,7 @@ internal class WebChatPreferencesStore(context: Context) {
     fun exportSettingsArchive(): String {
         val layout = loadProviderLayout()
         val disabledTurnNavigation = loadDisabledTurnNavigationServices()
+        val disabledActivityTracking = loadDisabledActivityTrackingServices()
         return Json.encodeToString(
             WebChatSettingsArchive(
                 version = 1,
@@ -145,6 +156,7 @@ internal class WebChatPreferencesStore(context: Context) {
                         trackerBlocking = loadTrackerBlocking(service),
                         textZoom = loadTextZoom(service),
                         turnNavigationDisabled = service in disabledTurnNavigation,
+                        activityTrackingDisabled = service in disabledActivityTracking,
                     )
                 },
             )
@@ -168,6 +180,7 @@ internal class WebChatPreferencesStore(context: Context) {
             editor.putString(PREFERRED_IDENTITY_METHOD_KEY, archive.preferredIdentityMethod)
         }
         val disabledTurnNavigation = mutableSetOf<String>()
+        val disabledActivityTracking = mutableSetOf<String>()
         // True snapshot replace: clear every per-provider key first so providers missing
         // from the archive do not keep stale values.
         WebAiService.entries.forEach { service ->
@@ -185,8 +198,10 @@ internal class WebChatPreferencesStore(context: Context) {
                 editor.putString(TEXT_ZOOM_PREFIX + id, provider.textZoom.toString())
             }
             if (provider.turnNavigationDisabled) disabledTurnNavigation.add(id)
+            if (provider.activityTrackingDisabled) disabledActivityTracking.add(id)
         }
         editor.putStringSet(DISABLED_TURN_NAVIGATION_KEY, disabledTurnNavigation)
+        editor.putStringSet(DISABLED_ACTIVITY_TRACKING_KEY, disabledActivityTracking)
         editor.apply()
         return WebChatSettingsImportResult.Imported(providers = archive.providers.size)
     }
@@ -215,6 +230,7 @@ internal class WebChatPreferencesStore(context: Context) {
         const val PROVIDER_ORDER_KEY = "provider_order"
         const val PREFERRED_IDENTITY_METHOD_KEY = "preferred_identity_method"
         const val DISABLED_TURN_NAVIGATION_KEY = "disabled_turn_navigation_services"
+        const val DISABLED_ACTIVITY_TRACKING_KEY = "disabled_activity_tracking_services"
         const val COMFORTABLE_WIDTH_PREFIX = "comfortable_width_"
         const val TRACKER_BLOCKING_PREFIX = "tracker_blocking_"
         const val TEXT_ZOOM_PREFIX = "text_zoom_"

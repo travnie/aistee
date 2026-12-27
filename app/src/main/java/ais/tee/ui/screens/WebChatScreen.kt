@@ -107,6 +107,7 @@ import ais.tee.web.providerUrlMatches
 import ais.tee.web.providerGenerationTrackingSupported
 import ais.tee.web.sanitizeProviderAcceptTypes
 import ais.tee.web.setProviderGenerationTrackerSelected
+import ais.tee.web.stopProviderGenerationTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -265,6 +266,12 @@ internal fun WebChatScreen(
     }
     val recentWebServices = remember(selectedService) { webPreferences.loadRecentWebServices() }
     var webSettingsRevision by remember { mutableIntStateOf(0) }
+    // One stable holder: long-lived WebView callbacks must see later changes.
+    val disabledActivityTracking = remember {
+        mutableStateOf(webPreferences.loadDisabledActivityTrackingServices())
+    }
+    fun tracksActivity(service: WebAiService): Boolean =
+        providerGenerationTrackingSupported(service) && service !in disabledActivityTracking.value
     var preferredIdentityMethod by remember(webSettingsRevision) {
         mutableStateOf(webPreferences.loadPreferredIdentityMethod())
     }
@@ -476,10 +483,33 @@ internal fun WebChatScreen(
         return requestId
     }
 
+    fun applyActivityTracking(disabled: Set<WebAiService>) {
+        val reenabled = disabledActivityTracking.value - disabled
+        disabledActivityTracking.value = disabled
+        // A loaded page needs its observer back, with the real selection, before the next poll.
+        reenabled.forEach { service ->
+            val webView = webViewMap[service] ?: return@forEach
+            val isSelected = service == currentSelectedService
+            installProviderGenerationTracker(webView, service, isSelected)
+            setProviderGenerationTrackerSelected(webView, service, isSelected)
+        }
+        // An untracked provider has unknown state: stop watching the page, cancel delayed probes
+        // and drop its badges.
+        disabled.forEach { service ->
+            invalidateRendererWaiveEligibility(service)
+            webViewMap[service]?.let { stopProviderGenerationTracker(it, service) }
+            activityStatuses.remove(service)
+        }
+    }
+
+    LaunchedEffect(webSettingsRevision) {
+        applyActivityTracking(webPreferences.loadDisabledActivityTrackingServices())
+    }
+
     fun protectRendererUntilFreshInactivity(service: WebAiService) {
         val requestId = invalidateRendererWaiveEligibility(service)
         val webView = webViewMap[service] ?: return
-        if (!providerGenerationTrackingSupported(service)) return
+        if (!tracksActivity(service)) return
         val expectedRevision = documentRevisions[service] ?: 0
         val expectedUrl = webView.url
         drawerScope.launch {
@@ -589,7 +619,7 @@ internal fun WebChatScreen(
             webView.progress >= 100
         if (!shouldApplyPendingDesktopMode(
                 observation = observation,
-                trackingSupported = providerGenerationTrackingSupported(service),
+                trackingSupported = tracksActivity(service),
                 isStableOffProviderPage = isStableOffProviderPage
             )
         ) return
@@ -600,6 +630,7 @@ internal fun WebChatScreen(
     }
 
     fun probeServiceActivity(service: WebAiService) {
+        if (!tracksActivity(service)) return
         val webView = webViewMap[service] ?: return
         val ticket = activityPollGate.begin(webView) ?: return
         drawerScope.launch {
@@ -637,7 +668,7 @@ internal fun WebChatScreen(
                 isSameWebView = mappedWebView === webView,
                 hasCurrentWebView = mappedWebView != null
             )
-            if (!shouldApply) return@probeProviderGenerationActivityWithToken
+            if (!shouldApply || !tracksActivity(service)) return@probeProviderGenerationActivityWithToken
             rendererInactivityConfirmed[service] = rendererInactivityConfirmedAfterObservation(
                 wasConfirmed = rendererInactivityConfirmed[service] == true,
                 observation = observation
@@ -696,7 +727,7 @@ internal fun WebChatScreen(
     fun generationProbeTargets(services: List<WebAiService>): List<WebGenerationProbeTarget> =
         services.mapNotNull { candidate ->
             val webView = webViewMap[candidate] ?: return@mapNotNull null
-            if (!providerGenerationTrackingSupported(candidate)) return@mapNotNull null
+            if (!tracksActivity(candidate)) return@mapNotNull null
             WebGenerationProbeTarget(
                 service = candidate,
                 webView = webView,
@@ -744,7 +775,9 @@ internal fun WebChatScreen(
                     }
                 }
             }
-            validatedObservations.forEach { (observedService, freshObservation) ->
+            // Tracking may have been turned off while these probes were in flight.
+            val trackedObservations = validatedObservations.filterKeys { tracksActivity(it) }
+            trackedObservations.forEach { (observedService, freshObservation) ->
                 val previous = activityStatuses[observedService] ?: WebChatActivityStatus.IDLE
                 activityStatuses[observedService] = webChatActivityStatusAfterFreshLruProbe(
                     previous = previous,
@@ -756,8 +789,8 @@ internal fun WebChatScreen(
             finishActivateService(
                 service,
                 protectedWebServicesForLru(
-                    knownGenerating = knownGenerating,
-                    freshObservations = validatedObservations,
+                    knownGenerating = knownGenerating.filterTo(mutableSetOf()) { tracksActivity(it) },
+                    freshObservations = trackedObservations,
                     invalidatedServices = invalidatedServices
                 )
             )
@@ -861,7 +894,7 @@ internal fun WebChatScreen(
         while (true) {
             liveServices.forEach { service ->
                 if (shouldProbeWebChatActivity(
-                        trackingSupported = providerGenerationTrackingSupported(service),
+                        trackingSupported = tracksActivity(service),
                         isSelected = service == selectedService,
                         pollTick = pollTick
                     )
@@ -1345,6 +1378,7 @@ internal fun WebChatScreen(
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
                             isDesktopMode = isDesktopMode,
+                            activityTracked = tracksActivity(selectedService),
                             isLoading = isLoading,
                             loadingProgress = loadingProgress,
                             persistentPanelExpanded = providerPanelExpanded.takeIf { persistentProviderNavigation },
@@ -1480,6 +1514,7 @@ internal fun WebChatScreen(
                                 isRendererInactivityConfirmed = {
                                     rendererInactivityConfirmed[service] == true
                                 },
+                                isActivityTracked = { tracksActivity(service) },
                                 onDocumentStarted = {
                                     if (findSession?.webView === webViewMap[service]) closeFindInPage()
                                     invalidateRendererWaiveEligibility(service)
@@ -1644,7 +1679,7 @@ internal fun WebChatScreen(
                                 WebView.RENDERER_PRIORITY_IMPORTANT,
                                 rendererPriorityWaivedWhenNotVisible(
                                     isSelected = isCurrentService,
-                                    trackingSupported = providerGenerationTrackingSupported(service),
+                                    trackingSupported = tracksActivity(service),
                                     inactivityConfirmed = isRendererInactivityConfirmed
                                 )
                             )
@@ -1884,6 +1919,14 @@ internal fun WebChatScreen(
             webViewPackage = webViewPackage,
             isDesktopMode = isDesktopMode,
             activityTrackingSupported = providerGenerationTrackingSupported(selectedService),
+            activityTrackingEnabled = selectedService !in disabledActivityTracking.value,
+            onToggleActivityTracking = { enabled ->
+                val disabled = disabledActivityTracking.value.let {
+                    if (enabled) it - selectedService else it + selectedService
+                }
+                webPreferences.saveDisabledActivityTrackingServices(disabled)
+                applyActivityTracking(disabled)
+            },
             activityStatus = activityStatuses[selectedService] ?: WebChatActivityStatus.IDLE,
             fileChooserRequests = fileChooserRequestCounts[selectedService] ?: 0,
             fileChooserMode = fileChooserModes[selectedService],
@@ -2150,6 +2193,7 @@ private fun WebChatToolbar(
     canGoBack: Boolean,
     canGoForward: Boolean,
     isDesktopMode: Boolean,
+    activityTracked: Boolean,
     isLoading: Boolean,
     loadingProgress: Int,
     persistentPanelExpanded: Boolean?,
@@ -2539,11 +2583,11 @@ private fun WebChatToolbar(
                             },
                             onClick = {
                                 menuExpanded = false
-                                if (providerGenerationTrackingSupported(selectedService)) {
+                                if (activityTracked) {
                                     onToggleDesktopMode()
                                 } else {
                                     onShowSnackbar(
-                                        "Display mode switching is disabled until ${selectedService.shortName} activity tracking is verified."
+                                        "Display mode switching is disabled until ${selectedService.shortName} activity tracking is on and verified."
                                     )
                                 }
                             }
@@ -3076,6 +3120,7 @@ private fun createConfiguredWebView(
     trackerBlocking: WebTrackerBlocking,
     isServiceSelected: () -> Boolean,
     isRendererInactivityConfirmed: () -> Boolean,
+    isActivityTracked: () -> Boolean,
     onDocumentStarted: () -> Unit,
     onUrlChanged: (String) -> Unit,
     onTitleChanged: (String) -> Unit,
@@ -3101,7 +3146,7 @@ private fun createConfiguredWebView(
             WebView.RENDERER_PRIORITY_IMPORTANT,
             rendererPriorityWaivedWhenNotVisible(
                 isSelected = isServiceSelected(),
-                trackingSupported = providerGenerationTrackingSupported(service),
+                trackingSupported = isActivityTracked(),
                 inactivityConfirmed = isRendererInactivityConfirmed()
             )
         )
@@ -3224,11 +3269,13 @@ private fun createConfiguredWebView(
                             )
                         }
                         installStudioPromptTargetTracker(webView, service, pageUrl)
-                        installProviderGenerationTracker(
-                            webView,
-                            service,
-                            isSelected = isServiceSelected()
-                        )
+                        if (isActivityTracked()) {
+                            installProviderGenerationTracker(
+                                webView,
+                                service,
+                                isSelected = isServiceSelected()
+                            )
+                        }
                     }
                 }
                 onNavStateChanged(view?.canGoBack() ?: false, view?.canGoForward() ?: false)

@@ -8,8 +8,8 @@ internal const val MAX_SETTINGS_ARCHIVE_CHARS = 64 * 1024
 
 /**
  * Versioned portable snapshot of Aistee-owned Web chat metadata: provider layout,
- * per-provider reading controls, tracker blocking, turn-navigation opt-out and the
- * preferred identity method. Provider IDs and UI flags only; no URLs, page data,
+ * per-provider reading controls, tracker blocking, turn-navigation and activity-tracking
+ * opt-outs and the preferred identity method. Provider IDs and UI flags only; no URLs, page data,
  * account identifiers, cookies or credentials.
  */
 @Serializable
@@ -29,6 +29,8 @@ internal data class WebProviderSettingsArchive(
     val trackerBlocking: Boolean,
     val textZoom: Int? = null,
     val turnNavigationDisabled: Boolean,
+    /** Absent in archives written before the switch existed. */
+    val activityTrackingDisabled: Boolean = false,
 )
 
 internal sealed interface WebChatSettingsImportResult {

@@ -146,6 +146,19 @@ class ProviderWebActivityTest {
         }
     }
 
+    @Test
+    fun stopScriptDisconnectsTheObserverAndForgetsTheTracker() {
+        withActivityFixture { evaluate ->
+            evaluate("poll(false, true)")
+            evaluate("var disconnected = 0; tracker().observer.disconnect = function() { disconnected++; }")
+
+            evaluate(providerGenerationTrackerStopScript)
+
+            assertEquals("true", evaluate("disconnected === 1 && tracker() === undefined"))
+            evaluate(providerGenerationTrackerStopScript)
+        }
+    }
+
     private fun withActivityFixture(test: ((String) -> String) -> Unit) {
         val context = Context.enter()
         try {
