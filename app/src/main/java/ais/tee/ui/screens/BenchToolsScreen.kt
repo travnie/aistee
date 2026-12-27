@@ -828,7 +828,7 @@ fun BenchToolsScreen(modifier: Modifier = Modifier) {
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    capabilities.networkBehavior.displayLabel(),
+                                    benchNetworkLabel(tool, capabilities.networkBehavior),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1403,6 +1403,10 @@ internal fun codebenchPreviewDimensions(format: CodebenchBarcodeFormat): Pair<In
 }
 
 private fun CodebenchBarcodeFormat.displayLabel(): String = name.replace('_', ' ')
+
+/** DeepCode reads on the device, but its results leave it, so "Local only" would mislead. */
+internal fun benchNetworkLabel(tool: BuiltInBenchTool, behavior: BenchToolNetworkBehavior): String =
+    if (tool == BuiltInBenchTool.DEEPCODE_LIBRARY) "Results are sent to DeepSeek" else behavior.displayLabel()
 
 private fun BenchToolNetworkBehavior.displayLabel(): String = when (this) {
     BenchToolNetworkBehavior.LOCAL_ONLY -> "Local only"
