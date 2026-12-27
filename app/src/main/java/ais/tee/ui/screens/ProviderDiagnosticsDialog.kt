@@ -177,7 +177,7 @@ internal fun ProviderDiagnosticsDialog(
                             Text(
                                 "Turn off if this site's redesign breaks the generating or unread badges. " +
                                     "Off also stops keeping a running reply alive in the background and blocks " +
-                                    "desktop/mobile switching. The page observer goes away at the next reload.",
+                                    "desktop/mobile switching.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

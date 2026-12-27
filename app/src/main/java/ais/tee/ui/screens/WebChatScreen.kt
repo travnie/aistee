@@ -483,7 +483,15 @@ internal fun WebChatScreen(
     }
 
     fun applyActivityTracking(disabled: Set<WebAiService>) {
+        val reenabled = disabledActivityTracking.value - disabled
         disabledActivityTracking.value = disabled
+        // A loaded page needs its observer back, with the real selection, before the next poll.
+        reenabled.forEach { service ->
+            val webView = webViewMap[service] ?: return@forEach
+            val isSelected = service == currentSelectedService
+            installProviderGenerationTracker(webView, service, isSelected)
+            setProviderGenerationTrackerSelected(webView, service, isSelected)
+        }
         // An untracked provider has unknown state: drop its badges and inactivity proof.
         disabled.forEach { service ->
             activityStatuses.remove(service)
