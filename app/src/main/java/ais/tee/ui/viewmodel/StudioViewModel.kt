@@ -162,6 +162,8 @@ internal data class DeepCodeSendRevisions(
 internal class DeepCodeRevisionTracker {
     private val routeRevision = AtomicLong(0)
 
+    val currentRoute: Long get() = routeRevision.get()
+
     fun revokeRoute() {
         routeRevision.incrementAndGet()
     }
@@ -672,6 +674,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         visibilityRevision = NativeChatNotificationVisibility.revision.value,
         benchRevision = BuiltInBenchPreferencesStore.revision.value,
     )
+
+    /** Test view of how many times the route has revoked DeepCode Library access. */
+    internal val deepCodeRouteRevision: Long get() = deepCodeRevisionTracker.currentRoute
 
     internal fun revokeDeepCodeLibraryGeneration() {
         deepCodeRevisionTracker.revokeRoute()

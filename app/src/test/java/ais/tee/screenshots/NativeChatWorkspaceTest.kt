@@ -129,6 +129,18 @@ class NativeChatWorkspaceTest {
     }
 
     @Test
+    fun onlyHidingTheChatBehindTheCompactListRevokesLibraryAccess() {
+        start()
+        compose.waitForIdle()
+        val visible = compose.runOnIdle { vm.deepCodeRouteRevision }
+        width = 400.dp
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("Folding keeps the chat shown", visible, vm.deepCodeRouteRevision) }
+        back()
+        compose.runOnIdle { assertEquals(visible + 1, vm.deepCodeRouteRevision) }
+    }
+
+    @Test
     fun projectReviewStagesOnlyTheSelectedRevisionInTheActiveDraft() {
         start()
         val unrelated = asset("inbox")
