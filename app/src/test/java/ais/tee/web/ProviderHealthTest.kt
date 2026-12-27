@@ -58,6 +58,11 @@ class ProviderHealthTest {
         assertEquals(ProviderHealthStatus.LIMITED, noTracking.status)
         assertEquals(false, noTracking.manualAllowed)
 
+        val turnedOff = items(current = signals.copy(activityTrackingEnabled = false))
+            .getValue(ProviderHealthCheck.ACTIVITY)
+        assertEquals(ProviderHealthStatus.LIMITED, turnedOff.status)
+        assertTrue(turnedOff.automated.startsWith("Turned off"))
+
         val browserOnly = items(service = WebAiService.AI_STUDIO)
         assertTrue(browserOnly.values.all { it.status == ProviderHealthStatus.LIMITED && !it.manualAllowed })
     }

@@ -70,6 +70,22 @@ class WebChatSettingsBackupTest {
     }
 
     @Test
+    fun activityTrackingSwitchRoundTripsAndDefaultsOnForOlderArchives() {
+        val store = WebChatPreferencesStore(RuntimeEnvironment.getApplication())
+        store.saveDisabledActivityTrackingServices(setOf(WebAiService.CLAUDE))
+        val archive = store.exportSettingsArchive()
+
+        store.saveDisabledActivityTrackingServices(emptySet())
+        store.importSettingsArchive(archive)
+        assertEquals(setOf(WebAiService.CLAUDE), store.loadDisabledActivityTrackingServices())
+
+        store.importSettingsArchive(
+            """{"version":1,"favorites":[],"hidden":[],"order":[],"providers":[{"provider":"claude","comfortableWidth":false,"trackerBlocking":false,"turnNavigationDisabled":false}]}"""
+        )
+        assertTrue(store.loadDisabledActivityTrackingServices().isEmpty())
+    }
+
+    @Test
     fun rejectedArchivesNeverModifyStoredPreferences() {
         store.saveComfortableWidth(WebAiService.CLAUDE, true)
         val before = store.exportSettingsArchive()

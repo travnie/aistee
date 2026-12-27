@@ -25,6 +25,7 @@ internal data class ProviderHealthRecord(
 /** Metadata the app can see by itself. It informs a row but never verifies it. */
 internal data class ProviderHealthSignals(
     val activityTrackingConfigured: Boolean,
+    val activityTrackingEnabled: Boolean = true,
     val fileChooserRequests: Int,
     /** Null until a probe result arrives; a page route change can drop one. */
     val probe: ProviderDiagnosticsProbeResult?,
@@ -51,6 +52,8 @@ internal fun providerHealthItems(
         service.browserOnly -> "Opens in your browser; nothing embedded to check"
         check == ProviderHealthCheck.ACTIVITY && !signals.activityTrackingConfigured ->
             "Not configured for this provider"
+        check == ProviderHealthCheck.ACTIVITY && !signals.activityTrackingEnabled ->
+            "Turned off; a running reply is not protected from eviction"
         else -> null
     }
     if (unavailable != null) {

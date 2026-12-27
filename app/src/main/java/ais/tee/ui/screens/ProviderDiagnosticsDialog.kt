@@ -49,6 +49,8 @@ internal fun ProviderDiagnosticsDialog(
     webViewPackage: String,
     isDesktopMode: Boolean,
     activityTrackingSupported: Boolean,
+    activityTrackingEnabled: Boolean,
+    onToggleActivityTracking: (Boolean) -> Unit,
     activityStatus: WebChatActivityStatus,
     fileChooserRequests: Int,
     fileChooserMode: String?,
@@ -66,7 +68,11 @@ internal fun ProviderDiagnosticsDialog(
 ) {
     var webViewCapabilities by remember { mutableStateOf(readProviderWebViewCapabilities()) }
     var logEntries by remember(diagnosticLogEnabled) { mutableStateOf(diagnosticLog.snapshot()) }
-    val activityTracking = if (activityTrackingSupported) "Configured" else "Not configured"
+    val activityTracking = when {
+        !activityTrackingSupported -> "Not configured"
+        activityTrackingEnabled -> "Configured"
+        else -> "Turned off"
+    }
     val probeSummary = providerDiagnosticsProbeSummary(probeResult)
     val snapshot = ProviderDiagnosticsSnapshot(
         providerName = service.shortName,
@@ -95,6 +101,7 @@ internal fun ProviderDiagnosticsDialog(
         webViewPackage = webViewPackage,
         signals = ProviderHealthSignals(
             activityTrackingConfigured = activityTrackingSupported,
+            activityTrackingEnabled = activityTrackingEnabled,
             fileChooserRequests = fileChooserRequests,
             probe = probeResult,
         ),
@@ -151,6 +158,32 @@ internal fun ProviderDiagnosticsDialog(
                             healthRecords = healthStore.load(service, isDesktopMode)
                         },
                     )
+                }
+                if (activityTrackingSupported && !service.browserOnly) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("switch_activity_tracking")
+                            .toggleable(
+                                value = activityTrackingEnabled,
+                                role = Role.Switch,
+                                onValueChange = onToggleActivityTracking
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Activity tracking", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Turn off if this site's redesign breaks the generating or unread badges. " +
+                                    "Off also stops keeping a running reply alive in the background and blocks " +
+                                    "desktop/mobile switching. The page observer goes away at the next reload.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = activityTrackingEnabled, onCheckedChange = null)
+                    }
                 }
                 HorizontalDivider()
                 DiagnosticsLine("Provider", service.shortName)
