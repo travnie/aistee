@@ -15,7 +15,9 @@ import ais.tee.data.engine.NativeActiveSkillChatTools
 import ais.tee.data.engine.McpHttpDiscovery
 import ais.tee.data.engine.McpServerStore
 import ais.tee.data.engine.NativeBenchChatTools
+import ais.tee.data.engine.NativeDeepCodeLibraryTools
 import ais.tee.data.engine.NativeChatSendRequest
+import ais.tee.data.engine.NativeToolRequestScope
 import ais.tee.data.engine.NativeToolScopeRevokedException
 import ais.tee.data.engine.NetworkAvailability
 import ais.tee.data.engine.ProfileMerger
@@ -25,10 +27,12 @@ import ais.tee.data.engine.buildOpenAiToolDefinitions
 import ais.tee.data.engine.confirmMcpDelivery
 import ais.tee.data.engine.executeNativeChatSend
 import ais.tee.data.model.*
+import ais.tee.data.model.BuiltInBenchTool
 import ais.tee.data.model.appendToNativeChatDraft
 import ais.tee.data.model.canInsertIntoDraft
 import ais.tee.data.model.hasKeyFor
 import ais.tee.data.preferences.AsyncProviderJobStore
+import ais.tee.data.preferences.BuiltInBenchPreferencesStore
 import ais.tee.data.preferences.NativeChatStore
 import ais.tee.data.preferences.NativeChatWriter
 import ais.tee.data.preferences.ProjectLibraryStore
@@ -62,6 +66,7 @@ import ais.tee.notifications.NATIVE_CHAT_QUEUED_SEND_TAG
 import ais.tee.notifications.NativeChatConversationShortcuts
 import ais.tee.notifications.NativeChatDirectReply
 import ais.tee.notifications.NativeChatNotificationPublisher
+import ais.tee.notifications.NativeChatNotificationVisibility
 import ais.tee.notifications.canNativeChatDirectReply
 import ais.tee.notifications.nativeChatConversationIdForShortcut
 import ais.tee.notifications.nativeChatReplyIdFromUserMessageId
@@ -140,6 +145,62 @@ private data class NativeChatSendPlan(
     /** Route snapshot at send time; a later picker change must not reroute this send. */
     val chatGptPlanClientId: String?,
 )
+
+internal data class DeepCodeSendRevisions(
+    val routeRevision: Long,
+    val privacyRevision: Long,
+    val visibilityRevision: Long,
+    val benchRevision: Long,
+) {
+    fun isCurrent(current: DeepCodeSendRevisions): Boolean =
+        routeRevision == current.routeRevision &&
+            privacyRevision == current.privacyRevision &&
+            visibilityRevision == current.visibilityRevision &&
+            benchRevision == current.benchRevision
+}
+
+internal class DeepCodeRevisionTracker {
+    private val routeRevision = AtomicLong(0)
+
+    val currentRoute: Long get() = routeRevision.get()
+
+    fun revokeRoute() {
+        routeRevision.incrementAndGet()
+    }
+
+    fun capture(
+        privacyRevision: Long,
+        visibilityRevision: Long,
+        benchRevision: Long,
+    ) = DeepCodeSendRevisions(
+        routeRevision = routeRevision.get(),
+        privacyRevision = privacyRevision,
+        visibilityRevision = visibilityRevision,
+        benchRevision = benchRevision,
+    )
+}
+
+internal fun deepCodeLibraryToolsEligible(
+    explicitProviderSend: Boolean,
+    targetProvider: AiProvider,
+    hasMcpSelection: Boolean,
+    isIncognito: Boolean,
+    currentTab: NavigationTab,
+    isAppVisible: Boolean,
+): Boolean =
+    !explicitProviderSend &&
+        targetProvider == AiProvider.DEEPSEEK &&
+        !hasMcpSelection &&
+        !isIncognito &&
+        currentTab == NavigationTab.COMPARE_HUB &&
+        isAppVisible
+
+/** Only a send that was offered the Library has access to lose; others proceed without tools. */
+internal fun deepCodePreparationRevoked(
+    libraryOffered: Boolean,
+    toolsBuilt: Boolean,
+    revisionsCurrent: Boolean,
+): Boolean = libraryOffered && (!toolsBuilt || !revisionsCurrent)
 
 internal fun openAiWebSearchEligible(state: StudioUiState): Boolean =
     state.selectedChatProvider == AiProvider.CHATGPT &&
@@ -374,6 +435,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
     private val pendingGatewayCatalogRefreshes = mutableSetOf<AiProvider>()
     private var chatGenerationJob: Job? = null
+    private var activeDeepCodeRequestScope: NativeToolRequestScope? = null
+    private var deepCodeScopeWatcher: Job? = null
     private var activeSkillAnswer: CompletableDeferred<ActiveSkillChatAnswer>? = null
     private val streamingTextBatcher = StreamingTextBatcher()
     private var streamingUiFlushJob: Job? = null
@@ -381,6 +444,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var nativeChatDraftPersistenceJob: Job? = null
     private var studioPersistenceOwnerId: Long? = null
     private val activeChatGenerationId = AtomicLong(0)
+    private val deepCodeRevisionTracker = DeepCodeRevisionTracker()
     private val inputBudgetPreflightId = AtomicLong(0)
     private val offlineContextCheckInFlight = AtomicBoolean(false)
     private val incomingShareId = AtomicLong(0)
@@ -403,7 +467,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             scope = viewModelScope,
             chatState = uiState,
             privacyEnabled = privacy.enabled,
-            privacyRevision = privacy.revision,
+            privacyRevision = QuickPrivacyModeStore.revision,
             // QuickPrivacyModeStore.setEnabled synchronizes on this same gate.
             dispatchGate = privacy,
             loadServers = { withContext(Dispatchers.IO) { servers.load() } },
@@ -598,8 +662,54 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         applyPendingNativeChatShare()
     }
 
+    private fun clearDeepCodeRequestScope(scope: NativeToolRequestScope?) {
+        if (scope == null || activeDeepCodeRequestScope !== scope) return
+        activeDeepCodeRequestScope = null
+        deepCodeScopeWatcher?.cancel()
+        deepCodeScopeWatcher = null
+    }
+
+    private fun captureDeepCodeSendRevisions() = deepCodeRevisionTracker.capture(
+        privacyRevision = QuickPrivacyModeStore.revision.value,
+        visibilityRevision = NativeChatNotificationVisibility.revision.value,
+        benchRevision = BuiltInBenchPreferencesStore.revision.value,
+    )
+
+    /** Test view of how many times the route has revoked DeepCode Library access. */
+    internal val deepCodeRouteRevision: Long get() = deepCodeRevisionTracker.currentRoute
+
+    internal fun revokeDeepCodeLibraryGeneration() {
+        deepCodeRevisionTracker.revokeRoute()
+        val scope = activeDeepCodeRequestScope ?: return
+        scope.revoke()
+        if (_uiState.value.isChatGenerating) cancelChatGeneration()
+    }
+
+    private fun watchDeepCodeRequestScope(
+        scope: NativeToolRequestScope,
+        tools: NativeDeepCodeLibraryTools,
+    ) {
+        activeDeepCodeRequestScope?.revoke()
+        deepCodeScopeWatcher?.cancel()
+        activeDeepCodeRequestScope = scope
+        deepCodeScopeWatcher = viewModelScope.launch {
+            combine(
+                uiState,
+                QuickPrivacyModeStore.revision,
+                NativeChatNotificationVisibility.revision,
+                BuiltInBenchPreferencesStore.revision,
+            ) { _, _, _, _ -> tools.isScopeActive() }
+                .flowOn(Dispatchers.IO)
+                .distinctUntilChanged()
+                .collect { valid -> if (!valid) revokeDeepCodeLibraryGeneration() }
+        }
+    }
+
     fun selectTab(tab: NavigationTab) {
-        if (tab != NavigationTab.COMPARE_HUB) revokeNativeMcpSession()
+        if (tab != NavigationTab.COMPARE_HUB) {
+            revokeNativeMcpSession()
+            revokeDeepCodeLibraryGeneration()
+        }
         _uiState.update { it.copy(currentTab = tab) }
     }
 
@@ -822,6 +932,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     pendingWebDraft = draft,
                 ))) break
         }
+        revokeDeepCodeLibraryGeneration()
         webChatPreferencesStore.saveSelectedService(service)
         return true
     }
@@ -840,6 +951,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ),
             )
         }
+        revokeDeepCodeLibraryGeneration()
         webChatPreferencesStore.saveSelectedService(service)
         return true
     }
@@ -858,6 +970,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ),
             )
         }
+        revokeDeepCodeLibraryGeneration()
         webChatPreferencesStore.saveSelectedService(service)
         return true
     }
@@ -980,16 +1093,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pendingShare?.let { restored ->
             pendingWebShareId.updateAndGet { current -> maxOf(current, restored.id) }
         }
+        var webRouteRestored = false
         _uiState.update { state ->
             if (state.incomingShare != null || state.pendingWebShare != null) return@update state
             when {
-                pendingShare != null -> state.copy(
-                    currentTab = NavigationTab.WEB_CHATS,
-                    selectedWebService = pendingShare.service,
-                    incomingShare = null,
-                    incomingShareId = 0L,
-                    pendingWebShare = pendingShare,
-                )
+                pendingShare != null -> {
+                    webRouteRestored = true
+                    state.copy(
+                        currentTab = NavigationTab.WEB_CHATS,
+                        selectedWebService = pendingShare.service,
+                        incomingShare = null,
+                        incomingShareId = 0L,
+                        pendingWebShare = pendingShare,
+                    )
+                }
                 incomingShare != null -> state.copy(
                     incomingShare = incomingShare,
                     incomingShareId = restoredIncomingId,
@@ -997,6 +1114,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 else -> state
             }
         }
+        if (webRouteRestored) revokeDeepCodeLibraryGeneration()
     }
 
     fun dismissIncomingShare() {
@@ -1036,7 +1154,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 pendingWebShare = PendingWebShare(shareId, service, payload),
             )
         }
-        if (routed) webChatPreferencesStore.saveSelectedService(service)
+        if (routed) {
+            revokeDeepCodeLibraryGeneration()
+            webChatPreferencesStore.saveSelectedService(service)
+        }
     }
 
     fun claimPendingWebShareText(service: WebAiService, shareId: Long): String? {
@@ -1192,7 +1313,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (!state.isNativeConversationStoreReady) return false
         if (state.projectLibrary.projects.none { it.id == projectId }) return false
-        if (state.nativeChat.activeConversation?.projectId != projectId) revokeNativeMcpSession()
+        if (state.nativeChat.activeConversation?.projectId != projectId) {
+            revokeNativeMcpSession()
+            revokeDeepCodeLibraryGeneration()
+        }
         updateActiveNativeConversation { conversation ->
             conversation.copy(projectId = projectId, updatedAtEpochMs = System.currentTimeMillis())
         }
@@ -2130,6 +2254,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelChatGeneration() {
+        activeDeepCodeRequestScope?.revoke()
         if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         if (!_uiState.value.isChatGenerating) return
         val now = System.currentTimeMillis()
@@ -2743,6 +2868,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val targetProvider = plan.targetProvider
         val providersToRun = plan.providersToRun
         val apiKeys = plan.apiKeys
+        val deepCodeSendEligibleAtStart = deepCodeLibraryToolsEligible(
+            explicitProviderSend = explicitProviderSend,
+            targetProvider = targetProvider,
+            hasMcpSelection = mcpSelection != null,
+            isIncognito = initialState.isActiveConversationIncognito,
+            currentTab = initialState.currentTab,
+            isAppVisible = NativeChatNotificationVisibility.isAppVisible(),
+        )
+        val initialDeepCodeRevisions = captureDeepCodeSendRevisions()
 
         val generationId = streamingTextBatcher.withExclusiveAccess {
             streamingUiFlushJob?.cancel()
@@ -2765,7 +2899,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         chatGenerationJob = viewModelScope.launch {
+            var deepCodeRequestScope: NativeToolRequestScope? = null
             try {
+                val deepCodeLibraryOffered = deepCodeSendEligibleAtStart && withContext(Dispatchers.IO) {
+                    BuiltInBenchTool.DEEPCODE_LIBRARY in
+                        BuiltInBenchPreferencesStore(getApplication()).loadEnabledTools() &&
+                        !QuickPrivacyModeStore.get(getApplication()).enabled.value
+                }
                 val citedDocument = claudeDocumentAsset?.let { asset ->
                     val loaded = loadProjectLibraryAssetWithMetadata(asset.id)
                     val document = loaded?.takeIf { it.metadata == asset }?.let {
@@ -2796,15 +2936,61 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     projectId = activeProjectId,
                 )
                 val conversationId = _uiState.value.nativeChat.activeConversationId
+                val deepCodeTools = if (
+                    deepCodeLibraryOffered &&
+                    deepCodeLibraryToolsEligible(
+                        explicitProviderSend = explicitProviderSend,
+                        targetProvider = targetProvider,
+                        hasMcpSelection = mcpSelection != null,
+                        isIncognito = _uiState.value.isActiveConversationIncognito,
+                        currentTab = _uiState.value.currentTab,
+                        isAppVisible = NativeChatNotificationVisibility.isAppVisible(),
+                    )
+                ) {
+                    withContext(Dispatchers.IO) {
+                        NativeDeepCodeLibraryTools(
+                            context = getApplication(),
+                            projectId = activeProjectId,
+                            scopeActive = {
+                                initialDeepCodeRevisions.isCurrent(captureDeepCodeSendRevisions()) &&
+                                    generationId == activeChatGenerationId.get() &&
+                                    _uiState.value.currentTab == NavigationTab.COMPARE_HUB &&
+                                    NativeChatNotificationVisibility.isAppVisible() &&
+                                    !_uiState.value.isActiveConversationIncognito &&
+                                    _uiState.value.nativeChat.activeConversationId == conversationId &&
+                                    _uiState.value.nativeChat.activeConversation?.projectId == activeProjectId
+                            },
+                        )
+                    }
+                } else {
+                    null
+                }
                 // Skills run only for the foreground, single-provider reply and never in incognito.
-                val skillTools = if (!explicitProviderSend && targetProvider != AiProvider.ALL && !_uiState.value.isActiveConversationIncognito) {
+                val skillTools = if (
+                    !explicitProviderSend &&
+                    targetProvider != AiProvider.ALL &&
+                    targetProvider != AiProvider.DEEPSEEK &&
+                    !_uiState.value.isActiveConversationIncognito
+                ) {
                     NativeActiveSkillChatTools(getApplication(), localSkillStore, ask = { skill, stage ->
                         askActiveSkillPrompt(conversationId, skill, stage)
                     })
                 } else {
                     null
                 }
-                val localDefinitions = if (explicitProviderSend) emptyList() else benchTools.definitions() + skillTools?.definitions().orEmpty()
+                val localDefinitions = when {
+                    explicitProviderSend -> emptyList()
+                    targetProvider == AiProvider.DEEPSEEK -> deepCodeTools?.definitions().orEmpty()
+                    else -> benchTools.definitions() + skillTools?.definitions().orEmpty()
+                }
+                if (deepCodePreparationRevoked(
+                        libraryOffered = deepCodeLibraryOffered,
+                        toolsBuilt = deepCodeTools != null,
+                        revisionsCurrent = initialDeepCodeRevisions.isCurrent(captureDeepCodeSendRevisions()),
+                    )
+                ) {
+                    throw NativeToolScopeRevokedException()
+                }
                 currentCoroutineContext().ensureActive()
                 val preparedTarget = _uiState.value
                 if (generationId != activeChatGenerationId.get() ||
@@ -2877,9 +3063,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val mcpDefinitions = mcpTools?.definitions(targetProvider).orEmpty()
                 if (mcpSelection != null && mcpDefinitions.isEmpty()) return@launch
                 val toolDefinitions = localDefinitions + mcpDefinitions
+                val deepSeekToolCalling = targetProvider == AiProvider.DEEPSEEK && localDefinitions.isNotEmpty()
                 val mcpRequestScope = mcpSelection?.let { selection ->
                     nativeMcpChatSession.providerScope(selection) { generationId == activeChatGenerationId.get() }
                 }
+                deepCodeRequestScope = deepCodeTools?.takeIf { deepSeekToolCalling }?.let { tools ->
+                    val privacy = tools.privacy
+                    NativeToolRequestScope(privacy) { tools.isScopeActive() }.also { scope ->
+                        watchDeepCodeRequestScope(scope, tools)
+                    }
+                }
+                val toolRequestScope = mcpRequestScope ?: deepCodeRequestScope
                 _uiState.update { it.copy(pendingChatContextWarning = null) }
                 _uiState.update { current ->
                     val conversation = current.nativeChat.activeConversation
@@ -2928,10 +3122,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         useOpenAiWebSearch = useOpenAiWebSearch,
                         claudeCitedDocument = citedDocument,
                         tools = toolDefinitions,
+                        enableDeepSeekToolCalling = deepSeekToolCalling,
                         chatGptPlanClientId = plan.chatGptPlanClientId,
-                        openAiToolRequestScope = mcpRequestScope,
+                        toolRequestScope = toolRequestScope,
                         executeTool = { call ->
-                            if (mcpTools?.handles(call.name) == true) {
+                            if (deepCodeTools?.handles(call.name) == true) {
+                                deepCodeTools.executeWithReceipt(call)
+                            } else if (mcpTools?.handles(call.name) == true) {
                                 mcpTools.executeWithReceipt(targetProvider, call)
                             } else if (skillTools?.handles(call.name) == true) {
                                 skillTools.executeWithReceipt(call)
@@ -2991,10 +3188,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
             } catch (revoked: NativeToolScopeRevokedException) {
                 if (generationId == activeChatGenerationId.get()) {
-                    showSnackbar("MCP selection expired or was revoked. Select tools again; no automatic retry.")
+                    val message = when {
+                        mcpSelection != null ->
+                            "MCP selection expired or was revoked. Select tools again; no automatic retry."
+                        targetProvider == AiProvider.DEEPSEEK ->
+                            "DeepCode Library access was revoked. Return to the visible chat, check the project, Bench switch and Quick privacy, then resend."
+                        else -> "Tool scope expired or was revoked; no automatic retry."
+                    }
+                    showSnackbar(message)
                 }
                 throw revoked
             } finally {
+                clearDeepCodeRequestScope(deepCodeRequestScope)
                 if (mcpSelection != null) nativeMcpChatSession.finish(mcpSelection)
                 streamingTextBatcher.withExclusiveAccess {
                     if (generationId == activeChatGenerationId.get()) {
@@ -3306,6 +3511,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        activeDeepCodeRequestScope?.revoke()
+        clearDeepCodeRequestScope(activeDeepCodeRequestScope)
         if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.cancelForStop()
         val latestState = streamingTextBatcher.withExclusiveAccess {
             val generationId = activeChatGenerationId.get()

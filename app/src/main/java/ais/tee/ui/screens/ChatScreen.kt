@@ -88,6 +88,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
 import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldDestinationItem
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
@@ -282,6 +283,11 @@ private fun NativeChatWorkspace(
     // without adding a fake destination or replacing the detail composition and its IME.
     LaunchedEffect(layout.partitions) {
         if (navigator.scaffoldState.targetState != navigator.scaffoldValue) navigator.seekBack(fraction = 0f)
+    }
+    // Compact list hides the chat without changing tab or conversation; DeepCode reads end there.
+    val chatHidden = navigator.scaffoldValue[ListDetailPaneScaffoldRole.Detail] == PaneAdaptedValue.Hidden
+    LaunchedEffect(chatHidden) {
+        if (chatHidden) viewModel.revokeDeepCodeLibraryGeneration()
     }
     val conversations = remember(uiState.nativeChat.conversations) {
         uiState.nativeChat.conversations.sortedByDescending { it.updatedAtEpochMs }

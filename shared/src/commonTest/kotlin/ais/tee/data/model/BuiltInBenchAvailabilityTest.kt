@@ -133,6 +133,37 @@ class BuiltInBenchAvailabilityTest {
     }
 
     @Test
+    fun deepCodeRequiresReadScopeWithoutGrantingLibraryWrite() {
+        val blocked = BuiltInBenchTool.DEEPCODE_LIBRARY.availability(
+            surface = BenchToolSurface.NATIVE_CHAT,
+            invocationMode = BenchToolInvocationMode.MODEL_TOOL_CALL,
+            inputKind = BenchToolDataKind.DOCUMENT,
+            isEnabled = true,
+            grantedPermissions = emptySet(),
+            networkAvailable = false,
+        )
+
+        assertEquals(CapabilityDecision.ASK, blocked.decision)
+        assertEquals(setOf(BenchToolPermission.READ_PROJECT_LIBRARY), blocked.missingRequiredPermissions)
+
+        val available = BuiltInBenchTool.DEEPCODE_LIBRARY.availability(
+            surface = BenchToolSurface.NATIVE_CHAT,
+            invocationMode = BenchToolInvocationMode.MODEL_TOOL_CALL,
+            inputKind = BenchToolDataKind.DOCUMENT,
+            isEnabled = true,
+            grantedPermissions = setOf(BenchToolPermission.READ_PROJECT_LIBRARY),
+            networkAvailable = false,
+        )
+
+        assertEquals(CapabilityDecision.ALLOW, available.decision)
+        assertTrue(available.canOffer)
+        assertFalse(
+            BenchToolPermission.WRITE_PROJECT_LIBRARY in
+                BuiltInBenchTool.DEEPCODE_LIBRARY.capabilities().requiredPermissions
+        )
+    }
+
+    @Test
     fun streambenchBaseCapabilityLeavesNetworkToConcreteActions() {
         val availability = BuiltInBenchTool.STREAMBENCH_PLAYER.availability(
             surface = BenchToolSurface.COMPANION_UI,
