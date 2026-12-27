@@ -172,6 +172,21 @@ internal fun installProviderGenerationTracker(
     webView.evaluateJavascript(script, null)
 }
 
+internal val providerGenerationTrackerStopScript: String = """
+    (() => {
+        const tracker = window["$GENERATION_TRACKER_KEY"];
+        if (tracker && tracker.observer) tracker.observer.disconnect();
+        delete window["$GENERATION_TRACKER_KEY"];
+    })();
+""".trimIndent()
+
+/** Disconnects the in-page observer of a provider whose tracking the user turned off. */
+internal fun stopProviderGenerationTracker(webView: WebView, service: WebAiService) {
+    val pageUrl = webView.url ?: return
+    if (!providerUrlMatches(service, pageUrl)) return
+    webView.evaluateJavascript(providerGenerationTrackerStopScript, null)
+}
+
 /** Keeps the in-page completion latch aligned with the native provider selection. */
 internal fun setProviderGenerationTrackerSelected(
     webView: WebView,

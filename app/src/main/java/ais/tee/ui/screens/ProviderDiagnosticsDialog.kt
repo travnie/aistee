@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -26,8 +28,16 @@ import ais.tee.ui.theme.AccentCyan
 import ais.tee.web.ProviderDiagnosticLog
 import ais.tee.web.ProviderDiagnosticsProbeResult
 import ais.tee.web.ProviderDiagnosticsSnapshot
+import ais.tee.web.ProviderHealthItem
+import ais.tee.web.ProviderHealthRecord
+import ais.tee.web.ProviderHealthSignals
+import ais.tee.web.ProviderHealthStore
 import ais.tee.web.providerDiagnosticsProbeSummary
+import ais.tee.web.providerHealthItems
+import ais.tee.web.providerHealthReport
 import ais.tee.web.readProviderWebViewCapabilities
+import java.text.DateFormat
+import java.util.Date
 
 private const val DIAGNOSTIC_NONE_YET = "None yet"
 
@@ -39,6 +49,8 @@ internal fun ProviderDiagnosticsDialog(
     webViewPackage: String,
     isDesktopMode: Boolean,
     activityTrackingSupported: Boolean,
+    activityTrackingEnabled: Boolean,
+    onToggleActivityTracking: (Boolean) -> Unit,
     activityStatus: WebChatActivityStatus,
     fileChooserRequests: Int,
     fileChooserMode: String?,
@@ -56,7 +68,11 @@ internal fun ProviderDiagnosticsDialog(
 ) {
     var webViewCapabilities by remember { mutableStateOf(readProviderWebViewCapabilities()) }
     var logEntries by remember(diagnosticLogEnabled) { mutableStateOf(diagnosticLog.snapshot()) }
-    val activityTracking = if (activityTrackingSupported) "Configured" else "Not configured"
+    val activityTracking = when {
+        !activityTrackingSupported -> "Not configured"
+        activityTrackingEnabled -> "Configured"
+        else -> "Turned off"
+    }
     val probeSummary = providerDiagnosticsProbeSummary(probeResult)
     val snapshot = ProviderDiagnosticsSnapshot(
         providerName = service.shortName,
@@ -74,7 +90,23 @@ internal fun ProviderDiagnosticsDialog(
         fileChooserOutcome = fileChooserOutcome ?: "none",
         domProbeSummary = probeSummary
     )
-    val safeReport = snapshot.safeReport()
+    val context = LocalContext.current
+    val healthStore = remember(context) { ProviderHealthStore(context) }
+    var healthRecords by remember(service, isDesktopMode) {
+        mutableStateOf(healthStore.load(service, isDesktopMode))
+    }
+    val healthItems = providerHealthItems(
+        service = service,
+        records = healthRecords,
+        webViewPackage = webViewPackage,
+        signals = ProviderHealthSignals(
+            activityTrackingConfigured = activityTrackingSupported,
+            activityTrackingEnabled = activityTrackingEnabled,
+            fileChooserRequests = fileChooserRequests,
+            probe = probeResult,
+        ),
+    )
+    val safeReport = snapshot.safeReport() + "\n" + providerHealthReport(healthItems)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -100,6 +132,59 @@ internal fun ProviderDiagnosticsDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                HorizontalDivider()
+                Text("Health checklist", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Detection is not verification. Record a result only after trying it yourself. " +
+                        "Results apply to the ${if (isDesktopMode) "desktop" else "mobile"} site and a " +
+                        "WebView update resets them. If something fails, use the provider in your browser.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                healthItems.forEach { item ->
+                    ProviderHealthRow(
+                        item = item,
+                        onRecord = { works ->
+                            healthStore.record(
+                                service,
+                                item.check,
+                                isDesktopMode,
+                                ProviderHealthRecord(works, System.currentTimeMillis(), webViewPackage),
+                            )
+                            healthRecords = healthStore.load(service, isDesktopMode)
+                        },
+                        onClear = {
+                            healthStore.clear(service, item.check, isDesktopMode)
+                            healthRecords = healthStore.load(service, isDesktopMode)
+                        },
+                    )
+                }
+                if (activityTrackingSupported && !service.browserOnly) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("switch_activity_tracking")
+                            .toggleable(
+                                value = activityTrackingEnabled,
+                                role = Role.Switch,
+                                onValueChange = onToggleActivityTracking
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Activity tracking", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Turn off if this site's redesign breaks the generating or unread badges. " +
+                                    "Off also stops keeping a running reply alive in the background and blocks " +
+                                    "desktop/mobile switching.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = activityTrackingEnabled, onCheckedChange = null)
+                    }
+                }
                 HorizontalDivider()
                 DiagnosticsLine("Provider", service.shortName)
                 DiagnosticsLine("Host", host)
@@ -197,6 +282,40 @@ internal fun ProviderDiagnosticsDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ProviderHealthRow(
+    item: ProviderHealthItem,
+    onRecord: (Boolean) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DiagnosticsLine(item.check.label, "${item.status.label}. ${item.automated}.")
+        item.record?.let { record ->
+            val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(record.checkedAtEpochMs))
+            val outcome = if (record.works) "works" else "problem"
+            Text(
+                if (item.outdated) "Outdated: $outcome on $date with another WebView version."
+                else "You recorded: $outcome on $date.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (item.manualAllowed) {
+            Row {
+                TextButton(
+                    onClick = { onRecord(true) },
+                    modifier = Modifier.testTag("health_works_${item.check.id}")
+                ) { Text("Works") }
+                TextButton(
+                    onClick = { onRecord(false) },
+                    modifier = Modifier.testTag("health_problem_${item.check.id}")
+                ) { Text("Problem") }
+                if (item.record != null) TextButton(onClick = onClear) { Text("Reset") }
+            }
+        }
+    }
 }
 
 @Composable
