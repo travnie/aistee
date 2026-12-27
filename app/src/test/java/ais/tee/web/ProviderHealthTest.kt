@@ -67,9 +67,23 @@ class ProviderHealthTest {
         fun upload(probe: ProviderDiagnosticsProbeResult?) =
             items(current = signals.copy(probe = probe)).getValue(ProviderHealthCheck.UPLOAD).automated
 
-        assertTrue(upload(null).startsWith("Page probe running"))
+        assertTrue(upload(null).startsWith("No probe result yet"))
         assertTrue(upload(ProviderDiagnosticsProbeResult.Failed).startsWith("Page probe failed"))
         assertTrue(upload(ProviderDiagnosticsProbeResult.OffProvider).startsWith("Not on a provider page"))
+    }
+
+    @Test
+    fun longOrBlankWebViewIdentityStillMatchesAfterStorage() {
+        val store = ProviderHealthStore(RuntimeEnvironment.getApplication())
+        listOf("w".repeat(200), " ").forEach { identity ->
+            val record = ProviderHealthRecord(true, 1, identity)
+            store.record(WebAiService.KIMI, ProviderHealthCheck.SIGN_IN, false, record)
+
+            val item = items(WebAiService.KIMI, store.load(WebAiService.KIMI, false), identity)
+                .getValue(ProviderHealthCheck.SIGN_IN)
+
+            assertEquals(ProviderHealthStatus.SUPPORTED, item.status)
+        }
     }
 
     @Test

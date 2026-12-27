@@ -26,7 +26,7 @@ internal data class ProviderHealthRecord(
 internal data class ProviderHealthSignals(
     val activityTrackingConfigured: Boolean,
     val fileChooserRequests: Int,
-    /** Null while the page probe has not returned. */
+    /** Null until a probe result arrives; a page route change can drop one. */
     val probe: ProviderDiagnosticsProbeResult?,
 )
 
@@ -57,7 +57,7 @@ internal fun providerHealthItems(
         return@map ProviderHealthItem(check, ProviderHealthStatus.LIMITED, unavailable, false, null, false)
     }
     val record = records[check]
-    val outdated = record != null && record.webViewPackage != webViewPackage
+    val outdated = record != null && record.webViewPackage != storedWebViewPackage(webViewPackage)
     val status = when {
         record == null || outdated -> ProviderHealthStatus.UNVERIFIED
         record.works -> ProviderHealthStatus.SUPPORTED
@@ -79,7 +79,7 @@ private fun automatedSignal(
         }
     ProviderHealthCheck.UPLOAD -> {
         val page = when (val probe = signals.probe) {
-            null -> "Page probe running"
+            null -> "No probe result yet; try Refresh"
             ProviderDiagnosticsProbeResult.OffProvider -> "Not on a provider page"
             ProviderDiagnosticsProbeResult.Failed -> "Page probe failed"
             is ProviderDiagnosticsProbeResult.Ready -> "File inputs detected: ${probe.capabilities.fileInputs}"
@@ -93,6 +93,10 @@ private const val HEALTH_PREFERENCES_NAME = "provider_health"
 private const val MAX_WEBVIEW_PACKAGE_CHARS = 160
 private const val WORKS = "works"
 private const val PROBLEM = "problem"
+
+/** The form that is stored and compared: bounded and never blank. */
+private fun storedWebViewPackage(raw: String): String =
+    raw.take(MAX_WEBVIEW_PACKAGE_CHARS).ifBlank { "unknown" }
 
 /**
  * Manual check results: provider id, check id, site mode, outcome, time and WebView version only.
@@ -115,7 +119,7 @@ internal class ProviderHealthStore(context: Context) {
         record: ProviderHealthRecord,
     ) {
         val outcome = if (record.works) WORKS else PROBLEM
-        val webView = record.webViewPackage.take(MAX_WEBVIEW_PACKAGE_CHARS)
+        val webView = storedWebViewPackage(record.webViewPackage)
         preferences.edit()
             .putString(key(service, check, desktopSite), "$outcome|${record.checkedAtEpochMs}|$webView")
             .apply()
