@@ -43,8 +43,6 @@ internal class QuickPrivacyModeStore private constructor(
 ) {
     private val mutableEnabled = MutableStateFlow(preferences.getBoolean(KEY_ENABLED, false))
     val enabled: StateFlow<Boolean> = mutableEnabled.asStateFlow()
-    private val mutableRevision = MutableStateFlow(0L)
-    val revision: StateFlow<Long> = mutableRevision.asStateFlow()
 
     @Synchronized
     internal fun setEnabled(value: Boolean) {
@@ -56,6 +54,9 @@ internal class QuickPrivacyModeStore private constructor(
     companion object {
         internal const val PREFERENCES_NAME = "quick_privacy"
         internal const val KEY_ENABLED = "enabled"
+
+        private val mutableRevision = MutableStateFlow(0L)
+        val revision: StateFlow<Long> = mutableRevision.asStateFlow()
 
         @Volatile
         private var instance: QuickPrivacyModeStore? = null

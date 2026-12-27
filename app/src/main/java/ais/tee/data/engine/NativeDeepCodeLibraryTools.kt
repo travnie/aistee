@@ -56,7 +56,7 @@ internal class NativeDeepCodeLibraryTools(
 ) {
     private val appContext = context.applicationContext
     internal val privacy = QuickPrivacyModeStore.get(appContext)
-    private val initialPrivacyRevision = privacy.revision.value
+    private val initialPrivacyRevision = QuickPrivacyModeStore.revision.value
     private val initialVisibilityRevision = NativeChatNotificationVisibility.revision.value
     private val initialBenchRevision = BuiltInBenchPreferencesStore.revision.value
 
@@ -106,7 +106,7 @@ internal class NativeDeepCodeLibraryTools(
     }
 
     private fun availability(): BuiltInBenchToolAvailability {
-        val revisionsCurrent = privacy.revision.value == initialPrivacyRevision &&
+        val revisionsCurrent = QuickPrivacyModeStore.revision.value == initialPrivacyRevision &&
             NativeChatNotificationVisibility.revision.value == initialVisibilityRevision &&
             BuiltInBenchPreferencesStore.revision.value == initialBenchRevision
         val scopeGranted = revisionsCurrent && scopeActive() && !quickPrivacyOn()
