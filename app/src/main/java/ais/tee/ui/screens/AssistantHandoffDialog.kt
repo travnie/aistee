@@ -41,7 +41,7 @@ internal object AssistantHandoff {
     const val MAX_ADDRESS_CHARS = 254
 
     /** Assistants with their own Web tab in Aistee. */
-    val webTargets = listOf(WebAiService.MUSE, WebAiService.DOTS)
+    val webTargets = WebAiService.entries.filter { it.assistantHandoff }
 
     /** Why the task cannot be staged as a draft for [target], or null when it can. */
     fun webBlocker(
@@ -75,8 +75,8 @@ internal object AssistantHandoff {
 }
 
 /**
- * The task text lives only in composition memory, so text from an incognito chat never reaches saved
- * instance state. Failures keep the dialog open with the text intact.
+ * The task text stays in memory, so text from an incognito chat never reaches saved instance state; the
+ * caller holds it through [onTaskChange] across activity recreation. Failures keep the dialog open.
  */
 @Composable
 internal fun AssistantHandoffDialog(
@@ -87,6 +87,7 @@ internal fun AssistantHandoffDialog(
     onEmailDot: (ActiveSkillToolAction.Email) -> Boolean,
     onCopy: (String) -> Unit,
     onDismiss: () -> Unit,
+    onTaskChange: (String) -> Unit = {},
 ) {
     var task by remember { mutableStateOf(initialText) }
     var address by remember { mutableStateOf(initialAddress) }
@@ -109,7 +110,7 @@ internal fun AssistantHandoffDialog(
                 )
                 OutlinedTextField(
                     value = task,
-                    onValueChange = { task = it; failure = null },
+                    onValueChange = { task = it; failure = null; onTaskChange(it) },
                     label = { Text("Task") },
                     modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).testTag("handoff_task"),
                 )

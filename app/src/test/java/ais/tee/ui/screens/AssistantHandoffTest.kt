@@ -31,6 +31,7 @@ class AssistantHandoffTest {
         assertEquals("https://chatgpt.com/dots", WebAiService.DOTS.url)
         assertTrue(WebAiService.DOTS.desktopByDefault)
         assertFalse(WebAiService.CHATGPT.desktopByDefault)
+        assertEquals(listOf(WebAiService.MUSE, WebAiService.DOTS), AssistantHandoff.webTargets)
     }
 
     private fun blocker(

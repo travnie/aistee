@@ -45,6 +45,7 @@ import ais.tee.notifications.NativeChatNotificationPublisher
 import ais.tee.notifications.NativeChatNotificationSettingsDialog
 import ais.tee.share.copyPlainTextToClipboard
 import ais.tee.ui.theme.*
+import ais.tee.ui.viewmodel.AssistantHandoffDraft
 import ais.tee.ui.viewmodel.ExternalMarkdownOpenResult
 import ais.tee.ui.viewmodel.MarkdownWorkspaceOrigin
 import ais.tee.ui.viewmodel.MarkdownWorkspaceViewModel
@@ -515,8 +516,11 @@ private fun NativeChatDetailPane(
     var viewingTable by remember { mutableStateOf<MarkdownTable?>(null) }
     // Keyed by chat so a quote can never land in a different conversation's draft.
     var selectingMessage by remember(uiState.nativeChat.activeConversation?.id) { mutableStateOf<ModelChatMessage?>(null) }
-    // Memory only: the task may come from an incognito chat.
-    var handoffText by remember(uiState.nativeChat.activeConversation?.id) { mutableStateOf<String?>(null) }
+    // Held by the ViewModel, in memory only: the task may come from an incognito chat.
+    val handoffChatId = uiState.nativeChat.activeConversation?.id
+    fun setHandoff(text: String?) {
+        viewModel.setAssistantHandoff(text?.let { AssistantHandoffDraft(handoffChatId, it) })
+    }
     var showStarredMessages by remember { mutableStateOf(false) }
     var editingStarNoteId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCsvExport by remember { mutableStateOf<String?>(null) }
@@ -844,26 +848,27 @@ private fun NativeChatDetailPane(
             },
             onHandOff = { excerpt ->
                 selectingMessage = null
-                handoffText = excerpt
+                setHandoff(excerpt)
             },
         )
     }
 
-    handoffText?.let { initialText ->
+    uiState.assistantHandoff?.takeIf { it.conversationId == handoffChatId }?.let { handoff ->
         val handoffStore = remember { AssistantHandoffPreferencesStore(context.applicationContext) }
         val storedDrafts = remember {
             val drafts = WebChatDraftStore(context.noBackupFilesDir)
             AssistantHandoff.webTargets.filterTo(mutableSetOf()) { drafts.peek(it) != null }
         }
         AssistantHandoffDialog(
-            initialText = initialText,
+            initialText = handoff.text,
+            onTaskChange = ::setHandoff,
             initialAddress = remember { handoffStore.loadDotAddress() },
             webBlocker = { target, text ->
                 AssistantHandoff.webBlocker(target, text, uiState.pendingWebDraft?.service, target in storedDrafts)
             },
             onOpenWeb = { target, text ->
                 viewModel.stageVaultWebDraftReply(target, text).also { staged ->
-                    if (staged) handoffText = null
+                    if (staged) setHandoff(null)
                 }
             },
             onEmailDot = { email ->
@@ -881,7 +886,7 @@ private fun NativeChatDetailPane(
                 )
                 viewModel.showSnackbar(if (copied) "Task copied." else "Could not copy the task.")
             },
-            onDismiss = { handoffText = null },
+            onDismiss = { setHandoff(null) },
         )
     }
 
@@ -1171,7 +1176,7 @@ private fun NativeChatDetailPane(
                                         text = { Text("Hand off to assistant") },
                                         onClick = {
                                             showChatActionsMenu = false
-                                            handoffText = promptInput
+                                            setHandoff(promptInput)
                                         },
                                         modifier = Modifier.testTag("btn_assistant_handoff"),
                                     )

@@ -2573,25 +2573,27 @@ private fun WebChatToolbar(
                                 onShowDiagnostics()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text(if (isDesktopMode) "Use mobile site" else "Use desktop site") },
-                            leadingIcon = {
-                                Icon(
-                                    if (isDesktopMode) Icons.Default.Smartphone else Icons.Default.Laptop,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                if (activityTracked) {
-                                    onToggleDesktopMode()
-                                } else {
-                                    onShowSnackbar(
-                                        "Display mode switching is disabled until ${selectedService.shortName} activity tracking is on and verified."
+                        if (!selectedService.desktopByDefault) {
+                            DropdownMenuItem(
+                                text = { Text(if (isDesktopMode) "Use mobile site" else "Use desktop site") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isDesktopMode) Icons.Default.Smartphone else Icons.Default.Laptop,
+                                        contentDescription = null
                                     )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (activityTracked) {
+                                        onToggleDesktopMode()
+                                    } else {
+                                        onShowSnackbar(
+                                            "Display mode switching is disabled until ${selectedService.shortName} activity tracking is on and verified."
+                                        )
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Open provider in browser tab") },
                             leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
