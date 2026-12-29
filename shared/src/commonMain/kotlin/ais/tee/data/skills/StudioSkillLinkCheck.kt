@@ -48,7 +48,9 @@ object StudioSkillLinkCheck {
                 if (fenceChar == null) {
                     fenceChar = marker[0]
                     fenceLength = marker.length
-                } else if (marker[0] == fenceChar && marker.length >= fenceLength) {
+                } else if (marker[0] == fenceChar && marker.length >= fenceLength &&
+                    line.substring(fence.range.last + 1).isBlank()
+                ) {
                     fenceChar = null
                 }
                 return@line

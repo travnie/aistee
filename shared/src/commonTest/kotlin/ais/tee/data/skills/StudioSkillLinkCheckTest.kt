@@ -20,6 +20,12 @@ class StudioSkillLinkCheckTest {
     )
 
     @Test
+    fun aFenceWithAnInfoStringDoesNotCloseABlock() {
+        val content = listOf("```", "```python", "[x](missing.md)", "```").joinToString("\n")
+        assertTrue(StudioSkillLinkCheck.warnings(pack("SKILL.md", content)).isEmpty())
+    }
+
+    @Test
     fun existingFilesFoldersAndParentPathsPass() {
         val content = """
             # Skill
