@@ -20,6 +20,26 @@ class StudioSkillLinkCheckTest {
     )
 
     @Test
+    fun percentEscapedNamesMatchUnicodeFiles() {
+        val pack = pack(
+            "SKILL.md", "[a](references/caf%C3%A9.md) [b](my%20notes.md)",
+            attachments = mapOf("references/café.md" to byteArrayOf(1), "my notes.md" to byteArrayOf(2))
+        )
+        assertTrue(StudioSkillLinkCheck.warnings(pack).isEmpty())
+    }
+
+    @Test
+    fun unmatchedBackticksDoNotHideALink() {
+        val warnings = StudioSkillLinkCheck.warnings(pack("SKILL.md", "``code` [x](gone.md)"))
+        assertEquals(listOf("gone.md"), warnings.map { it.target })
+    }
+
+    @Test
+    fun aLongLineOfBracketsIsScannedQuickly() {
+        assertTrue(StudioSkillLinkCheck.warnings(pack("SKILL.md", "[".repeat(120_000))).isEmpty())
+    }
+
+    @Test
     fun aFenceWithAnInfoStringDoesNotCloseABlock() {
         val content = listOf("```", "```python", "[x](missing.md)", "```").joinToString("\n")
         assertTrue(StudioSkillLinkCheck.warnings(pack("SKILL.md", content)).isEmpty())

@@ -9,10 +9,11 @@ data class StudioSkillLinkWarning(val skillPath: String, val target: String)
  */
 object StudioSkillLinkCheck {
     private val schemePattern = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
-    private val inlineCodePattern = Regex("""`+[^`\n]*`+""")
+    private val backtickRunPattern = Regex("`+")
+    private val percentRunPattern = Regex("(?:%[0-9A-Fa-f]{2})+")
     private val fencePattern = Regex("""^\s*(`{3,}|~{3,})""")
     private val linkPattern = Regex(
-        """!?\[[^\]\n]*\]\(\s*(<[^<>\n]*>|[^\s()]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+        """!?\[[^\[\]\n]*\]\(\s*(<[^<>\n]*>|[^\s()]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
     )
 
     fun warnings(pack: StudioPackageFiles): List<StudioSkillLinkWarning> {
@@ -56,13 +57,35 @@ object StudioSkillLinkCheck {
                 return@line
             }
             if (fenceChar != null) return@line
-            val cleaned = inlineCodePattern.replace(line, " ")
+            val cleaned = withoutInlineCode(line)
             linkPattern.findAll(cleaned).forEach { match -> targets += match.groupValues[1] }
         }
         return targets
     }
 
-    /** Strips <>, fragment, query and decodes %20; null when the target is not a relative path. */
+    /** Blanks inline code: a run of backticks closes at the next run of the same length. */
+    private fun withoutInlineCode(line: String): String {
+        val runs = backtickRunPattern.findAll(line).map { it.range }.toList()
+        if (runs.isEmpty()) return line
+        val lengths = runs.map { it.last - it.first }
+        val result = StringBuilder()
+        var copied = 0
+        var open = 0
+        while (open < runs.size) {
+            var close = open + 1
+            while (close < runs.size && lengths[close] != lengths[open]) close++
+            if (close < runs.size) {
+                result.appendRange(line, copied, runs[open].first).append(' ')
+                copied = runs[close].last + 1
+                open = close + 1
+            } else {
+                open++
+            }
+        }
+        return result.append(line.substring(copied)).toString()
+    }
+
+    /** Strips <>, fragment, query and percent-escapes; null when the target is not a relative path. */
     private fun normalizeTarget(raw: String): String? {
         var target = raw
         if (target.length >= 2 && target.startsWith('<') && target.endsWith('>')) {
@@ -70,7 +93,9 @@ object StudioSkillLinkCheck {
         }
         val cut = target.indexOfFirst { it == '#' || it == '?' }
         if (cut >= 0) target = target.substring(0, cut)
-        target = target.replace("%20", " ")
+        target = percentRunPattern.replace(target) { run ->
+            run.value.chunked(3).map { it.substring(1).toInt(16).toByte() }.toByteArray().decodeToString()
+        }
         if (target.isEmpty() || target.startsWith('/') || schemePattern.containsMatchIn(target)) {
             return null
         }
