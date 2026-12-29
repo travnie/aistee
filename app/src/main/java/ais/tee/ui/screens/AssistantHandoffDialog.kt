@@ -91,7 +91,8 @@ internal fun AssistantHandoffDialog(
     var task by remember { mutableStateOf(initialText) }
     var address by remember { mutableStateOf(initialAddress) }
     var failure by remember { mutableStateOf<String?>(null) }
-    val email = AssistantHandoff.dotEmail(address, task)
+    var mailOpened by remember { mutableStateOf(false) }
+    val email = remember(address, task) { AssistantHandoff.dotEmail(address, task) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -139,13 +140,23 @@ internal fun AssistantHandoffDialog(
                 )
                 Button(
                     onClick = {
-                        if (email != null && !onEmailDot(email)) failure = "No email app could be opened."
+                        if (email != null) {
+                            mailOpened = onEmailDot(email)
+                            failure = if (mailOpened) null else "No email app could be opened."
+                        }
                     },
                     enabled = email != null,
                     modifier = Modifier.fillMaxWidth().testTag("handoff_dot"),
                 ) { Text("Email my dot") }
                 if (task.length > AssistantHandoff.MAX_EMAIL_CHARS) {
                     Text("Too long for an email draft. Copy it instead.", style = MaterialTheme.typography.labelSmall)
+                }
+                if (mailOpened) {
+                    // Not every mail app fills the draft, so the task stays here until the user closes this.
+                    Text(
+                        "Mail app opened. If the draft is empty, copy the task and paste it.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 }
                 failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }

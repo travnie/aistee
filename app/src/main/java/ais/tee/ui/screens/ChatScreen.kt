@@ -869,10 +869,7 @@ private fun NativeChatDetailPane(
             onEmailDot = { email ->
                 val outcome = ActiveSkillToolPerformer.perform(context, email)
                 (outcome == ActiveSkillToolPerformer.OPENED_EMAIL_COMPOSER).also { opened ->
-                    if (opened) {
-                        handoffStore.saveDotAddress(email.to.single())
-                        handoffText = null
-                    }
+                    if (opened) handoffStore.saveDotAddress(email.to.single())
                 }
             },
             onCopy = { text ->
