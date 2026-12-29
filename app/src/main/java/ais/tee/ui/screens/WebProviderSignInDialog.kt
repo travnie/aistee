@@ -65,8 +65,8 @@ internal fun WebProviderSignInDialog(
                 }
                 if (canOpenInApp) {
                     Text(stringResource(R.string.web_sign_in_app_hint))
+                    Text(stringResource(R.string.web_sign_in_passkey_hint))
                 }
-                Text(stringResource(R.string.web_sign_in_passkey_hint))
                 Button(
                     onClick = onOpenInApp,
                     enabled = canOpenInApp,
