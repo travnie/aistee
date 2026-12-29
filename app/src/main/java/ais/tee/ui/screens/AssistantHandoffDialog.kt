@@ -40,12 +40,20 @@ internal object AssistantHandoff {
     const val MAX_EMAIL_CHARS = 10_000
     const val MAX_ADDRESS_CHARS = 254
 
-    /** Why the task cannot be staged in Muse, or null when it can. */
-    fun museBlocker(text: String, pendingDraft: WebAiService?, hasStoredMuseDraft: Boolean): String? = when {
+    /** Assistants with their own Web tab in Aistee. */
+    val webTargets = listOf(WebAiService.MUSE, WebAiService.DOTS)
+
+    /** Why the task cannot be staged as a draft for [target], or null when it can. */
+    fun webBlocker(
+        target: WebAiService,
+        text: String,
+        pendingDraft: WebAiService?,
+        hasStoredDraft: Boolean,
+    ): String? = when {
         text.isBlank() -> "Write the task first."
-        !webPromptCanStage(text) -> "Too long for a Muse draft. Copy it and paste it in Muse."
+        !webPromptCanStage(text) -> "Too long for a Web draft. Copy it and paste it in ${target.shortName}."
         pendingDraft != null -> "Finish the pending ${pendingDraft.shortName} draft first."
-        hasStoredMuseDraft -> "Finish the saved Muse draft first."
+        hasStoredDraft -> "Finish the saved ${target.shortName} draft first."
         else -> null
     }
 
@@ -74,8 +82,8 @@ internal object AssistantHandoff {
 internal fun AssistantHandoffDialog(
     initialText: String,
     initialAddress: String,
-    museBlocker: (String) -> String?,
-    onOpenMuse: (String) -> Boolean,
+    webBlocker: (WebAiService, String) -> String?,
+    onOpenWeb: (WebAiService, String) -> Boolean,
     onEmailDot: (ActiveSkillToolAction.Email) -> Boolean,
     onCopy: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -83,7 +91,6 @@ internal fun AssistantHandoffDialog(
     var task by remember { mutableStateOf(initialText) }
     var address by remember { mutableStateOf(initialAddress) }
     var failure by remember { mutableStateOf<String?>(null) }
-    val blocker = museBlocker(task)
     val email = AssistantHandoff.dotEmail(address, task)
 
     AlertDialog(
@@ -96,7 +103,7 @@ internal fun AssistantHandoffDialog(
             ) {
                 Text(
                     "The assistant works on its own computer. Nothing is sent until you send it " +
-                        "in Muse or in your mail app.",
+                        "in the assistant's tab or in your mail app.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
@@ -105,15 +112,18 @@ internal fun AssistantHandoffDialog(
                     label = { Text("Task") },
                     modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).testTag("handoff_task"),
                 )
-                Button(
-                    onClick = {
-                        if (!onOpenMuse(task)) failure = "Could not stage the Muse draft."
-                    },
-                    enabled = blocker == null,
-                    modifier = Modifier.fillMaxWidth().testTag("handoff_muse"),
-                ) { Text("Open in Muse") }
-                if (blocker != null && task.isNotBlank()) {
-                    Text(blocker, style = MaterialTheme.typography.labelSmall)
+                AssistantHandoff.webTargets.forEach { target ->
+                    val blocker = webBlocker(target, task)
+                    Button(
+                        onClick = {
+                            if (!onOpenWeb(target, task)) failure = "Could not stage the ${target.shortName} draft."
+                        },
+                        enabled = blocker == null,
+                        modifier = Modifier.fillMaxWidth().testTag("handoff_web_${target.id}"),
+                    ) { Text("Open in ${target.shortName}") }
+                    if (blocker != null && task.isNotBlank()) {
+                        Text(blocker, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 OutlinedTextField(
                     value = address,

@@ -851,17 +851,18 @@ private fun NativeChatDetailPane(
 
     handoffText?.let { initialText ->
         val handoffStore = remember { AssistantHandoffPreferencesStore(context.applicationContext) }
-        val hasStoredMuseDraft = remember {
-            WebChatDraftStore(context.noBackupFilesDir).peek(WebAiService.MUSE) != null
+        val storedDrafts = remember {
+            val drafts = WebChatDraftStore(context.noBackupFilesDir)
+            AssistantHandoff.webTargets.filterTo(mutableSetOf()) { drafts.peek(it) != null }
         }
         AssistantHandoffDialog(
             initialText = initialText,
             initialAddress = remember { handoffStore.loadDotAddress() },
-            museBlocker = { text ->
-                AssistantHandoff.museBlocker(text, uiState.pendingWebDraft?.service, hasStoredMuseDraft)
+            webBlocker = { target, text ->
+                AssistantHandoff.webBlocker(target, text, uiState.pendingWebDraft?.service, target in storedDrafts)
             },
-            onOpenMuse = { text ->
-                viewModel.stageVaultWebDraftReply(WebAiService.MUSE, text).also { staged ->
+            onOpenWeb = { target, text ->
+                viewModel.stageVaultWebDraftReply(target, text).also { staged ->
                     if (staged) handoffText = null
                 }
             },

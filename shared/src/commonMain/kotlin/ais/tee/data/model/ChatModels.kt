@@ -14,6 +14,8 @@ enum class WebAiService(
     val description: String,
     val brandHexColor: Long,
     val browserOnly: Boolean = false,
+    /** The page only works with a desktop user agent; the site-mode toggle can still switch it. */
+    val desktopByDefault: Boolean = false,
 ) {
     CLAUDE(
         id = "claude",
@@ -154,6 +156,15 @@ enum class WebAiService(
         url = "https://muse.ai/",
         description = "Meta Muse personal AI agent with account chat and connected apps",
         brandHexColor = 0xFF0668E1,
+    ),
+    DOTS(
+        id = "dots",
+        displayName = "OpenAI dots",
+        shortName = "Dots",
+        url = "https://chatgpt.com/dots",
+        description = "Your dot: an always-on agent on its own cloud computer",
+        brandHexColor = 0xFF10A37F,
+        desktopByDefault = true,
     ),
     ;
 

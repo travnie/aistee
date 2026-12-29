@@ -3,26 +3,42 @@ package ais.tee.ui.screens
 import ais.tee.data.model.WebAiService
 import ais.tee.data.preferences.WebChatDraftStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssistantHandoffTest {
     @Test
-    fun museAcceptsATaskOnlyWithinTheWebDraftLimits() {
-        assertNull(AssistantHandoff.museBlocker("x".repeat(WebChatDraftStore.MAX_DRAFT_CHARS), null, false))
-        assertEquals("Write the task first.", AssistantHandoff.museBlocker(" \n", null, false))
-        assertNotNull(AssistantHandoff.museBlocker("x".repeat(WebChatDraftStore.MAX_DRAFT_CHARS + 1), null, false))
+    fun webDraftAcceptsATaskOnlyWithinTheLimits() {
+        assertNull(blocker("x".repeat(WebChatDraftStore.MAX_DRAFT_CHARS)))
+        assertEquals("Write the task first.", blocker(" \n"))
+        assertNotNull(blocker("x".repeat(WebChatDraftStore.MAX_DRAFT_CHARS + 1)))
     }
 
     @Test
-    fun museNeverReplacesAnUnfinishedDraft() {
+    fun webDraftNeverReplacesAnUnfinishedDraft() {
         assertEquals(
             "Finish the pending ${WebAiService.CLAUDE.shortName} draft first.",
-            AssistantHandoff.museBlocker("task", WebAiService.CLAUDE, false),
+            blocker("task", pending = WebAiService.CLAUDE),
         )
-        assertEquals("Finish the saved Muse draft first.", AssistantHandoff.museBlocker("task", null, true))
+        assertEquals("Finish the saved Dots draft first.", blocker("task", WebAiService.DOTS, stored = true))
     }
+
+    @Test
+    fun dotsOpenWithTheDesktopSiteAndChatGptStaysMobile() {
+        assertEquals("https://chatgpt.com/dots", WebAiService.DOTS.url)
+        assertTrue(WebAiService.DOTS.desktopByDefault)
+        assertFalse(WebAiService.CHATGPT.desktopByDefault)
+    }
+
+    private fun blocker(
+        text: String,
+        target: WebAiService = WebAiService.MUSE,
+        pending: WebAiService? = null,
+        stored: Boolean = false,
+    ) = AssistantHandoff.webBlocker(target, text, pending, stored)
 
     @Test
     fun dotEmailHasOneRecipientAndTheUnchangedTask() {

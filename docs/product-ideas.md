@@ -399,7 +399,6 @@ Detailed auth, routing and account-plan mechanics belong in [provider-runtime.md
 Muse and dot handoff [shipped](implemented.md). Remaining:
 
 - **Grok Bot relay (untested):** optional user-owned HTTPS MCP server, never required. Aistee calls a [routine webhook](https://docs.grok.com/grok-bot/routine-triggers#webhooks) with a task ID and the reviewed text; the Bot works on its own computer and calls the relay's `reply(task_id, text)` tool ([MCP support](https://docs.grok.com/grok-bot/mcp)); Aistee fetches the reply. A webhook `200` only means the request was accepted. The webhook key is a secret (Keystore, no backup/export/logs), each send needs confirmation and replies are untrusted data.
-- **dots on the web:** check `chatgpt.com/dots` in the ChatGPT tab in desktop mode on a signed-in phone. OpenAI [does not support mobile web](https://help.openai.com/articles/20001530); if desktop mode works, replies stay in Aistee and email becomes the fallback.
 
 ## Grok / xAI direct provider plan
 

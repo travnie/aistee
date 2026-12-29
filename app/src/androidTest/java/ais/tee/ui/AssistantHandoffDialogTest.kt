@@ -1,5 +1,6 @@
 package ais.tee.ui
 
+import ais.tee.data.model.WebAiService
 import ais.tee.data.skills.ActiveSkillToolAction
 import ais.tee.ui.screens.AssistantHandoff
 import ais.tee.ui.screens.AssistantHandoffDialog
@@ -23,31 +24,31 @@ class AssistantHandoffDialogTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun handsTheEditedTaskToMuseOrTheDotOnlyOnTap() {
-        val muse = mutableListOf<String>()
+    fun handsTheEditedTaskToAnAssistantOnlyOnTap() {
+        val web = mutableListOf<Pair<WebAiService, String>>()
         val emails = mutableListOf<ActiveSkillToolAction.Email>()
         composeRule.setContent {
             AssistantHandoffDialog(
                 initialText = "",
                 initialAddress = "",
-                museBlocker = { AssistantHandoff.museBlocker(it, null, false) },
-                onOpenMuse = { muse.add(it) },
+                webBlocker = { target, text -> AssistantHandoff.webBlocker(target, text, null, false) },
+                onOpenWeb = { target, text -> web.add(target to text) },
                 onEmailDot = { emails.add(it) },
                 onCopy = {},
                 onDismiss = {},
             )
         }
 
-        composeRule.onNodeWithTag("handoff_muse").assertIsNotEnabled()
+        composeRule.onNodeWithTag("handoff_web_muse").assertIsNotEnabled()
         composeRule.onNodeWithTag("handoff_task").performTextReplacement("Check the weather")
         composeRule.onNodeWithTag("handoff_dot").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("handoff_dot_address").performScrollTo().performTextInput("dot@example.com")
-        assertEquals(emptyList<String>(), muse)
+        assertEquals(emptyList<Pair<WebAiService, String>>(), web)
 
-        composeRule.onNodeWithTag("handoff_muse").performScrollTo().assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("handoff_web_dots").performScrollTo().assertIsEnabled().performClick()
         composeRule.onNodeWithTag("handoff_dot").performScrollTo().assertIsEnabled().performClick()
 
-        assertEquals(listOf("Check the weather"), muse)
+        assertEquals(listOf(WebAiService.DOTS to "Check the weather"), web)
         assertEquals(listOf("dot@example.com"), emails.single().to)
         assertEquals("Check the weather", emails.single().body)
     }

@@ -939,7 +939,7 @@ internal fun WebChatScreen(
             }
         }
     }
-    val isDesktopMode = desktopModes[selectedService] == true
+    val isDesktopMode = desktopModes[selectedService] ?: selectedService.desktopByDefault
     val studioPrompt = studioPromptForWebChat(uiState.renderedInstructions)
 
     fun clearAllProviderWebSessions() {
@@ -1502,7 +1502,7 @@ internal fun WebChatScreen(
                             AndroidView(
                         factory = { ctx ->
                             val pendingDesktopMode = pendingDesktopModes[service]
-                            val initialDesktopMode = pendingDesktopMode ?: (desktopModes[service] == true)
+                            val initialDesktopMode = pendingDesktopMode ?: (desktopModes[service] ?: service.desktopByDefault)
                             createConfiguredWebView(
                                 context = ctx,
                                 service = service,
