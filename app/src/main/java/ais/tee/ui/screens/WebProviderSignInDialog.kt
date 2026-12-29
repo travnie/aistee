@@ -63,9 +63,9 @@ internal fun WebProviderSignInDialog(
                 if (selected == ProviderIdentityMethod.GOOGLE || capabilities.googleBrowserAdvice) {
                     Text(stringResource(R.string.web_sign_in_google_hint))
                 }
+                Text(stringResource(R.string.web_sign_in_passkey_hint))
                 if (canOpenInApp) {
                     Text(stringResource(R.string.web_sign_in_app_hint))
-                    Text(stringResource(R.string.web_sign_in_passkey_hint))
                 }
                 Button(
                     onClick = onOpenInApp,
