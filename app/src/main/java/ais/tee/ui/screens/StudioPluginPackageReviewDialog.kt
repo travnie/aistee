@@ -3,6 +3,7 @@ package ais.tee.ui.screens
 import ais.tee.data.skills.StudioPackageAdapters
 import ais.tee.data.skills.StudioPackageFiles
 import ais.tee.data.skills.StudioPackageHost
+import ais.tee.data.skills.StudioSkillLinkCheck
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,9 @@ internal fun StudioPluginPackageReviewDialog(
 ) {
     val exportDraft = remember(draft, host) {
         runCatching { StudioPackageAdapters.forHost(draft, host) }
+    }
+    val linkWarnings = remember(draft, host) {
+        StudioSkillLinkCheck.warnings(exportDraft.getOrNull() ?: draft)
     }
     var inspectFiles by remember(draft, host) { mutableStateOf(false) }
     AlertDialog(
@@ -91,6 +95,21 @@ internal fun StudioPluginPackageReviewDialog(
                     derived.paths.sorted().forEach { path ->
                         val size = derived.attachments[path]?.size
                         Text(if (size == null) path else "$path · $size B", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (linkWarnings.isNotEmpty()) {
+                    Text(
+                        "Warning: a SKILL.md links to a file or folder this package does not contain. " +
+                            "The export is not blocked.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    linkWarnings.take(10).forEach { warning ->
+                        Text("${warning.skillPath} · ${warning.target}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (linkWarnings.size > 10) {
+                        Text("and ${linkWarnings.size - 10} more",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 exportDraft.getOrNull()?.let { derived ->
