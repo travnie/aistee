@@ -117,6 +117,8 @@ internal class PortablePromptBackupDraft(val document: TextDocument, val exporte
 data class AssistantHandoffDraft(
     val conversationId: String?,
     val text: String,
+    /** Null until the user edits the saved address. */
+    val address: String? = null,
 ) {
     override fun toString(): String = "AssistantHandoffDraft(text=<redacted>)"
 }
@@ -921,6 +923,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAssistantHandoff(draft: AssistantHandoffDraft?) {
         _uiState.update { it.copy(assistantHandoff = draft) }
+    }
+
+    fun updateAssistantHandoff(change: (AssistantHandoffDraft) -> AssistantHandoffDraft) {
+        _uiState.update { it.copy(assistantHandoff = it.assistantHandoff?.let(change)) }
     }
 
     fun selectWebService(service: WebAiService) {

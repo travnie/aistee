@@ -76,7 +76,7 @@ internal object AssistantHandoff {
 
 /**
  * The task text stays in memory, so text from an incognito chat never reaches saved instance state; the
- * caller holds it through [onTaskChange] across activity recreation. Failures keep the dialog open.
+ * caller holds it and the address through the change callbacks across activity recreation. Failures keep the dialog open.
  */
 @Composable
 internal fun AssistantHandoffDialog(
@@ -88,6 +88,7 @@ internal fun AssistantHandoffDialog(
     onCopy: (String) -> Unit,
     onDismiss: () -> Unit,
     onTaskChange: (String) -> Unit = {},
+    onAddressChange: (String) -> Unit = {},
 ) {
     var task by remember { mutableStateOf(initialText) }
     var address by remember { mutableStateOf(initialAddress) }
@@ -110,7 +111,7 @@ internal fun AssistantHandoffDialog(
                 )
                 OutlinedTextField(
                     value = task,
-                    onValueChange = { task = it; failure = null; onTaskChange(it) },
+                    onValueChange = { task = it; failure = null; mailOpened = false; onTaskChange(it) },
                     label = { Text("Task") },
                     modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).testTag("handoff_task"),
                 )
@@ -132,6 +133,8 @@ internal fun AssistantHandoffDialog(
                     onValueChange = {
                         address = it.take(AssistantHandoff.MAX_ADDRESS_CHARS)
                         failure = null
+                        mailOpened = false
+                        onAddressChange(address)
                     },
                     label = { Text("Your dot's email address") },
                     supportingText = { Text("Send from the address you use to sign in to ChatGPT.") },

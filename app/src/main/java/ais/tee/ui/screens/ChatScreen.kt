@@ -855,16 +855,25 @@ private fun NativeChatDetailPane(
 
     uiState.assistantHandoff?.takeIf { it.conversationId == handoffChatId }?.let { handoff ->
         val handoffStore = remember { AssistantHandoffPreferencesStore(context.applicationContext) }
-        val storedDrafts = remember {
-            val drafts = WebChatDraftStore(context.noBackupFilesDir)
-            AssistantHandoff.webTargets.filterTo(mutableSetOf()) { drafts.peek(it) != null }
+        val storedDrafts by produceState<Set<WebAiService>?>(null) {
+            value = withContext(Dispatchers.IO) {
+                val drafts = WebChatDraftStore(context.noBackupFilesDir)
+                AssistantHandoff.webTargets.filterTo(mutableSetOf()) { drafts.peek(it) != null }
+            }
         }
+        val savedAddress = remember { handoffStore.loadDotAddress() }
         AssistantHandoffDialog(
             initialText = handoff.text,
-            onTaskChange = ::setHandoff,
-            initialAddress = remember { handoffStore.loadDotAddress() },
+            onTaskChange = { text -> viewModel.updateAssistantHandoff { it.copy(text = text) } },
+            onAddressChange = { address -> viewModel.updateAssistantHandoff { it.copy(address = address) } },
+            initialAddress = handoff.address ?: savedAddress,
             webBlocker = { target, text ->
-                AssistantHandoff.webBlocker(target, text, uiState.pendingWebDraft?.service, target in storedDrafts)
+                val drafts = storedDrafts
+                if (drafts == null) {
+                    "Checking saved drafts…"
+                } else {
+                    AssistantHandoff.webBlocker(target, text, uiState.pendingWebDraft?.service, target in drafts)
+                }
             },
             onOpenWeb = { target, text ->
                 viewModel.stageVaultWebDraftReply(target, text).also { staged ->
