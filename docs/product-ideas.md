@@ -394,11 +394,18 @@ Treat account/subscription access as another explicit runtime/funding source bes
 
 Detailed auth, routing and account-plan mechanics belong in [provider-runtime.md](provider-runtime.md).
 
+## Assistant handoff follow-ups
+
+Muse and dot handoff [shipped](implemented.md). Remaining:
+
+- **Grok Bot relay (untested):** optional user-owned HTTPS MCP server, never required. Aistee calls a [routine webhook](https://docs.grok.com/grok-bot/routine-triggers#webhooks) with a task ID and the reviewed text; the Bot works on its own computer and calls the relay's `reply(task_id, text)` tool ([MCP support](https://docs.grok.com/grok-bot/mcp)); Aistee fetches the reply. A webhook `200` only means the request was accepted. The webhook key is a secret (Keystore, no backup/export/logs), each send needs confirmation and replies are untrusted data.
+- **dots on the web:** check `chatgpt.com/dots` in the ChatGPT tab in desktop mode on a signed-in phone. OpenAI [does not support mobile web](https://help.openai.com/articles/20001530); if desktop mode works, replies stay in Aistee and email becomes the fallback.
+
 ## Grok / xAI direct provider plan
 
 Keep Grok Web, xAI developer API, official Grok app/Bot and SuperGrok billing separate; a native xAI route should use its own API key, live model discovery and provider capability checks, preferring Responses-style capabilities where supported.
 
-Do not reuse consumer cookies, infer API entitlement from a Web login, or treat Grok Bot deep links as a public integration contract; file uploads need explicit provider-side lifecycle/retention handling.
+Do not reuse consumer cookies or infer API entitlement from a Web login; file uploads need explicit provider-side lifecycle/retention handling. Grok Bot has documented [deep links](https://docs.grok.com/grok-bot/deep-links) and [routine webhooks](https://docs.grok.com/grok-bot/routine-triggers); use only what those pages state.
 
 Current provider research lives in [provider-capability-research.md](provider-capability-research.md).
 

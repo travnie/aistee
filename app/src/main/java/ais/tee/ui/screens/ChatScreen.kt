@@ -8,6 +8,7 @@ import ais.tee.data.model.AiProvider
 import ais.tee.data.model.brandMark
 import ais.tee.data.model.modelBrandMark
 import ais.tee.ui.components.AiBrandIcon
+import ais.tee.data.model.WebAiService
 import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.CapabilityDecision
 import ais.tee.data.model.MAX_NATIVE_STAR_NOTE_CHARS
@@ -34,7 +35,10 @@ import ais.tee.data.model.spreadTimelineOffsets
 import ais.tee.data.model.starredMessages
 import ais.tee.data.model.supportedApiProcessingModes
 import ais.tee.data.model.thinNativeChatTimeline
+import ais.tee.data.preferences.AssistantHandoffPreferencesStore
+import ais.tee.data.preferences.WebChatDraftStore
 import ais.tee.data.skills.ActiveSkillCardActivity
+import ais.tee.data.skills.ActiveSkillToolPerformer
 import ais.tee.notifications.NativeChatNotificationPreferences
 import ais.tee.notifications.NativeChatNotificationPreferencesStore
 import ais.tee.notifications.NativeChatNotificationPublisher
@@ -511,6 +515,8 @@ private fun NativeChatDetailPane(
     var viewingTable by remember { mutableStateOf<MarkdownTable?>(null) }
     // Keyed by chat so a quote can never land in a different conversation's draft.
     var selectingMessage by remember(uiState.nativeChat.activeConversation?.id) { mutableStateOf<ModelChatMessage?>(null) }
+    // Memory only: the task may come from an incognito chat.
+    var handoffText by remember(uiState.nativeChat.activeConversation?.id) { mutableStateOf<String?>(null) }
     var showStarredMessages by remember { mutableStateOf(false) }
     var editingStarNoteId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCsvExport by remember { mutableStateOf<String?>(null) }
@@ -836,6 +842,48 @@ private fun NativeChatDetailPane(
                     viewModel.showSnackbar("Quote added to your reply. Nothing is sent until you tap Send.")
                 }
             },
+            onHandOff = { excerpt ->
+                selectingMessage = null
+                handoffText = excerpt
+            },
+        )
+    }
+
+    handoffText?.let { initialText ->
+        val handoffStore = remember { AssistantHandoffPreferencesStore(context.applicationContext) }
+        val hasStoredMuseDraft = remember {
+            WebChatDraftStore(context.noBackupFilesDir).peek(WebAiService.MUSE) != null
+        }
+        AssistantHandoffDialog(
+            initialText = initialText,
+            initialAddress = remember { handoffStore.loadDotAddress() },
+            museBlocker = { text ->
+                AssistantHandoff.museBlocker(text, uiState.pendingWebDraft?.service, hasStoredMuseDraft)
+            },
+            onOpenMuse = { text ->
+                viewModel.stageVaultWebDraftReply(WebAiService.MUSE, text).also { staged ->
+                    if (staged) handoffText = null
+                }
+            },
+            onEmailDot = { email ->
+                val outcome = ActiveSkillToolPerformer.perform(context, email)
+                (outcome == ActiveSkillToolPerformer.OPENED_EMAIL_COMPOSER).also { opened ->
+                    if (opened) {
+                        handoffStore.saveDotAddress(email.to.single())
+                        handoffText = null
+                    }
+                }
+            },
+            onCopy = { text ->
+                val copied = copyPlainTextToClipboard(
+                    context = context,
+                    label = "Assistant task",
+                    text = text,
+                    sensitive = true,
+                )
+                viewModel.showSnackbar(if (copied) "Task copied." else "Could not copy the task.")
+            },
+            onDismiss = { handoffText = null },
         )
     }
 
@@ -1121,6 +1169,14 @@ private fun NativeChatDetailPane(
                                             ),
                                         )
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text("Hand off to assistant") },
+                                        onClick = {
+                                            showChatActionsMenu = false
+                                            handoffText = promptInput
+                                        },
+                                        modifier = Modifier.testTag("btn_assistant_handoff"),
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Use Markdown draft as prompt") },
                                         leadingIcon = {
@@ -3419,6 +3475,7 @@ internal fun SelectMessageTextDialog(
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
     onQuote: (String) -> Unit,
+    onHandOff: ((String) -> Unit)? = null,
 ) {
     var value by remember(messageId) { mutableStateOf(TextFieldValue(text)) }
     val selection = value.selection
@@ -3461,7 +3518,16 @@ internal fun SelectMessageTextDialog(
             }
         },
         dismissButton = {
-            Row {
+            FlowRow {
+                if (onHandOff != null) {
+                    TextButton(
+                        onClick = { onHandOff(excerpt) },
+                        enabled = excerpt.isNotBlank(),
+                        modifier = Modifier.testTag("btn_handoff_selection"),
+                    ) {
+                        Text("Hand off")
+                    }
+                }
                 TextButton(
                     onClick = { onCopy(excerpt) },
                     enabled = excerpt.isNotEmpty(),
