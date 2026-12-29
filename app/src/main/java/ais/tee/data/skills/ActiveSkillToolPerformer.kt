@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
 internal object ActiveSkillToolPerformer {
     const val OPENED_DIALER = "Opened the dialer."
     const val OPENED_SMS_COMPOSER = "Opened the SMS composer."
+    const val OPENED_EMAIL_COMPOSER = "Opened the email composer; nothing was sent."
     const val HANDOFF_BLOCKED = "Android blocked this handoff."
 
     fun perform(context: Context, action: ActiveSkillToolAction): String = when (action) {
@@ -52,7 +53,7 @@ internal object ActiveSkillToolPerformer {
                 .putExtra(Intent.EXTRA_EMAIL, action.to.toTypedArray())
                 .putExtra(Intent.EXTRA_SUBJECT, action.subject)
                 .putExtra(Intent.EXTRA_TEXT, action.body),
-            opened = "Opened the email composer; nothing was sent.",
+            opened = OPENED_EMAIL_COMPOSER,
             missing = "No email app is available.",
         )
         is ActiveSkillToolAction.OpenDialer -> startOrExplain(

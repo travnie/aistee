@@ -113,6 +113,16 @@ data class NativeChatNavigationRequest(
 /** [omitted]: unreadable or non-portable prompts left out of [document]. */
 internal class PortablePromptBackupDraft(val document: TextDocument, val exported: Int, val omitted: Int)
 
+/** An open assistant handoff. Memory only: it survives activity recreation and is never saved. */
+data class AssistantHandoffDraft(
+    val conversationId: String?,
+    val text: String,
+    /** Null until the user edits the saved address. */
+    val address: String? = null,
+) {
+    override fun toString(): String = "AssistantHandoffDraft(text=<redacted>)"
+}
+
 data class PendingWebDraft(
     val id: String,
     val service: WebAiService,
@@ -325,6 +335,7 @@ data class StudioUiState(
     val incomingShareId: Long = 0L,
     val pendingWebShare: PendingWebShare? = null,
     val pendingWebDraft: PendingWebDraft? = null,
+    val assistantHandoff: AssistantHandoffDraft? = null,
 
     // Integrated Multi-Provider AI Chat
     val nativeChat: NativeChatArchive = NativeChatArchive(),
@@ -908,6 +919,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 state
             }
         }
+    }
+
+    fun setAssistantHandoff(draft: AssistantHandoffDraft?) {
+        _uiState.update { it.copy(assistantHandoff = draft) }
+    }
+
+    fun updateAssistantHandoff(change: (AssistantHandoffDraft) -> AssistantHandoffDraft) {
+        _uiState.update { it.copy(assistantHandoff = it.assistantHandoff?.let(change)) }
     }
 
     fun selectWebService(service: WebAiService) {

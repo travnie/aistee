@@ -939,7 +939,7 @@ internal fun WebChatScreen(
             }
         }
     }
-    val isDesktopMode = desktopModes[selectedService] == true
+    val isDesktopMode = desktopModes[selectedService] ?: selectedService.desktopByDefault
     val studioPrompt = studioPromptForWebChat(uiState.renderedInstructions)
 
     fun clearAllProviderWebSessions() {
@@ -1502,7 +1502,7 @@ internal fun WebChatScreen(
                             AndroidView(
                         factory = { ctx ->
                             val pendingDesktopMode = pendingDesktopModes[service]
-                            val initialDesktopMode = pendingDesktopMode ?: (desktopModes[service] == true)
+                            val initialDesktopMode = pendingDesktopMode ?: (desktopModes[service] ?: service.desktopByDefault)
                             createConfiguredWebView(
                                 context = ctx,
                                 service = service,
@@ -2573,25 +2573,27 @@ private fun WebChatToolbar(
                                 onShowDiagnostics()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text(if (isDesktopMode) "Use mobile site" else "Use desktop site") },
-                            leadingIcon = {
-                                Icon(
-                                    if (isDesktopMode) Icons.Default.Smartphone else Icons.Default.Laptop,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                if (activityTracked) {
-                                    onToggleDesktopMode()
-                                } else {
-                                    onShowSnackbar(
-                                        "Display mode switching is disabled until ${selectedService.shortName} activity tracking is on and verified."
+                        if (!selectedService.desktopByDefault) {
+                            DropdownMenuItem(
+                                text = { Text(if (isDesktopMode) "Use mobile site" else "Use desktop site") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isDesktopMode) Icons.Default.Smartphone else Icons.Default.Laptop,
+                                        contentDescription = null
                                     )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (activityTracked) {
+                                        onToggleDesktopMode()
+                                    } else {
+                                        onShowSnackbar(
+                                            "Display mode switching is disabled until ${selectedService.shortName} activity tracking is on and verified."
+                                        )
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Open provider in browser tab") },
                             leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
