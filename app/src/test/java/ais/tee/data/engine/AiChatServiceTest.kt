@@ -1029,7 +1029,12 @@ class AiChatServiceTest {
         assertEquals("default", payload(ApiProcessingMode.STANDARD).getValue("service_tier").jsonPrimitive.content)
         assertEquals("flex", payload(ApiProcessingMode.FLEX).getValue("service_tier").jsonPrimitive.content)
         assertEquals("fast", payload(ApiProcessingMode.FAST).getValue("service_tier").jsonPrimitive.content)
-        assertTrue(runCatching { payload(ApiProcessingMode.FLEX, "gpt-6.2-sol") }.exceptionOrNull() is IllegalArgumentException)
+        for (model in listOf("gpt-5.6", "gpt-6-astra", "gpt-6.1-sol")) {
+            assertEquals("flex", payload(ApiProcessingMode.FLEX, model).getValue("service_tier").jsonPrimitive.content)
+        }
+        for (model in listOf("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra")) {
+            assertTrue(runCatching { payload(ApiProcessingMode.FLEX, model) }.exceptionOrNull() is IllegalArgumentException)
+        }
     }
 
     @Test
