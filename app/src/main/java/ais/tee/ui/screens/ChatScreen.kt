@@ -59,6 +59,7 @@ import ais.tee.ui.viewmodel.openAiWebSearchEligible
 import ais.tee.ui.viewmodel.claudeDocumentCitationsEligible
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.widget.Toast
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
@@ -2773,6 +2774,7 @@ fun ApiKeySettingsDialog(
     ) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     var geminiKey by remember { mutableStateOf(currentKeys.geminiKey) }
     var openAiKey by remember { mutableStateOf(currentKeys.openAiKey) }
     var claudeKey by remember { mutableStateOf(currentKeys.claudeKey) }
@@ -2852,10 +2854,18 @@ fun ApiKeySettingsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = {
-                    uriHandler.openUri("https://developers.openai.com/api/docs/guides/chatgpt-api-credits")
+                    try {
+                        uriHandler.openUri("https://developers.openai.com/api/docs/guides/chatgpt-api-credits")
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
+                    }
                 }) { Text("API credit eligibility and claim") }
                 TextButton(onClick = {
-                    uriHandler.openUri("https://platform.openai.com/settings/organization/billing/credit-grants")
+                    try {
+                        uriHandler.openUri("https://platform.openai.com/settings/organization/billing/credit-grants")
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
+                    }
                 }) { Text("View API credit grants") }
 
                 ChatGptPlanSection()

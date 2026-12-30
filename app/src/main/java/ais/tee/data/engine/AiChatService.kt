@@ -658,7 +658,10 @@ class AiChatService(
                 )
                 .build()
             val uploaded = json.parseToJsonElement(
-                executeCancellableJson(openAiBatchRequest("files", apiKey).post(upload).build())
+                executeCancellableJson(
+                    openAiBatchRequest("files", apiKey).post(oneShotProviderBody(upload)).build(),
+                    client = scopedProviderHttpClient,
+                )
             ).jsonObject
             val fileId = uploaded["id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
                 ?: throw IOException("OpenAI batch upload is missing file id")
@@ -671,7 +674,8 @@ class AiChatService(
             parseOpenAiBatch(
                 executeCancellableJson(
                     openAiBatchRequest("batches", apiKey)
-                        .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())).build()
+                        .post(oneShotProviderBody(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType()))).build(),
+                    client = scopedProviderHttpClient,
                 )
             )
         }

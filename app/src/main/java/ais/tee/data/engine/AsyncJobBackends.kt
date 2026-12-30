@@ -41,8 +41,8 @@ internal interface AsyncJobBackend {
         service: AiChatService, prompt: String, model: String, apiKey: String,
         completionWindow: OpenAiCompletionWindow = OpenAiCompletionWindow.SOONEST,
     ): StartedAsyncJob
-    /** Best-effort remote cancellation when the local record could not be saved. */
-    suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String)
+    /** Best-effort remote cancellation when the local record could not be saved. True only when cancellation is confirmed. */
+    suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean
 
     suspend fun refresh(context: Context, jobId: String, service: AiChatService): AsyncJobRefreshResult?
     suspend fun cancel(context: Context, jobId: String, service: AiChatService): AsyncProviderJob?
@@ -91,8 +91,9 @@ internal object OpenAiBackgroundJobBackend : AsyncJobBackend {
         )
     }
 
-    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String) {
+    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
         service.cancelOpenAiBackgroundResponse(responseId = remoteId, apiKey = apiKey)
+        return true
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =
@@ -133,8 +134,9 @@ internal object OpenAiBatchJobBackend : AsyncJobBackend {
         )
     }
 
-    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String) {
-        service.cancelOpenAiBatch(remoteId, apiKey)
+    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
+        val snapshot = service.cancelOpenAiBatch(remoteId, apiKey)
+        return snapshot.state == AsyncProviderJobState.CANCELLED
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =
@@ -171,8 +173,9 @@ internal object ClaudeBatchJobBackend : AsyncJobBackend {
         return StartedAsyncJob(remoteId = snapshot.remoteId, model = model, state = AsyncProviderJobState.RUNNING)
     }
 
-    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String) {
+    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
         service.cancelClaudeBatch(remoteId, apiKey)
+        return true
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =
@@ -220,8 +223,9 @@ internal object GeminiBatchJobBackend : AsyncJobBackend {
         )
     }
 
-    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String) {
+    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
         service.cancelGeminiBatch(remoteId, apiKey)
+        return true
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =

@@ -54,7 +54,19 @@ internal suspend fun cancelOpenAiBatchJob(
     } catch (_: Exception) {
         // Cancellation can race with completion; reconcile before deciding whether work stopped.
         cancelAccepted = false
-        service.retrieveOpenAiBatch(job.remoteId, apiKey)
+        try {
+            service.retrieveOpenAiBatch(job.remoteId, apiKey)
+        } catch (cancelledDuringReconcile: CancellationException) {
+            throw cancelledDuringReconcile
+        } catch (_: Exception) {
+            val persisted = markBatchJobApiKeyUnavailable(
+                store,
+                job,
+                "Cancel request failed; job is still running.",
+            )
+            BatchJobWork.enqueue(appContext, jobId, OPENAI_BATCH_WORK_NAME_PREFIX, OPENAI_BATCH_MAX_POLL_ATTEMPTS)
+            return persisted
+        }
     }
     val result = service.retrieveOpenAiBatchResult(snapshot, apiKey)
     val persisted = persistOpenAiBatchState(
