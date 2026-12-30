@@ -68,7 +68,16 @@ internal suspend fun cancelOpenAiBatchJob(
             return persisted
         }
     }
-    val result = service.retrieveOpenAiBatchResult(snapshot, apiKey)
+    val result = try {
+        service.retrieveOpenAiBatchResult(snapshot, apiKey)
+    } catch (cancelledDuringResult: CancellationException) {
+        throw cancelledDuringResult
+    } catch (error: Exception) {
+        if (job.needsPolling) {
+            BatchJobWork.enqueue(appContext, jobId, OPENAI_BATCH_WORK_NAME_PREFIX, OPENAI_BATCH_MAX_POLL_ATTEMPTS)
+        }
+        throw error
+    }
     val persisted = persistOpenAiBatchState(
         appContext, job, result,
         pendingMessage = when {
