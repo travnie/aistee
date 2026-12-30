@@ -2067,10 +2067,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             modelName
         }
-        if (normalizedModel != state.selectedChatModel) revokeNativeMcpSession()
+        val resetFlex = state.apiProcessingMode == ApiProcessingMode.FLEX &&
+            provider == AiProvider.CHATGPT && !supportsOpenAiFlex(normalizedModel)
+        if (normalizedModel != state.selectedChatModel || resetFlex) revokeNativeMcpSession()
         updateActiveNativeConversation { conversation ->
             conversation.copy(
                 selectedModel = normalizedModel,
+                apiProcessingMode = if (resetFlex) ApiProcessingMode.AUTO else conversation.apiProcessingMode,
                 deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(
                     provider,
                     normalizedModel,
@@ -2078,6 +2081,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ),
             )
         }
+        if (resetFlex) showSnackbar("Flex is unavailable for this model; processing changed to Auto.")
     }
 
     fun setApiProcessingMode(mode: ApiProcessingMode) {
