@@ -1604,7 +1604,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             trimmedPrompt.length > MAX_BACKGROUND_JOB_PROMPT_CHARS -> return showSnackbar("Job prompt is too large.")
             resolvedModel.isEmpty() -> return showSnackbar("Choose a ${provider.shortName} model.")
             completionWindow != OpenAiCompletionWindow.SOONEST &&
-                (backend.provider != AiProvider.CHATGPT || backend.kind != AsyncProviderJobKind.BACKGROUND_RESPONSE ||
+                (!backend.supportsCompletionWindows ||
                     !supportsOpenAiDiscountedBackground(resolvedModel)) ->
                 return showSnackbar("This job does not support a discounted completion window.")
             apiKey.isBlank() -> return showSnackbar(backend.missingKeyMessage)

@@ -34,6 +34,8 @@ internal interface AsyncJobBackend {
     val startLabel: String
     val missingKeyMessage: String
     val modelOptions: List<String> get() = provider.availableModels
+    /** Discounted completion windows are offered only by backends that support them. */
+    val supportsCompletionWindows: Boolean get() = false
 
     fun apiKey(config: ApiKeyConfig): String
 
@@ -67,6 +69,7 @@ internal object OpenAiBackgroundJobBackend : AsyncJobBackend {
     override val provider = AiProvider.CHATGPT
     override val modelOptions = (openAiDiscountedBackgroundModels + provider.availableModels).toList()
     override val kind = AsyncProviderJobKind.BACKGROUND_RESPONSE
+    override val supportsCompletionWindows = true
     override val label = "OpenAI background"
     override val description =
         "Long OpenAI Responses can run asynchronously while Aistee polls durable status in the background. " +
@@ -92,8 +95,8 @@ internal object OpenAiBackgroundJobBackend : AsyncJobBackend {
     }
 
     override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
-        service.cancelOpenAiBackgroundResponse(responseId = remoteId, apiKey = apiKey)
-        return true
+        val snapshot = service.cancelOpenAiBackgroundResponse(responseId = remoteId, apiKey = apiKey)
+        return snapshot.state == AsyncProviderJobState.CANCELLED
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =
@@ -174,8 +177,9 @@ internal object ClaudeBatchJobBackend : AsyncJobBackend {
     }
 
     override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
-        service.cancelClaudeBatch(remoteId, apiKey)
-        return true
+        val snapshot = service.cancelClaudeBatch(remoteId, apiKey)
+        if (!snapshot.ended) return false
+        return service.fetchClaudeBatchResult(remoteId, apiKey).state == AsyncProviderJobState.CANCELLED
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =
@@ -225,7 +229,8 @@ internal object GeminiBatchJobBackend : AsyncJobBackend {
 
     override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String): Boolean {
         service.cancelGeminiBatch(remoteId, apiKey)
-        return true
+        val snapshot = service.retrieveGeminiBatch(remoteId, apiKey)
+        return snapshot.state == AsyncProviderJobState.CANCELLED
     }
 
     override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =

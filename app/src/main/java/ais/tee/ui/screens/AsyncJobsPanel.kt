@@ -122,8 +122,7 @@ internal fun AsyncJobsPanel(
             }
         }
 
-        val isOpenAiBackground = backend.provider == AiProvider.CHATGPT &&
-            backend.kind == AsyncProviderJobKind.BACKGROUND_RESPONSE
+        val isOpenAiBackground = backend.supportsCompletionWindows
         val canDiscount = supportsOpenAiDiscountedBackground(selectedModel)
         val windowValid = completionWindow == OpenAiCompletionWindow.SOONEST ||
             (isOpenAiBackground && canDiscount)
