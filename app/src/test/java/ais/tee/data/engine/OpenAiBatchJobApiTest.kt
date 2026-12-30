@@ -107,7 +107,21 @@ class OpenAiBatchJobApiTest {
 
     @Test
     fun perRequestErrorTakesPriorityOverAggregateFailure() = runBlocking {
-        val errorJsonl = """{"custom_id":"aistee-job","response":null,"error":{"code":"batch_expired","message":"Expired"}}"""
+        assertEquals(
+            AsyncProviderJobState.EXPIRED,
+            errorFileResult("failed", "batch_expired").state,
+        )
+    }
+
+    @Test
+    fun cancelledBatchErrorRowPreservesCancelledState() = runBlocking {
+        val result = errorFileResult("cancelled", "batch_cancelled")
+        assertEquals(AsyncProviderJobState.CANCELLED, result.state)
+        assertEquals("Request did not run.", result.errorMessage)
+    }
+
+    private suspend fun errorFileResult(status: String, code: String): BatchResultSnapshot {
+        val errorJsonl = """{"custom_id":"aistee-job","response":null,"error":{"code":"$code","message":"Request did not run."}}"""
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             assertEquals("/v1/files/file_error/content", chain.request().url.encodedPath)
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
@@ -115,10 +129,8 @@ class OpenAiBatchJobApiTest {
                 .body(errorJsonl.toResponseBody("application/json".toMediaType()))
                 .build()
         }.build()
-        val snapshot = service.parseOpenAiBatch("""{"id":"batch_1","status":"failed","error_file_id":"file_error"}""")
-        val result = AiChatService(client).retrieveOpenAiBatchResult(snapshot, "test-key")
-        assertEquals(AsyncProviderJobState.EXPIRED, result.state)
-        assertEquals("Expired", result.errorMessage)
+        val snapshot = service.parseOpenAiBatch("""{"id":"batch_1","status":"$status","error_file_id":"file_error"}""")
+        return AiChatService(client).retrieveOpenAiBatchResult(snapshot, "test-key")
     }
 
     @Test
