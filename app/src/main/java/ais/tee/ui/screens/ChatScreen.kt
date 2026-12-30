@@ -33,7 +33,9 @@ import ais.tee.data.model.quoteIntoNativeChatDraft
 import ais.tee.data.model.renderChatMarkdown
 import ais.tee.data.model.spreadTimelineOffsets
 import ais.tee.data.model.starredMessages
+import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.supportedApiProcessingModes
+import ais.tee.data.model.supportsOpenAiFlex
 import ais.tee.data.model.thinNativeChatTimeline
 import ais.tee.data.preferences.AssistantHandoffPreferencesStore
 import ais.tee.data.preferences.WebChatDraftStore
@@ -116,6 +118,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
@@ -1408,7 +1411,9 @@ private fun NativeChatDetailPane(
                             val processingModes = if (selectedProvider == AiProvider.CHATGPT && uiState.chatGptPlanClientId != null) {
                                 emptyList()
                             } else {
-                                selectedProvider.supportedApiProcessingModes()
+                                selectedProvider.supportedApiProcessingModes().filter { mode ->
+                                    mode != ApiProcessingMode.FLEX || supportsOpenAiFlex(uiState.selectedChatModel)
+                                }
                             }
                             val isRefreshingCatalog = selectedProvider in uiState.refreshingGatewayCatalogs
                             Spacer(Modifier.height(4.dp))
@@ -2767,6 +2772,7 @@ fun ApiKeySettingsDialog(
         customEndpointModel: String,
     ) -> Unit,
 ) {
+    val uriHandler = LocalUriHandler.current
     var geminiKey by remember { mutableStateOf(currentKeys.geminiKey) }
     var openAiKey by remember { mutableStateOf(currentKeys.openAiKey) }
     var claudeKey by remember { mutableStateOf(currentKeys.claudeKey) }
@@ -2839,6 +2845,18 @@ fun ApiKeySettingsDialog(
                         .fillMaxWidth()
                         .testTag("input_openai_api_key"),
                 )
+
+                Text(
+                    text = "Eligible ChatGPT Pro and Business subscribers can claim API credits for a linked API organization. Plus is not eligible. Use a project API key from the linked organization; credits are separate from sign-in plan usage, expire at renewal and may be followed by paid usage.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = {
+                    uriHandler.openUri("https://developers.openai.com/api/docs/guides/chatgpt-api-credits")
+                }) { Text("API credit eligibility and claim") }
+                TextButton(onClick = {
+                    uriHandler.openUri("https://platform.openai.com/settings/organization/billing/credit-grants")
+                }) { Text("View API credit grants") }
 
                 ChatGptPlanSection()
 

@@ -15,7 +15,7 @@ enum class ApiProcessingMode(
 ) {
     AUTO("Auto", "Use the provider or project default"),
     STANDARD("Standard", "Normal price and latency"),
-    FLEX("Flex", "Lower cost, slower and best-effort"),
+    FLEX("Flex", "Lower cost on supported older models; being retired"),
     FAST("Fast", "Higher cost, lower latency"),
 }
 
@@ -31,6 +31,29 @@ fun AiProvider.supportedApiProcessingModes(): List<ApiProcessingMode> = when (th
 
 fun AiProvider.normalizeApiProcessingMode(mode: ApiProcessingMode): ApiProcessingMode =
     mode.takeIf { it in supportedApiProcessingModes() } ?: ApiProcessingMode.AUTO
+
+// Flex is being retired; new OpenAI models do not support it.
+private val openAiFlexModels = setOf(
+    "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol",
+    "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.5-pro",
+    "gpt-5.4", "gpt-5.4-pro", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.2", "gpt-5.1",
+)
+
+fun supportsOpenAiFlex(model: String): Boolean = model in openAiFlexModels
+
+// Public beta: https://developers.openai.com/api/docs/guides/background#use-discounted-completion-windows
+val openAiDiscountedBackgroundModels = setOf(
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+)
+
+fun supportsOpenAiDiscountedBackground(model: String): Boolean = model in openAiDiscountedBackgroundModels
+
+@Serializable
+enum class OpenAiCompletionWindow(val apiValue: String, val label: String) {
+    SOONEST("soonest", "Soonest"),
+    TWO_HOURS("2h", "2h · 30% off"),
+    EIGHT_HOURS("8h", "8h · 40% off"),
+}
 
 val deepSeekLegacyAliases: Map<String, String> = mapOf(
     "deepseek-chat" to "none",

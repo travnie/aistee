@@ -1591,8 +1591,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         prompt: String,
         model: String,
         projectId: String,
+        kind: AsyncProviderJobKind? = null,
+        completionWindow: OpenAiCompletionWindow = OpenAiCompletionWindow.SOONEST,
     ) {
-        val backend = AsyncJobBackends.forProvider(provider) ?: return showSnackbar("This provider has no job API.")
+        val backend = AsyncJobBackends.forProvider(provider, kind) ?: return showSnackbar("This provider has no job API.")
         val trimmedPrompt = prompt.trim()
         val resolvedModel = model.trim()
         val state = _uiState.value
@@ -1601,6 +1603,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             trimmedPrompt.isEmpty() -> return showSnackbar("Enter a prompt for the job.")
             trimmedPrompt.length > MAX_BACKGROUND_JOB_PROMPT_CHARS -> return showSnackbar("Job prompt is too large.")
             resolvedModel.isEmpty() -> return showSnackbar("Choose a ${provider.shortName} model.")
+            completionWindow != OpenAiCompletionWindow.SOONEST &&
+                (backend.provider != AiProvider.CHATGPT || backend.kind != AsyncProviderJobKind.BACKGROUND_RESPONSE ||
+                    !supportsOpenAiDiscountedBackground(resolvedModel)) ->
+                return showSnackbar("This job does not support a discounted completion window.")
             apiKey.isBlank() -> return showSnackbar(backend.missingKeyMessage)
             state.projectLibrary.projects.none { it.id == projectId } ->
                 return showSnackbar("Choose a valid Project Library destination.")
@@ -1609,7 +1615,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 val started = withContext(Dispatchers.IO) {
-                    backend.start(aiChatService, trimmedPrompt, resolvedModel, apiKey)
+                    backend.start(aiChatService, trimmedPrompt, resolvedModel, apiKey, completionWindow)
                 }
                 val now = System.currentTimeMillis()
                 val stored = withContext(Dispatchers.IO) {
@@ -1624,6 +1630,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             state = started.state,
                             createdAtEpochMs = now,
                             errorMessage = started.errorMessage,
+                            openAiCompletionWindow = completionWindow,
                         ),
                     )
                 }

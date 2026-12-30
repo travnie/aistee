@@ -1017,8 +1017,8 @@ class AiChatServiceTest {
             modelName = TEST_OPENAI_MODEL,
         )
 
-        fun payload(mode: ApiProcessingMode) = service.buildOpenAiRequestPayload(
-            model = TEST_OPENAI_MODEL,
+        fun payload(mode: ApiProcessingMode, model: String = "gpt-6.1-terra") = service.buildOpenAiRequestPayload(
+            model = model,
             stream = false,
             systemInstruction = null,
             input = input,
@@ -1029,6 +1029,7 @@ class AiChatServiceTest {
         assertEquals("default", payload(ApiProcessingMode.STANDARD).getValue("service_tier").jsonPrimitive.content)
         assertEquals("flex", payload(ApiProcessingMode.FLEX).getValue("service_tier").jsonPrimitive.content)
         assertEquals("fast", payload(ApiProcessingMode.FAST).getValue("service_tier").jsonPrimitive.content)
+        assertTrue(runCatching { payload(ApiProcessingMode.FLEX, "gpt-6.2-sol") }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test

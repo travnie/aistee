@@ -35,6 +35,9 @@ import ais.tee.data.engine.AsyncJobBackends
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.AsyncProviderJob
 import ais.tee.data.model.AsyncProviderJobState
+import ais.tee.data.model.AsyncProviderJobKind
+import ais.tee.data.model.OpenAiCompletionWindow
+import ais.tee.data.model.supportsOpenAiDiscountedBackground
 import ais.tee.data.model.DEFAULT_PROJECT_ID
 import ais.tee.ui.viewmodel.StudioViewModel
 
@@ -46,6 +49,8 @@ internal fun AsyncJobsPanel(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var prompt by rememberSaveable { mutableStateOf("") }
     var provider by rememberSaveable { mutableStateOf(AiProvider.CHATGPT) }
+    var kind by rememberSaveable { mutableStateOf(AsyncProviderJobKind.BACKGROUND_RESPONSE) }
+    var completionWindow by rememberSaveable { mutableStateOf(OpenAiCompletionWindow.SOONEST) }
     var selectedModel by rememberSaveable { mutableStateOf(AiProvider.CHATGPT.defaultModel) }
     var selectedProjectId by rememberSaveable { mutableStateOf(DEFAULT_PROJECT_ID) }
 
@@ -72,20 +77,22 @@ internal fun AsyncJobsPanel(
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
         )
-        val backend = AsyncJobBackends.forProvider(provider) ?: AsyncJobBackends.all.first()
+        val backend = AsyncJobBackends.forProvider(provider, kind) ?: AsyncJobBackends.all.first()
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(AsyncJobBackends.all, key = { it.provider.id }) { option ->
+            items(AsyncJobBackends.all, key = { "${it.provider.id}:${it.kind.name}" }) { option ->
                 FilterChip(
                     selected = backend == option,
                     onClick = {
                         provider = option.provider
+                        kind = option.kind
+                        completionWindow = OpenAiCompletionWindow.SOONEST
                         selectedModel = option.provider.defaultModel
                     },
                     label = { Text(option.label) },
-                    modifier = Modifier.testTag("job_provider_${option.provider.id}"),
+                    modifier = Modifier.testTag(if (option.provider == AiProvider.CHATGPT && option.kind == AsyncProviderJobKind.BATCH) "job_provider_openai_batch" else "job_provider_${option.provider.id}"),
                 )
             }
         }
@@ -106,13 +113,39 @@ internal fun AsyncJobsPanel(
 
         Text("Model", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(backend.provider.availableModels) { model ->
+            items(backend.modelOptions) { model ->
                 FilterChip(
                     selected = model == selectedModel,
                     onClick = { selectedModel = model },
                     label = { Text(model) },
                 )
             }
+        }
+
+        val isOpenAiBackground = backend.provider == AiProvider.CHATGPT &&
+            backend.kind == AsyncProviderJobKind.BACKGROUND_RESPONSE
+        val canDiscount = supportsOpenAiDiscountedBackground(selectedModel)
+        val windowValid = completionWindow == OpenAiCompletionWindow.SOONEST ||
+            (isOpenAiBackground && canDiscount)
+        if (isOpenAiBackground) {
+            Text("Completion window", style = MaterialTheme.typography.labelLarge)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(OpenAiCompletionWindow.entries) { window ->
+                    FilterChip(
+                        selected = completionWindow == window,
+                        enabled = window == OpenAiCompletionWindow.SOONEST || canDiscount,
+                        onClick = { completionWindow = window },
+                        label = { Text(window.label) },
+                        modifier = Modifier.testTag("job_window_${window.apiValue}"),
+                    )
+                }
+            }
+            Text(
+                text = if (canDiscount) "Discounts apply to Standard model token rates; completion is a target, not a guarantee."
+                    else "Discounted windows are not available for this model. Choose Soonest or another model.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Text("Save result to", style = MaterialTheme.typography.labelLarge)
@@ -149,10 +182,12 @@ internal fun AsyncJobsPanel(
                     prompt = prompt,
                     model = selectedModel,
                     projectId = selectedProjectId,
+                    kind = backend.kind,
+                    completionWindow = completionWindow,
                 )
             },
             enabled = prompt.isNotBlank() &&
-                hasKey &&
+                hasKey && windowValid &&
                 uiState.projectLibrary.projects.any { it.id == selectedProjectId },
             modifier = Modifier.testTag("btn_start_async_job"),
         ) {
@@ -218,7 +253,7 @@ private fun AsyncJobCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "${job.provider.shortName} · ${job.model}",
+                text = "${AsyncJobBackends.forJob(job)?.label ?: job.provider.shortName} · ${job.model}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -227,6 +262,13 @@ private fun AsyncJobCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (job.openAiCompletionWindow != OpenAiCompletionWindow.SOONEST) {
+                Text(
+                    text = job.openAiCompletionWindow.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (job.resultAssetId != null) {
                 Text(
                     text = "Result saved to Project Library.",

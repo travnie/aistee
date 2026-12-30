@@ -1,6 +1,9 @@
 package ais.tee.data.engine
 
 import ais.tee.data.model.AsyncProviderJobState
+import ais.tee.data.model.OpenAiCompletionWindow
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,6 +22,21 @@ class OpenAiBackgroundJobApiTest {
         assertEquals(true, payload["background"]?.toString()?.toBooleanStrictOrNull())
         assertEquals(false, payload["store"]?.toString()?.toBooleanStrictOrNull())
         assertNull(payload["stream"])
+    }
+
+    @Test
+    fun discountedWindowsUseStandardAndRemainNonStreaming() {
+        for (window in listOf(OpenAiCompletionWindow.TWO_HOURS, OpenAiCompletionWindow.EIGHT_HOURS)) {
+            val payload = service.buildOpenAiBackgroundRequestPayload("long task", "gpt-6.2-sol", completionWindow = window)
+            assertEquals("true", payload["background"]?.jsonPrimitive?.content)
+            assertEquals("false", payload["store"]?.jsonPrimitive?.content)
+            assertEquals("default", payload["service_tier"]?.jsonPrimitive?.content)
+            assertEquals(window.apiValue, payload["background_options"]?.jsonObject?.get("completion_window")?.jsonPrimitive?.content)
+            assertNull(payload["stream"])
+        }
+        assertTrue(runCatching {
+            service.buildOpenAiBackgroundRequestPayload("task", "gpt-5.6", completionWindow = OpenAiCompletionWindow.TWO_HOURS)
+        }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test
