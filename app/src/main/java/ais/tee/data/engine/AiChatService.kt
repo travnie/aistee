@@ -793,7 +793,11 @@ class AiChatService(
         val message = error?.get("message")?.jsonPrimitive?.contentOrNull
         if (error != null || response?.get("status_code")?.jsonPrimitive?.intOrNull != 200 || body == null) {
             return BatchResultSnapshot(
-                state = if (code == "batch_expired") AsyncProviderJobState.EXPIRED else AsyncProviderJobState.FAILED,
+                state = when (code) {
+                    "batch_expired" -> AsyncProviderJobState.EXPIRED
+                    "batch_cancelled" -> AsyncProviderJobState.CANCELLED
+                    else -> AsyncProviderJobState.FAILED
+                },
                 errorMessage = message ?: code ?: "OpenAI could not process the batch request.",
             )
         }
