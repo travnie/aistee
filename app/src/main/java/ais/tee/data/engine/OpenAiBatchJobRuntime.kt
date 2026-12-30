@@ -46,15 +46,25 @@ internal suspend fun cancelOpenAiBatchJob(
     if (apiKey.isEmpty()) {
         return markBatchJobApiKeyUnavailable(store, job, "OpenAI API key is unavailable. Add it again before cancelling.")
     }
+    var cancelAccepted = true
     val snapshot = try {
         service.cancelOpenAiBatch(job.remoteId, apiKey)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         // Cancellation can race with completion; reconcile before deciding whether work stopped.
+        cancelAccepted = false
         service.retrieveOpenAiBatch(job.remoteId, apiKey)
     }
-    val persisted = persistOpenAiBatchState(appContext, job, service.retrieveOpenAiBatchResult(snapshot, apiKey))
+    val result = service.retrieveOpenAiBatchResult(snapshot, apiKey)
+    val persisted = persistOpenAiBatchState(
+        appContext, job, result,
+        pendingMessage = when {
+            result.state.isTerminal -> null
+            cancelAccepted -> "Cancelling…"
+            else -> "Cancel request failed; job is still running."
+        },
+    )
     if (persisted.shouldRetry) {
         BatchJobWork.enqueue(appContext, jobId, OPENAI_BATCH_WORK_NAME_PREFIX, OPENAI_BATCH_MAX_POLL_ATTEMPTS)
     } else {
@@ -67,10 +77,11 @@ private fun persistOpenAiBatchState(
     context: Context,
     job: AsyncProviderJob,
     snapshot: BatchResultSnapshot,
+    pendingMessage: String? = null,
 ): AsyncJobRefreshResult = persistBatchResult(
     context = context,
     job = job,
-    snapshot = snapshot,
+    snapshot = snapshot.copy(pendingMessage = pendingMessage),
     resultLabel = "OpenAI batch",
     savedDescription = "Saved by Aistee from a completed OpenAI Batch request.",
     emptyOutputMessage = "OpenAI completed the batch without text output.",
