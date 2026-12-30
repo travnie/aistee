@@ -6,6 +6,8 @@ import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.AsyncProviderJob
 import ais.tee.data.model.AsyncProviderJobKind
 import ais.tee.data.model.AsyncProviderJobState
+import ais.tee.data.model.OpenAiCompletionWindow
+import ais.tee.data.model.openAiDiscountedBackgroundModels
 
 /** What a provider returned when a job was started. */
 internal data class StartedAsyncJob(
@@ -31,10 +33,14 @@ internal interface AsyncJobBackend {
     val promptLabel: String
     val startLabel: String
     val missingKeyMessage: String
+    val modelOptions: List<String> get() = provider.availableModels
 
     fun apiKey(config: ApiKeyConfig): String
 
-    suspend fun start(service: AiChatService, prompt: String, model: String, apiKey: String): StartedAsyncJob
+    suspend fun start(
+        service: AiChatService, prompt: String, model: String, apiKey: String,
+        completionWindow: OpenAiCompletionWindow = OpenAiCompletionWindow.SOONEST,
+    ): StartedAsyncJob
     /** Best-effort remote cancellation when the local record could not be saved. */
     suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String)
 
@@ -49,15 +55,17 @@ internal interface AsyncJobBackend {
 
 internal object AsyncJobBackends {
     val all: List<AsyncJobBackend> =
-        listOf(OpenAiBackgroundJobBackend, ClaudeBatchJobBackend, GeminiBatchJobBackend)
+        listOf(OpenAiBackgroundJobBackend, OpenAiBatchJobBackend, ClaudeBatchJobBackend, GeminiBatchJobBackend)
 
     fun forJob(job: AsyncProviderJob): AsyncJobBackend? = all.firstOrNull { it.handles(job) }
 
-    fun forProvider(provider: AiProvider): AsyncJobBackend? = all.firstOrNull { it.provider == provider }
+    fun forProvider(provider: AiProvider, kind: AsyncProviderJobKind? = null): AsyncJobBackend? =
+        all.firstOrNull { it.provider == provider && (kind == null || it.kind == kind) }
 }
 
 internal object OpenAiBackgroundJobBackend : AsyncJobBackend {
     override val provider = AiProvider.CHATGPT
+    override val modelOptions = (openAiDiscountedBackgroundModels + provider.availableModels).toList()
     override val kind = AsyncProviderJobKind.BACKGROUND_RESPONSE
     override val label = "OpenAI background"
     override val description =
@@ -69,8 +77,11 @@ internal object OpenAiBackgroundJobBackend : AsyncJobBackend {
 
     override fun apiKey(config: ApiKeyConfig): String = config.openAiKey
 
-    override suspend fun start(service: AiChatService, prompt: String, model: String, apiKey: String): StartedAsyncJob {
-        val snapshot = service.createOpenAiBackgroundResponse(prompt = prompt, model = model, apiKey = apiKey)
+    override suspend fun start(
+        service: AiChatService, prompt: String, model: String, apiKey: String,
+        completionWindow: OpenAiCompletionWindow,
+    ): StartedAsyncJob {
+        val snapshot = service.createOpenAiBackgroundResponse(prompt = prompt, model = model, apiKey = apiKey, completionWindow = completionWindow)
         return StartedAsyncJob(
             remoteId = snapshot.remoteId,
             model = snapshot.model.ifBlank { model },
@@ -94,6 +105,51 @@ internal object OpenAiBackgroundJobBackend : AsyncJobBackend {
     override fun cancelPolling(context: Context, jobId: String) = OpenAiBackgroundJobWork.cancel(context, jobId)
 }
 
+internal object OpenAiBatchJobBackend : AsyncJobBackend {
+    override val provider = AiProvider.CHATGPT
+    override val modelOptions = (openAiDiscountedBackgroundModels + provider.availableModels).toList()
+    override val kind = AsyncProviderJobKind.BATCH
+    override val label = "OpenAI batch"
+    override val description =
+        "One standalone Responses request at Batch token rates (50% below Standard), with a 24-hour window. " +
+            "OpenAI keeps uploaded input and output/error files for up to 30 days by default. " +
+            "Completed work is billed even if the batch is cancelled or expires."
+    override val promptLabel = "Standalone batch prompt"
+    override val startLabel = "Start batch job"
+    override val missingKeyMessage = "Add an OpenAI API key from native chat settings before starting a job."
+
+    override fun apiKey(config: ApiKeyConfig): String = config.openAiKey
+
+    override suspend fun start(
+        service: AiChatService, prompt: String, model: String, apiKey: String,
+        completionWindow: OpenAiCompletionWindow,
+    ): StartedAsyncJob {
+        val snapshot = service.createOpenAiBatch(prompt, model, apiKey)
+        return StartedAsyncJob(
+            remoteId = snapshot.remoteId,
+            model = model,
+            state = snapshot.state,
+            errorMessage = snapshot.errorMessage,
+        )
+    }
+
+    override suspend fun cancelRemote(service: AiChatService, remoteId: String, apiKey: String) {
+        service.cancelOpenAiBatch(remoteId, apiKey)
+    }
+
+    override suspend fun refresh(context: Context, jobId: String, service: AiChatService) =
+        refreshOpenAiBatchJob(context, jobId, service)
+
+    override suspend fun cancel(context: Context, jobId: String, service: AiChatService) =
+        cancelOpenAiBatchJob(context, jobId, service)
+
+    override fun schedulePolling(context: Context, jobId: String) =
+        BatchJobWork.enqueue(context, jobId, OPENAI_BATCH_WORK_NAME_PREFIX, OPENAI_BATCH_MAX_POLL_ATTEMPTS)
+
+    override fun cancelPolling(context: Context, jobId: String) =
+        BatchJobWork.cancel(context, jobId, OPENAI_BATCH_WORK_NAME_PREFIX)
+}
+
 internal object ClaudeBatchJobBackend : AsyncJobBackend {
     override val provider = AiProvider.CLAUDE
     override val kind = AsyncProviderJobKind.BATCH
@@ -107,7 +163,10 @@ internal object ClaudeBatchJobBackend : AsyncJobBackend {
 
     override fun apiKey(config: ApiKeyConfig): String = config.claudeKey
 
-    override suspend fun start(service: AiChatService, prompt: String, model: String, apiKey: String): StartedAsyncJob {
+    override suspend fun start(
+        service: AiChatService, prompt: String, model: String, apiKey: String,
+        completionWindow: OpenAiCompletionWindow,
+    ): StartedAsyncJob {
         val snapshot = service.createClaudeBatch(prompt, model, apiKey)
         return StartedAsyncJob(remoteId = snapshot.remoteId, model = model, state = AsyncProviderJobState.RUNNING)
     }
@@ -147,7 +206,10 @@ internal object GeminiBatchJobBackend : AsyncJobBackend {
 
     override fun apiKey(config: ApiKeyConfig): String = config.geminiKey
 
-    override suspend fun start(service: AiChatService, prompt: String, model: String, apiKey: String): StartedAsyncJob {
+    override suspend fun start(
+        service: AiChatService, prompt: String, model: String, apiKey: String,
+        completionWindow: OpenAiCompletionWindow,
+    ): StartedAsyncJob {
         val snapshot = service.createGeminiBatch(prompt, model, apiKey)
         return StartedAsyncJob(
             remoteId = snapshot.remoteId,

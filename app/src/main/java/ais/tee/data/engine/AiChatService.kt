@@ -3,6 +3,9 @@ package ais.tee.data.engine
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.ApiKeyConfig
 import ais.tee.data.model.ApiProcessingMode
+import ais.tee.data.model.OpenAiCompletionWindow
+import ais.tee.data.model.supportsOpenAiDiscountedBackground
+import ais.tee.data.model.supportsOpenAiFlex
 import ais.tee.data.model.AsyncProviderJobState
 import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.CHAT_ROLE_USER
@@ -60,6 +63,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -191,6 +195,9 @@ private const val CLAUDE_METADATA_TIMEOUT_SECONDS = 2L
 private const val CLAUDE_ALIAS_CACHE_TTL_MILLIS = 5 * 60 * 1000L
 private const val CLAUDE_METADATA_FAILURE_TTL_MILLIS = 30 * 1000L
 private const val OPENAI_FLEX_TIMEOUT_MINUTES = 15L
+private const val OPENAI_API_BASE_URL = "https://api.openai.com/v1"
+private const val OPENAI_BATCH_CUSTOM_ID = "aistee-job"
+private const val OPENAI_BATCH_MAX_RESULT_BYTES = 8L * 1024 * 1024
 private const val XAI_BUFFERED_TIMEOUT_MINUTES = 15L
 
 internal data class OpenAiBackgroundResponseSnapshot(
@@ -198,6 +205,14 @@ internal data class OpenAiBackgroundResponseSnapshot(
     val state: AsyncProviderJobState,
     val model: String,
     val outputText: String?,
+    val errorMessage: String?,
+)
+
+internal data class OpenAiBatchSnapshot(
+    val remoteId: String,
+    val state: AsyncProviderJobState,
+    val outputFileId: String?,
+    val errorFileId: String?,
     val errorMessage: String?,
 )
 
@@ -566,6 +581,7 @@ class AiChatService(
         model: String,
         apiKey: String,
         systemInstruction: String? = null,
+        completionWindow: OpenAiCompletionWindow = OpenAiCompletionWindow.SOONEST,
     ): OpenAiBackgroundResponseSnapshot = withContext(Dispatchers.IO) {
         require(prompt.isNotBlank()) { "Background prompt cannot be blank" }
         require(apiKey.isNotBlank()) { "OpenAI API key is required" }
@@ -573,6 +589,7 @@ class AiChatService(
             prompt = prompt,
             model = model,
             systemInstruction = systemInstruction,
+            completionWindow = completionWindow,
         )
         val request = Request.Builder()
             .url("https://api.openai.com/v1/responses")
@@ -625,6 +642,156 @@ class AiChatService(
         parseOpenAiBackgroundResponse(
             executeCancellableJson(request, "Empty OpenAI background cancellation response")
         )
+    }
+
+    /** Upload one Responses JSONL request; submit explicitly, never convert a chat send to Batch. */
+    internal suspend fun createOpenAiBatch(prompt: String, model: String, apiKey: String): OpenAiBatchSnapshot =
+        withContext(Dispatchers.IO) {
+            require(apiKey.isNotBlank()) { "OpenAI API key is required" }
+            val upload = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("purpose", "batch")
+                .addFormDataPart(
+                    "file",
+                    "aistee-job.jsonl",
+                    buildOpenAiBatchInput(prompt, model).toRequestBody("application/jsonl".toMediaType()),
+                )
+                .build()
+            val uploaded = json.parseToJsonElement(
+                executeCancellableJson(openAiBatchRequest("files", apiKey).post(upload).build())
+            ).jsonObject
+            val fileId = uploaded["id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: throw IOException("OpenAI batch upload is missing file id")
+            val payload = buildJsonObject {
+                put("input_file_id", fileId)
+                put("endpoint", "/v1/responses")
+                put("completion_window", "24h")
+            }
+            // An unconfirmed create may still have succeeded; do not retry or delete its input automatically.
+            parseOpenAiBatch(
+                executeCancellableJson(
+                    openAiBatchRequest("batches", apiKey)
+                        .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE.toMediaType())).build()
+                )
+            )
+        }
+
+    internal suspend fun retrieveOpenAiBatch(batchId: String, apiKey: String): OpenAiBatchSnapshot =
+        withContext(Dispatchers.IO) {
+            parseOpenAiBatch(
+                executeCancellableJson(openAiBatchRequest("batches", apiKey, batchId).get().build())
+            )
+        }
+
+    internal suspend fun cancelOpenAiBatch(batchId: String, apiKey: String): OpenAiBatchSnapshot =
+        withContext(Dispatchers.IO) {
+            parseOpenAiBatch(
+                executeCancellableJson(
+                    openAiBatchRequest("batches", apiKey, batchId, "cancel")
+                        .post("{}".toRequestBody(JSON_MEDIA_TYPE.toMediaType())).build()
+                )
+            )
+        }
+
+    internal suspend fun retrieveOpenAiBatchResult(
+        snapshot: OpenAiBatchSnapshot,
+        apiKey: String,
+    ): BatchResultSnapshot = withContext(Dispatchers.IO) {
+        if (!snapshot.state.isTerminal) {
+            return@withContext BatchResultSnapshot(snapshot.state, errorMessage = snapshot.errorMessage)
+        }
+        // Cancelled/expired batches may still contain this request's successful output.
+        val result = snapshot.outputFileId?.let { fileId ->
+            parseOpenAiBatchResult(
+                executeCancellableJson(
+                    openAiBatchRequest("files", apiKey, fileId, "content").get().build(),
+                    maxResponseBytes = OPENAI_BATCH_MAX_RESULT_BYTES,
+                )
+            )
+        }
+        if (result != null) return@withContext result
+        val error = snapshot.errorFileId?.let { fileId ->
+            parseOpenAiBatchResult(
+                executeCancellableJson(
+                    openAiBatchRequest("files", apiKey, fileId, "content").get().build(),
+                    maxResponseBytes = OPENAI_BATCH_MAX_RESULT_BYTES,
+                )
+            )?.errorMessage
+        }
+        BatchResultSnapshot(
+            state = if (snapshot.state == AsyncProviderJobState.SUCCEEDED) AsyncProviderJobState.INCOMPLETE else snapshot.state,
+            errorMessage = error ?: snapshot.errorMessage ?: "Batch ended without the Aistee result.",
+        )
+    }
+
+    private fun openAiBatchRequest(resource: String, apiKey: String, vararg segments: String): Request.Builder {
+        require(apiKey.isNotBlank()) { "OpenAI API key is required" }
+        val url = "$OPENAI_API_BASE_URL/$resource".toHttpUrl().newBuilder()
+        segments.forEach { segment ->
+            require(segment.isNotBlank()) { "OpenAI resource ID is missing" }
+            url.addPathSegment(segment)
+        }
+        return Request.Builder().url(url.build()).addHeader(HEADER_AUTHORIZATION, bearerToken(apiKey.trim()))
+    }
+
+    internal fun buildOpenAiBatchInput(prompt: String, model: String): String {
+        require(prompt.isNotBlank() && model.isNotBlank()) { "Batch prompt and model are required" }
+        return buildJsonObject {
+            put("custom_id", OPENAI_BATCH_CUSTOM_ID)
+            put("method", "POST")
+            put("url", "/v1/responses")
+            putJsonObject("body") {
+                put("model", model)
+                put("input", prompt)
+                put("store", false)
+            }
+        }.toString() + "\n"
+    }
+
+    internal fun parseOpenAiBatch(rawJson: String): OpenAiBatchSnapshot {
+        val root = json.parseToJsonElement(rawJson).jsonObject
+        val id = root["id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: throw IOException("OpenAI batch response is missing id")
+        val status = root["status"]?.jsonPrimitive?.contentOrNull
+        val state = when (status) {
+            "validating" -> AsyncProviderJobState.QUEUED
+            "in_progress", "finalizing", "cancelling" -> AsyncProviderJobState.RUNNING
+            "completed" -> AsyncProviderJobState.SUCCEEDED
+            "failed" -> AsyncProviderJobState.FAILED
+            "expired" -> AsyncProviderJobState.EXPIRED
+            "cancelled" -> AsyncProviderJobState.CANCELLED
+            else -> throw IOException("Unknown OpenAI batch status")
+        }
+        val errors = (root["errors"] as? JsonObject)?.get("data") as? JsonArray
+        val error = (errors?.firstOrNull() as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
+        return OpenAiBatchSnapshot(
+            remoteId = id,
+            state = state,
+            outputFileId = root["output_file_id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
+            errorFileId = root["error_file_id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
+            errorMessage = if (status == "cancelling") "Cancelling…" else error,
+        )
+    }
+
+    /** Output order is not guaranteed. Match the explicit JSONL custom_id. */
+    internal fun parseOpenAiBatchResult(rawJsonl: String): BatchResultSnapshot? {
+        val row = rawJsonl.lineSequence().filter(String::isNotBlank)
+            .map { json.parseToJsonElement(it).jsonObject }
+            .firstOrNull { it["custom_id"]?.jsonPrimitive?.contentOrNull == OPENAI_BATCH_CUSTOM_ID }
+            ?: return null
+        val response = row["response"] as? JsonObject
+        val body = response?.get("body") as? JsonObject
+        val error = (row["error"] as? JsonObject) ?: (body?.get("error") as? JsonObject)
+        val code = error?.get("code")?.jsonPrimitive?.contentOrNull
+        val message = error?.get("message")?.jsonPrimitive?.contentOrNull
+        if (error != null || response?.get("status_code")?.jsonPrimitive?.intOrNull != 200 || body == null) {
+            return BatchResultSnapshot(
+                state = if (code == "batch_expired") AsyncProviderJobState.EXPIRED else AsyncProviderJobState.FAILED,
+                errorMessage = message ?: code ?: "OpenAI could not process the batch request.",
+            )
+        }
+        val parsed = parseOpenAiBackgroundResponse(body.toString())
+        return BatchResultSnapshot(parsed.state, model = parsed.model, outputText = parsed.outputText, errorMessage = parsed.errorMessage)
     }
 
     /** Starts one inline GenerateContent request through Gemini Batch at batch pricing. */
@@ -940,7 +1107,11 @@ class AiChatService(
         prompt: String,
         model: String,
         systemInstruction: String? = null,
+        completionWindow: OpenAiCompletionWindow = OpenAiCompletionWindow.SOONEST,
     ): JsonObject {
+        require(completionWindow == OpenAiCompletionWindow.SOONEST || supportsOpenAiDiscountedBackground(model)) {
+            "This model does not support discounted background completion windows."
+        }
         val input = buildOpenAiResponseInput(
             prompt = prompt,
             conversationHistory = emptyList(),
@@ -953,7 +1124,16 @@ class AiChatService(
             systemInstruction = systemInstruction,
             input = input,
         )
-        return JsonObject(basePayload + (JSON_BACKGROUND_KEY to JsonPrimitive(true)))
+        return buildJsonObject {
+            basePayload.forEach { (key, value) -> put(key, value) }
+            put(JSON_BACKGROUND_KEY, true)
+            if (completionWindow != OpenAiCompletionWindow.SOONEST) {
+                put(JSON_SERVICE_TIER_KEY, "default")
+                putJsonObject("background_options") {
+                    put("completion_window", completionWindow.apiValue)
+                }
+            }
+        }
     }
 
     internal fun parseOpenAiBackgroundResponse(rawJson: String): OpenAiBackgroundResponseSnapshot {
@@ -1708,7 +1888,12 @@ class AiChatService(
             when (apiProcessingMode) {
                 ApiProcessingMode.AUTO -> Unit
                 ApiProcessingMode.STANDARD -> put(JSON_SERVICE_TIER_KEY, "default")
-                ApiProcessingMode.FLEX -> put(JSON_SERVICE_TIER_KEY, "flex")
+                ApiProcessingMode.FLEX -> {
+                    require(supportsOpenAiFlex(model)) {
+                        "Flex is unavailable for this model. Choose another API mode or a discounted window in Jobs."
+                    }
+                    put(JSON_SERVICE_TIER_KEY, "flex")
+                }
                 ApiProcessingMode.FAST -> put(JSON_SERVICE_TIER_KEY, "fast")
             }
         }

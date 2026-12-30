@@ -4,6 +4,7 @@ import ais.tee.data.model.AiProvider
 import ais.tee.data.model.AsyncProviderJob
 import ais.tee.data.model.AsyncProviderJobKind
 import ais.tee.data.model.AsyncProviderJobState
+import ais.tee.data.model.OpenAiCompletionWindow
 import ais.tee.data.model.ProjectLibraryAssetKind
 import ais.tee.data.model.ProjectLibraryAssetOrigin
 import ais.tee.data.preferences.AsyncProviderJobStore
@@ -26,6 +27,8 @@ import java.util.concurrent.TimeUnit
 private const val INPUT_JOB_ID = "job_id"
 private const val WORK_NAME_PREFIX = "openai-background-job:"
 private const val MAX_AUTOMATIC_POLL_ATTEMPTS = 12
+// Linear 10s backoff: enough for an eight-hour completion window plus slack.
+private const val MAX_DISCOUNTED_POLL_ATTEMPTS = 90
 
 internal data class AsyncJobRefreshResult(
     val job: AsyncProviderJob,
@@ -74,12 +77,18 @@ class OpenAiBackgroundJobWorker(
         val jobId = inputData.getString(INPUT_JOB_ID)?.trim().orEmpty()
         if (jobId.isEmpty()) return Result.success()
 
+        var maxAttempts = MAX_AUTOMATIC_POLL_ATTEMPTS
         return try {
+            val stored = AsyncProviderJobStore(applicationContext.noBackupFilesDir).load().jobs
+                .firstOrNull { it.id == jobId }
+            if (stored != null && stored.openAiCompletionWindow != OpenAiCompletionWindow.SOONEST) {
+                maxAttempts = MAX_DISCOUNTED_POLL_ATTEMPTS
+            }
             val refreshed = refreshOpenAiBackgroundJob(applicationContext, jobId)
                 ?: return Result.success()
             when {
                 !refreshed.shouldRetry -> Result.success()
-                runAttemptCount < MAX_AUTOMATIC_POLL_ATTEMPTS -> Result.retry()
+                runAttemptCount < maxAttempts -> Result.retry()
                 else -> {
                     AsyncProviderJobStore(applicationContext.noBackupFilesDir).update(jobId) { job ->
                         job.copy(
@@ -93,9 +102,9 @@ class OpenAiBackgroundJobWorker(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IOException) {
-            if (runAttemptCount < MAX_AUTOMATIC_POLL_ATTEMPTS) Result.retry() else Result.success()
+            if (runAttemptCount < maxAttempts) Result.retry() else Result.success()
         } catch (_: Exception) {
-            if (runAttemptCount < MAX_AUTOMATIC_POLL_ATTEMPTS) Result.retry() else Result.success()
+            if (runAttemptCount < maxAttempts) Result.retry() else Result.success()
         }
     }
 }

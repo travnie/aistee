@@ -37,6 +37,7 @@ data class AsyncProviderJob(
     val updatedAtEpochMs: Long = createdAtEpochMs,
     val resultAssetId: String? = null,
     val errorMessage: String? = null,
+    val openAiCompletionWindow: OpenAiCompletionWindow = OpenAiCompletionWindow.SOONEST,
 ) {
     override fun toString(): String =
         "AsyncProviderJob(id=<redacted>, provider=${provider.id}, kind=$kind, remoteId=<redacted>, " +
@@ -47,6 +48,9 @@ data class AsyncProviderJob(
 /** Whether a job still needs polling: not finished, or finished without its result saved yet. */
 val AsyncProviderJob.needsPolling: Boolean
     get() = !state.isTerminal || (state == AsyncProviderJobState.SUCCEEDED && resultAssetId == null)
+
+val AsyncProviderJob.isOpenAiBatch: Boolean
+    get() = provider == AiProvider.CHATGPT && kind == AsyncProviderJobKind.BATCH
 
 val AsyncProviderJob.isClaudeBatch: Boolean
     get() = provider == AiProvider.CLAUDE && kind == AsyncProviderJobKind.BATCH
