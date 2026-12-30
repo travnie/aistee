@@ -32,7 +32,8 @@ fun AiProvider.supportedApiProcessingModes(): List<ApiProcessingMode> = when (th
 fun AiProvider.normalizeApiProcessingMode(mode: ApiProcessingMode): ApiProcessingMode =
     mode.takeIf { it in supportedApiProcessingModes() } ?: ApiProcessingMode.AUTO
 
-// Flex is being retired; new OpenAI models do not support it.
+// Legacy Flex pricing: GPT-6.2 and later do not support Flex.
+// Older model IDs and the documented gpt-5.6 alias remain eligible.
 private val openAiFlexModels = setOf(
     "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol",
     "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.5-pro",

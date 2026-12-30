@@ -46,27 +46,22 @@ internal suspend fun cancelOpenAiBatchJob(
     if (apiKey.isEmpty()) {
         return markBatchJobApiKeyUnavailable(store, job, "OpenAI API key is unavailable. Add it again before cancelling.")
     }
-    var cancelAccepted = true
-    val snapshot = try {
-        service.cancelOpenAiBatch(job.remoteId, apiKey)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        // Cancellation can race with completion; reconcile before deciding whether work stopped.
-        cancelAccepted = false
-        try {
-            service.retrieveOpenAiBatch(job.remoteId, apiKey)
-        } catch (cancelledDuringReconcile: CancellationException) {
-            throw cancelledDuringReconcile
-        } catch (_: Exception) {
-            val persisted = markBatchJobApiKeyUnavailable(
-                store,
-                job,
-                "Cancel request failed; job is still running.",
+    val cancellation = reconcileOpenAiBatchCancellation(
+        cancel = { service.cancelOpenAiBatch(job.remoteId, apiKey) },
+        retrieve = { service.retrieveOpenAiBatch(job.remoteId, apiKey) },
+    )
+    val snapshot = cancellation.snapshot
+    if (snapshot == null) {
+        val persisted = store.update(job.id) {
+            if (!it.needsPolling) it else it.copy(
+                updatedAtEpochMs = System.currentTimeMillis(),
+                errorMessage = cancellation.pendingMessage,
             )
+        } ?: job
+        if (persisted.needsPolling) {
             BatchJobWork.enqueue(appContext, jobId, OPENAI_BATCH_WORK_NAME_PREFIX, OPENAI_BATCH_MAX_POLL_ATTEMPTS)
-            return persisted
         }
+        return persisted
     }
     val result = try {
         service.retrieveOpenAiBatchResult(snapshot, apiKey)
@@ -80,11 +75,7 @@ internal suspend fun cancelOpenAiBatchJob(
     }
     val persisted = persistOpenAiBatchState(
         appContext, job, result,
-        pendingMessage = when {
-            result.state.isTerminal -> null
-            cancelAccepted -> "Cancelling…"
-            else -> "Cancel request failed; job is still running."
-        },
+        pendingMessage = cancellation.pendingMessage.takeUnless { result.state.isTerminal },
     )
     if (persisted.shouldRetry) {
         BatchJobWork.enqueue(appContext, jobId, OPENAI_BATCH_WORK_NAME_PREFIX, OPENAI_BATCH_MAX_POLL_ATTEMPTS)
@@ -92,6 +83,38 @@ internal suspend fun cancelOpenAiBatchJob(
         BatchJobWork.cancel(appContext, jobId, OPENAI_BATCH_WORK_NAME_PREFIX)
     }
     return persisted.job
+}
+
+internal data class OpenAiBatchCancellation(
+    val snapshot: OpenAiBatchSnapshot?,
+    val pendingMessage: String?,
+)
+
+internal suspend fun reconcileOpenAiBatchCancellation(
+    cancel: suspend () -> OpenAiBatchSnapshot,
+    retrieve: suspend () -> OpenAiBatchSnapshot,
+): OpenAiBatchCancellation {
+    val acceptedSnapshot = try {
+        cancel()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    val snapshot = acceptedSnapshot ?: try {
+        // A transport failure does not prove that the server rejected the cancellation.
+        retrieve()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    val pendingMessage = when {
+        snapshot?.state?.isTerminal == true -> null
+        acceptedSnapshot != null || snapshot?.cancelling == true -> "Cancelling…"
+        else -> "Cancel outcome unknown. Polling will retry; refresh manually if paused."
+    }
+    return OpenAiBatchCancellation(snapshot, pendingMessage)
 }
 
 private fun persistOpenAiBatchState(

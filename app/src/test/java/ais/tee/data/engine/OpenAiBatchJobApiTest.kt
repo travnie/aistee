@@ -3,9 +3,17 @@ package ais.tee.data.engine
 import ais.tee.data.model.AiProvider
 import ais.tee.data.model.AsyncProviderJobKind
 import ais.tee.data.model.AsyncProviderJobState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,6 +51,7 @@ class OpenAiBatchJobApiTest {
         assertNull(queued.outputFileId)
         val cancelling = service.parseOpenAiBatch("""{"id":"batch_1","status":"cancelling"}""")
         assertEquals(AsyncProviderJobState.RUNNING, cancelling.state)
+        assertTrue(cancelling.cancelling)
         val completed = service.parseOpenAiBatch("""{"id":"batch_1","status":"completed","output_file_id":"file_out"}""")
         assertEquals(AsyncProviderJobState.SUCCEEDED, completed.state)
         assertEquals("file_out", completed.outputFileId)
@@ -60,6 +69,56 @@ class OpenAiBatchJobApiTest {
         assertEquals("done", result?.outputText)
         assertEquals("gpt-6.2-sol", result?.model)
         assertNull(service.parseOpenAiBatchResult(wrong))
+    }
+
+    @Test
+    fun cancelTransportFailureReconcilesAndDoesNotInventFailure() = runBlocking {
+        val cancelling = service.parseOpenAiBatch("""{"id":"batch_1","status":"cancelling"}""")
+        val reconciled = reconcileOpenAiBatchCancellation(
+            cancel = { throw IOException("network") },
+            retrieve = { cancelling },
+        )
+        assertEquals(cancelling, reconciled.snapshot)
+        assertEquals("Cancelling…", reconciled.pendingMessage)
+
+        val unknown = reconcileOpenAiBatchCancellation(
+            cancel = { throw IOException("network") },
+            retrieve = { throw IOException("offline") },
+        )
+        assertNull(unknown.snapshot)
+        assertTrue(unknown.pendingMessage.orEmpty().contains("refresh manually"))
+
+        val completed = service.parseOpenAiBatch("""{"id":"batch_1","status":"completed"}""")
+        val terminal = reconcileOpenAiBatchCancellation(
+            cancel = { throw IOException("network") },
+            retrieve = { completed },
+        )
+        assertEquals(completed, terminal.snapshot)
+        assertNull(terminal.pendingMessage)
+
+        val stopped = runCatching {
+            reconcileOpenAiBatchCancellation(
+                cancel = { throw CancellationException("stopped") },
+                retrieve = { error("must not reconcile coroutine cancellation") },
+            )
+        }
+        assertTrue(stopped.exceptionOrNull() is CancellationException)
+    }
+
+    @Test
+    fun perRequestErrorTakesPriorityOverAggregateFailure() = runBlocking {
+        val errorJsonl = """{"custom_id":"aistee-job","response":null,"error":{"code":"batch_expired","message":"Expired"}}"""
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("/v1/files/file_error/content", chain.request().url.encodedPath)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK")
+                .body(errorJsonl.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val snapshot = service.parseOpenAiBatch("""{"id":"batch_1","status":"failed","error_file_id":"file_error"}""")
+        val result = AiChatService(client).retrieveOpenAiBatchResult(snapshot, "test-key")
+        assertEquals(AsyncProviderJobState.EXPIRED, result.state)
+        assertEquals("Expired", result.errorMessage)
     }
 
     @Test

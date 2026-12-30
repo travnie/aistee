@@ -214,6 +214,7 @@ internal data class OpenAiBatchSnapshot(
     val outputFileId: String?,
     val errorFileId: String?,
     val errorMessage: String?,
+    val cancelling: Boolean = false,
 )
 
 // A custom endpoint's catalog is untrusted input for the model picker.
@@ -722,10 +723,10 @@ class AiChatService(
                 )
             )
         }
-        if (error != null && snapshot.state == AsyncProviderJobState.SUCCEEDED) return@withContext error
+        if (error != null) return@withContext error
         BatchResultSnapshot(
             state = if (snapshot.state == AsyncProviderJobState.SUCCEEDED) AsyncProviderJobState.INCOMPLETE else snapshot.state,
-            errorMessage = error?.errorMessage ?: snapshot.errorMessage ?: "Batch ended without the Aistee result.",
+            errorMessage = snapshot.errorMessage ?: "Batch ended without the Aistee result.",
         )
     }
 
@@ -775,6 +776,7 @@ class AiChatService(
             outputFileId = root["output_file_id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
             errorFileId = root["error_file_id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
             errorMessage = if (status == "cancelling") "Cancelling…" else error,
+            cancelling = status == "cancelling",
         )
     }
 
