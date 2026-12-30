@@ -1637,7 +1637,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (stored == null) {
                     val remoteCancelled = try {
                         withContext(Dispatchers.IO) { backend.cancelRemote(aiChatService, started.remoteId, apiKey) }
-                        true
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
