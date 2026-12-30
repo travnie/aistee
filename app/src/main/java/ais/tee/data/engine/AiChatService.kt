@@ -720,11 +720,12 @@ class AiChatService(
                     openAiBatchRequest("files", apiKey, fileId, "content").get().build(),
                     maxResponseBytes = OPENAI_BATCH_MAX_RESULT_BYTES,
                 )
-            )?.errorMessage
+            )
         }
+        if (error != null && snapshot.state == AsyncProviderJobState.SUCCEEDED) return@withContext error
         BatchResultSnapshot(
             state = if (snapshot.state == AsyncProviderJobState.SUCCEEDED) AsyncProviderJobState.INCOMPLETE else snapshot.state,
-            errorMessage = error ?: snapshot.errorMessage ?: "Batch ended without the Aistee result.",
+            errorMessage = error?.errorMessage ?: snapshot.errorMessage ?: "Batch ended without the Aistee result.",
         )
     }
 

@@ -2856,14 +2856,14 @@ fun ApiKeySettingsDialog(
                 TextButton(onClick = {
                     try {
                         uriHandler.openUri("https://developers.openai.com/api/docs/guides/chatgpt-api-credits")
-                    } catch (_: ActivityNotFoundException) {
+                    } catch (_: IllegalArgumentException) {
                         Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
                     }
                 }) { Text("API credit eligibility and claim") }
                 TextButton(onClick = {
                     try {
                         uriHandler.openUri("https://platform.openai.com/settings/organization/billing/credit-grants")
-                    } catch (_: ActivityNotFoundException) {
+                    } catch (_: IllegalArgumentException) {
                         Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
                     }
                 }) { Text("View API credit grants") }
