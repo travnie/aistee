@@ -86,7 +86,10 @@ class OpenAiBatchJobApiTest {
             retrieve = { throw IOException("offline") },
         )
         assertNull(unknown.snapshot)
-        assertTrue(unknown.pendingMessage.orEmpty().contains("refresh manually"))
+        assertTrue(unknown.pendingMessage.orEmpty().contains("tap Cancel again"))
+        val running = service.parseOpenAiBatch("""{"id":"batch_1","status":"in_progress"}""")
+        assertEquals(unknown.pendingMessage, openAiBatchRefreshPendingMessage(unknown.pendingMessage, running))
+        assertNull(openAiBatchRefreshPendingMessage(unknown.pendingMessage, cancelling))
 
         val completed = service.parseOpenAiBatch("""{"id":"batch_1","status":"completed"}""")
         val terminal = reconcileOpenAiBatchCancellation(

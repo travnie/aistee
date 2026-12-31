@@ -2838,6 +2838,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return false
         }
         if (trimmed.isBlank() || initialState.isChatGenerating) return false
+        if (requiresOpenAiFlexModeChange(
+                initialState.selectedChatProvider, initialState.selectedChatModel,
+                initialState.apiProcessingMode, initialState.chatGptPlanClientId != null,
+            )) {
+            showSnackbar("Flex is unavailable for this model. Choose another API mode or model, then send again.")
+            return false
+        }
         val mcpSelection = if (nativeMcpSessionDelegate.isInitialized()) nativeMcpChatSession.armedSelection() else null
         val activeConversation = initialState.nativeChat.activeConversation
         if (claudeDocumentAsset != null && (

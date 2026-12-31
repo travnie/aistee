@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 
 internal const val OPENAI_BATCH_WORK_NAME_PREFIX = "openai-batch-job:"
 internal const val OPENAI_BATCH_MAX_POLL_ATTEMPTS = 18
+private const val OPENAI_BATCH_CANCEL_UNKNOWN =
+    "Cancel not confirmed. Polling checks status only; tap Cancel again if still running. Refresh manually if paused."
 
 internal suspend fun refreshOpenAiBatchJob(
     context: Context,
@@ -29,7 +31,11 @@ internal suspend fun refreshOpenAiBatchJob(
         )
     }
     val snapshot = service.retrieveOpenAiBatch(job.remoteId, apiKey)
-    return persistOpenAiBatchState(appContext, job, service.retrieveOpenAiBatchResult(snapshot, apiKey))
+    val result = service.retrieveOpenAiBatchResult(snapshot, apiKey)
+    return persistOpenAiBatchState(
+        appContext, job, result,
+        pendingMessage = openAiBatchRefreshPendingMessage(job.errorMessage, snapshot),
+    )
 }
 
 internal suspend fun cancelOpenAiBatchJob(
@@ -112,9 +118,16 @@ internal suspend fun reconcileOpenAiBatchCancellation(
     val pendingMessage = when {
         snapshot?.state?.isTerminal == true -> null
         acceptedSnapshot != null || snapshot?.cancelling == true -> "Cancelling…"
-        else -> "Cancel outcome unknown. Polling will retry; refresh manually if paused."
+        else -> OPENAI_BATCH_CANCEL_UNKNOWN
     }
     return OpenAiBatchCancellation(snapshot, pendingMessage)
+}
+
+internal fun openAiBatchRefreshPendingMessage(
+    previousMessage: String?,
+    snapshot: OpenAiBatchSnapshot,
+): String? = previousMessage?.takeIf {
+    it == OPENAI_BATCH_CANCEL_UNKNOWN && !snapshot.state.isTerminal && !snapshot.cancelling
 }
 
 private fun persistOpenAiBatchState(
