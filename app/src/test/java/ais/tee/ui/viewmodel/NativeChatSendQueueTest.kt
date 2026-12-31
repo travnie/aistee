@@ -1,6 +1,7 @@
 package ais.tee.ui.viewmodel
 
 import ais.tee.data.model.AiProvider
+import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.CHAT_ROLE_ASSISTANT
 import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.ModelChatMessage
@@ -103,6 +104,25 @@ class NativeChatSendQueueTest {
         assertTrue(cancelled.messages.isEmpty())
         assertEquals("hello", removed.text)
         assertNull(queued.withoutQueuedMessage("unknown"))
+    }
+
+    @Test
+    fun restoredUnsupportedFlexQueuedTurnReturnsToDraftWithoutChangingTier() {
+        val queued = conversation.copy(
+            selectedProvider = AiProvider.CHATGPT,
+            selectedModel = "gpt-6.2-sol",
+            apiProcessingMode = ApiProcessingMode.FLEX,
+        ).withQueuedMessage("r1", "hello", now = 5L, sourceAssetIds = listOf("asset-old"))
+            .copy(draft = "new draft", draftSourceAssetIds = listOf("asset-new"))
+
+        val restored = requireNotNull(queued.restoreQueuedFlexTurn("r1", queued.replyEpoch))
+        assertTrue(restored.messages.isEmpty())
+        assertEquals("hello\n\nnew draft", restored.draft)
+        assertEquals(listOf("asset-new", "asset-old"), restored.draftSourceAssetIds)
+        assertEquals(ApiProcessingMode.FLEX, restored.apiProcessingMode)
+        assertNull(restored.restoreQueuedFlexTurn("r1", queued.replyEpoch))
+        assertNull(queued.restoreQueuedFlexTurn("r1", queued.replyEpoch + 1))
+        assertNull(queued.copy(selectedModel = "gpt-6.1-sol").restoreQueuedFlexTurn("r1", queued.replyEpoch))
     }
 
     @Test

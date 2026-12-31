@@ -4,6 +4,7 @@ import ais.tee.data.model.CHAT_ROLE_USER
 import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.NativeChatConversation
 import ais.tee.data.model.nativeConversationTitle
+import ais.tee.data.model.requiresOpenAiFlexModeChange
 import ais.tee.notifications.MAX_REPLY_TEXT_CHARS
 import ais.tee.notifications.nativeChatReplyUserMessageId
 
@@ -58,4 +59,16 @@ internal fun NativeChatConversation.withQueuedMessage(
 internal fun NativeChatConversation.withoutQueuedMessage(messageId: String): Pair<NativeChatConversation, ModelChatMessage>? {
     val message = messages.firstOrNull { it.id == messageId && it.isQueued } ?: return null
     return copy(messages = messages.filterNot { it.id == messageId }) to message
+}
+
+/** A restored, unsupported Flex turn must await an explicit tier/model choice. */
+internal fun NativeChatConversation.restoreQueuedFlexTurn(
+    replyId: String,
+    expectedReplyEpoch: Long,
+): NativeChatConversation? {
+    if (replyEpoch != expectedReplyEpoch ||
+        !requiresOpenAiFlexModeChange(selectedProvider, selectedModel, apiProcessingMode, chatGptPlanClientId != null)
+    ) return null
+    val (conversation, message) = withoutQueuedMessage(nativeChatReplyUserMessageId(replyId)) ?: return null
+    return conversation.restoreQueuedMessageToDraft(message)
 }
