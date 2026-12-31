@@ -36,6 +36,7 @@ import ais.tee.data.model.starredMessages
 import ais.tee.data.model.ApiProcessingMode
 import ais.tee.data.model.supportedApiProcessingModes
 import ais.tee.data.model.supportsOpenAiFlex
+import ais.tee.data.model.requiresOpenAiFlexModeChange
 import ais.tee.data.model.thinNativeChatTimeline
 import ais.tee.data.preferences.AssistantHandoffPreferencesStore
 import ais.tee.data.preferences.WebChatDraftStore
@@ -1560,6 +1561,10 @@ private fun NativeChatDetailPane(
                             }
 
                             if (processingModes.size > 1) {
+                                val flexUnavailable = requiresOpenAiFlexModeChange(
+                                    selectedProvider, uiState.selectedChatModel,
+                                    uiState.apiProcessingMode, uiState.chatGptPlanClientId != null,
+                                )
                                 Spacer(Modifier.height(2.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1571,9 +1576,10 @@ private fun NativeChatDetailPane(
                                         .testTag("api_processing_mode_menu"),
                                 ) {
                                     Text(
-                                        text = "API mode: ${uiState.apiProcessingMode.displayName}",
+                                        text = "API mode: ${uiState.apiProcessingMode.displayName}" +
+                                            if (flexUnavailable) " (unavailable)" else "",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (flexUnavailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                     )

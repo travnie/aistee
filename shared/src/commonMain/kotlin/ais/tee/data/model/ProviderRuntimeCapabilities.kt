@@ -42,6 +42,15 @@ private val openAiFlexModels = setOf(
 
 fun supportsOpenAiFlex(model: String): Boolean = model in openAiFlexModels
 
+/** Do not silently switch a saved Flex conversation to a differently priced tier. */
+fun requiresOpenAiFlexModeChange(
+    provider: AiProvider,
+    model: String,
+    mode: ApiProcessingMode,
+    usesPlanAccount: Boolean,
+): Boolean = provider == AiProvider.CHATGPT && !usesPlanAccount &&
+    mode == ApiProcessingMode.FLEX && !supportsOpenAiFlex(model)
+
 // Public beta: https://developers.openai.com/api/docs/guides/background#use-discounted-completion-windows
 val openAiDiscountedBackgroundModels = setOf(
     "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",

@@ -10,6 +10,7 @@ import ais.tee.data.model.ModelChatMessage
 import ais.tee.data.model.ProviderExecutionSource
 import ais.tee.data.model.ProviderInputBudgetPreflight
 import ais.tee.data.model.customEndpointTag
+import ais.tee.data.model.requiresOpenAiFlexModeChange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -1035,6 +1036,14 @@ class AiChatServiceTest {
         for (model in listOf("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra")) {
             assertTrue(runCatching { payload(ApiProcessingMode.FLEX, model) }.exceptionOrNull() is IllegalArgumentException)
         }
+    }
+
+    @Test
+    fun restoredUnsupportedFlexModeRequiresExplicitUserChoice() {
+        assertTrue(requiresOpenAiFlexModeChange(AiProvider.CHATGPT, "gpt-6.2-sol", ApiProcessingMode.FLEX, false))
+        assertFalse(requiresOpenAiFlexModeChange(AiProvider.CHATGPT, "gpt-6.2-sol", ApiProcessingMode.STANDARD, false))
+        assertFalse(requiresOpenAiFlexModeChange(AiProvider.CHATGPT, "gpt-6.2-sol", ApiProcessingMode.FLEX, true))
+        assertFalse(requiresOpenAiFlexModeChange(AiProvider.CHATGPT, "gpt-6.1-sol", ApiProcessingMode.FLEX, false))
     }
 
     @Test
