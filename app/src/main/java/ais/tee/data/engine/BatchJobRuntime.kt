@@ -6,6 +6,7 @@ import ais.tee.data.model.AsyncProviderJobState
 import ais.tee.data.model.ProjectLibraryAssetKind
 import ais.tee.data.model.ProjectLibraryAssetOrigin
 import ais.tee.data.model.needsPolling
+import ais.tee.data.model.isOpenAiBatch
 import ais.tee.data.preferences.AsyncProviderJobStore
 import ais.tee.data.preferences.ProjectLibraryStore
 import android.content.Context
@@ -125,7 +126,8 @@ private fun pauseBatchPolling(store: AsyncProviderJobStore, jobId: String): List
         if (!job.needsPolling) return@update job
         job.copy(
             updatedAtEpochMs = System.currentTimeMillis(),
-            errorMessage = "Automatic polling paused. Open Jobs and refresh manually.",
+            errorMessage = (if (job.isOpenAiBatch) openAiBatchPausedMessage(job.errorMessage) else null)
+                ?: "Automatic polling paused. Open Jobs and refresh manually.",
         )
     }
     return ListenableWorker.Result.success()

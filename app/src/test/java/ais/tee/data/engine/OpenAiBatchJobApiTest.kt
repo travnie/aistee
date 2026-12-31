@@ -89,7 +89,12 @@ class OpenAiBatchJobApiTest {
         assertTrue(unknown.pendingMessage.orEmpty().contains("tap Cancel again"))
         val running = service.parseOpenAiBatch("""{"id":"batch_1","status":"in_progress"}""")
         assertEquals(unknown.pendingMessage, openAiBatchRefreshPendingMessage(unknown.pendingMessage, running))
-        assertNull(openAiBatchRefreshPendingMessage(unknown.pendingMessage, cancelling))
+        val paused = openAiBatchPausedMessage(unknown.pendingMessage)
+        assertTrue(paused.orEmpty().contains("Automatic polling paused"))
+        assertTrue(paused.orEmpty().contains("tap Cancel again"))
+        assertEquals(unknown.pendingMessage, openAiBatchRefreshPendingMessage(paused, running))
+        assertNull(openAiBatchRefreshPendingMessage(paused, cancelling))
+        assertNull(openAiBatchPausedMessage("Other provider error"))
 
         val completed = service.parseOpenAiBatch("""{"id":"batch_1","status":"completed"}""")
         val terminal = reconcileOpenAiBatchCancellation(

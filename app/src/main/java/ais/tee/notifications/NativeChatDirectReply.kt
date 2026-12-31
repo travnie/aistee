@@ -35,6 +35,7 @@ import ais.tee.data.model.PresetProfiles
 import ais.tee.data.model.StudioStateDecodeResult
 import ais.tee.data.model.canRunDirect
 import ais.tee.data.model.directProvidersFor
+import ais.tee.data.model.requiresOpenAiFlexModeChange
 import ais.tee.data.security.ChatGptPlanTokenSource
 import ais.tee.data.preferences.NativeChatStore
 import ais.tee.data.preferences.NativeChatWriter
@@ -44,6 +45,7 @@ import ais.tee.data.security.ApiKeyStore
 import ais.tee.data.skills.LocalSkillLibraryStore
 import ais.tee.data.skills.composeLocalSkillSystemInstruction
 import ais.tee.ui.viewmodel.resolveStudioState
+import ais.tee.ui.viewmodel.restoreQueuedFlexTurn
 import ais.tee.widget.NativeChatWidgetUpdater
 import java.io.File
 import java.util.UUID
@@ -98,6 +100,10 @@ internal fun canNativeChatDirectReply(
     ) {
         return false
     }
+    if (requiresOpenAiFlexModeChange(
+            conversation.selectedProvider, conversation.selectedModel, conversation.apiProcessingMode,
+            conversation.chatGptPlanClientId != null,
+        )) return false
     return when (conversation.selectedProvider) {
         AiProvider.ALL -> apiKeys.directProvidersFor(conversation.chatGptPlanClientId).isNotEmpty()
         else -> apiKeys.canRunDirect(conversation.selectedProvider, conversation.chatGptPlanClientId)
@@ -335,17 +341,39 @@ private suspend fun processDirectReply(
     }
     val apiKeys = ApiKeyStore(context).load()
     var prepared: PreparedNativeChatDirectReply? = null
+    var flexChoiceRequired = false
     val preparedArchive = writer.updateAndPersist { archive ->
         val conversation = archive.conversations.firstOrNull { it.id == conversationId }
             ?: return@updateAndPersist null
-        if (!canNativeChatDirectReply(conversation, apiKeys)) return@updateAndPersist null
         // A queued in-app send that the user cancelled or edited must not come back.
-        if (queuedSend && conversation.messages.none { it.id == nativeChatReplyUserMessageId(replyId) }) {
-            return@updateAndPersist null
+        if (conversation.replyEpoch != replyEpoch ||
+            (queuedSend && conversation.messages.none { it.id == nativeChatReplyUserMessageId(replyId) })
+        ) return@updateAndPersist null
+        if (requiresOpenAiFlexModeChange(
+                conversation.selectedProvider, conversation.selectedModel, conversation.apiProcessingMode,
+                conversation.chatGptPlanClientId != null,
+            )) {
+            flexChoiceRequired = true
+            if (!queuedSend) {
+                // Preserve a reply from an already-issued notification without sending it.
+                return@updateAndPersist prepareNativeChatDirectReply(
+                    archive, conversationId, replyId, replyText, System.currentTimeMillis(), replyEpoch,
+                )?.archive
+            }
+            return@updateAndPersist conversation.restoreQueuedFlexTurn(replyId, replyEpoch)?.let { restored ->
+                archive.copy(conversations = archive.conversations.map { candidate ->
+                    if (candidate.id == restored.id) restored else candidate
+                })
+            }
         }
+        if (!canNativeChatDirectReply(conversation, apiKeys)) return@updateAndPersist null
         prepareNativeChatDirectReply(
             archive, conversationId, replyId, replyText, System.currentTimeMillis(), replyEpoch,
         )?.also { prepared = it }?.archive
+    }
+    if (flexChoiceRequired) {
+        publishFailureForStoredConversation(context, conversationId)
+        return false // The queued prompt is back in the draft; the user must choose a supported tier/model.
     }
     if (preparedArchive == null) {
         if (queuedSend) {
